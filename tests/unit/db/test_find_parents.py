@@ -241,7 +241,7 @@ def test_a_parent_in_another_project_is_refused(engine, a_dataset_version):
                 parent_variant_label="r1i1p1f1",
                 parent_time_units="days since 1850-01-01",
             ),
-            ParentInfoSource.FILE_HEADER,
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         session.commit()
 
@@ -701,9 +701,10 @@ def build_facts_provider(chain: dict[str, str], project: str = "CMIP6"):
     """
     Stand in for the header reader a later PR adds
 
-    Writes a `FILE_HEADER` assertion for every version it is given whose experiment has
-    a parent in `chain`, which is exactly what reading a netCDF header will do -- so
-    everything downstream of it is under test here, before any netCDF exists.
+    Writes a `GLOBAL_ATTRIBUTES` assertion for every version it is given whose
+    experiment has a parent in `chain`, which is exactly what reading a netCDF header
+    will do -- so everything downstream of it is under test here, before any netCDF
+    exists.
     """
 
     def provider(session, dataset_version_ids) -> None:
@@ -728,7 +729,7 @@ def build_facts_provider(chain: dict[str, str], project: str = "CMIP6"):
                     parent_variant_label=dataset.variant_label,
                     parent_time_units="days since 1850-01-01",
                 ),
-                ParentInfoSource.FILE_HEADER,
+                ParentInfoSource.GLOBAL_ATTRIBUTES,
             )
 
     return provider
@@ -822,7 +823,7 @@ def test_cmip6_walks_a_whole_chain_once_facts_are_provided(engine, a_dataset_ver
         sources = {
             one.source for one in session.exec(select(DatasetVersionParent)).all()
         }
-        assert sources == {ParentInfoSource.FILE_HEADER}
+        assert sources == {ParentInfoSource.GLOBAL_ATTRIBUTES}
 
 
 def test_a_dataset_at_the_target_needs_no_facts(engine, a_dataset_version):
@@ -873,7 +874,10 @@ def test_a_header_fact_beats_what_the_index_published(engine, a_dataset_version)
             ParentInfoSource.SEARCH_METADATA,
         )
         save_parent_info(
-            session, child, header_facts("piControl"), ParentInfoSource.FILE_HEADER
+            session,
+            child,
+            header_facts("piControl"),
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         a_cmip6_dataset(session, a_dataset_version, "piControl")
         session.commit()
@@ -901,7 +905,7 @@ def test_precedence_puts_a_fix_above_everything():
         for index, source in enumerate(
             (
                 ParentInfoSource.SEARCH_METADATA,
-                ParentInfoSource.FILE_HEADER,
+                ParentInfoSource.GLOBAL_ATTRIBUTES,
                 ParentInfoSource.FIX,
             ),
             start=1,
@@ -909,7 +913,7 @@ def test_precedence_puts_a_fix_above_everything():
     ]
 
     assert preferred_parent_info(rows).source == ParentInfoSource.FIX
-    assert preferred_parent_info(rows[:2]).source == ParentInfoSource.FILE_HEADER
+    assert preferred_parent_info(rows[:2]).source == ParentInfoSource.GLOBAL_ATTRIBUTES
     assert preferred_parent_info([]) is None
 
 
@@ -920,7 +924,10 @@ def test_ambiguity_is_reported_and_left_unresolved(engine, a_dataset_version):
     with Session(engine) as session:
         child = a_cmip6_dataset(session, a_dataset_version, "abrupt-4xCO2")
         save_parent_info(
-            session, child, header_facts("piControl"), ParentInfoSource.FILE_HEADER
+            session,
+            child,
+            header_facts("piControl"),
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         # the same simulation published by two institutions, neither the child's
         for institution in ("UCSB", "LLNL"):
@@ -948,7 +955,10 @@ def test_an_injected_matcher_resolves_an_ambiguity(engine, a_dataset_version):
     with Session(engine) as session:
         child = a_cmip6_dataset(session, a_dataset_version, "abrupt-4xCO2")
         save_parent_info(
-            session, child, header_facts("piControl"), ParentInfoSource.FILE_HEADER
+            session,
+            child,
+            header_facts("piControl"),
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         for institution in ("UCSB", "LLNL"):
             a_cmip6_dataset(
@@ -1436,7 +1446,10 @@ def test_a_walk_reports_an_ambiguity_it_could_not_resolve(engine, a_dataset_vers
     with Session(engine) as session:
         child = a_cmip6_dataset(session, a_dataset_version, "abrupt-4xCO2")
         save_parent_info(
-            session, child, header_facts("piControl"), ParentInfoSource.FILE_HEADER
+            session,
+            child,
+            header_facts("piControl"),
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         for institution in ("UCSB", "LLNL"):
             a_cmip6_dataset(

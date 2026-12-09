@@ -25,7 +25,7 @@ and it is not the place the first note thought.
 |---|---|---|---|
 | search record | first and last time *value* of a dataset version | **none**: already stored in `DatasetRawDoc` | yes |
 | filename | first and last stamp of each file, so gaps between files | **none**, once the file list has been fetched | yes |
-| file header (global attributes) | branch time in parent and child, parent time units | one ranged GET per file, 64 KiB | yes |
+| global attributes | branch time in parent and child, parent time units | one ranged GET per file, 64 KiB | yes |
 | variable attributes | time units, calendar, name of the bounds variable | **the same GET** as the header, in both samples | not checkable (see below) |
 | variable values (first and last only) | exact start and end of a file, from its time bounds | two or three more small ranged GETs per file | no |
 | fix | whatever we write | none | only if we got it wrong |
@@ -96,9 +96,8 @@ Three things to notice.
   so reading them belongs with the result parsers in `esmporium.search`,
   not in `esmporium.enrich`.
 
-Nothing in `src/` reads these fields today, which is the gap in our current time handling.
-They cost nothing, because `DatasetRawDoc` already holds the raw records,
-so they can be back-filled for everything we have ever searched without touching the network.
+They cost nothing: they arrive on the records a search fetches anyway.
+Each API's result parser reads them into `ParsedDocument.time_values`.
 
 They are publisher metadata, computed by whatever indexed the dataset,
 so they get the same treatment as a filename:
@@ -123,7 +122,7 @@ written to the precision of the dataset's reporting interval.
   So a filename end is recorded as derived-under-an-assumption,
   and the time bounds are what check it.
 
-### File header (global attributes)
+### Global attributes
 
 What a run says about itself:
 for time purposes, `branch_time_in_parent`, `branch_time_in_child` and `parent_time_units`
@@ -364,9 +363,9 @@ each pure, each returning everything that source can say:
 
 | Function | Input | Returns |
 |---|---|---|
-| `parse_search_record` | one raw search record, and which API it came from | first and last time value (raw text), the natural and rich ranges guessed from them with the assumption named, and anything else time-like the record carries (e.g. CMIP7's published branch units) |
+| `parse_search_record_time` | the first and last time value a search API's result parser read off a record (`ParsedDocument.time_values`), with the dataset's project and reporting interval | the values as published, and the natural range guessed from them with the assumption named |
 | `parse_filename` | a filename and the dataset's reporting interval | raw stamps, any suffix (e.g. `-clim`), the natural range where the step is calendar-free, and the assumption used for the end |
-| `parse_file_header` | a file's global attributes | parent facts (what `db/parent_headers.py` extracts today) and the raw branch times with their units |
+| `parse_global_attributes` | a file's global attributes | parent facts (what `db/parent_headers.py` extracts today) and the raw branch times with their units |
 | `parse_variable_attributes` | a variable's attributes | time units, calendar, bounds variable name |
 | `parse_variable_values` | the first and last time bounds, with the axis from `parse_variable_attributes` | rich start and end, and the natural range where the calendar allows it |
 
@@ -384,8 +383,10 @@ Two things follow.
   and nowhere else.
 
 Search records are retrieved at search time,
-so by the same principle `parse_search_record` runs when results are saved,
-and the enricher only back-fills rows saved before it existed.
+so by the same principle their time values are read when results are parsed,
+by each search API's result parser, as their parent facts are.
+`parse_search_record_time` turns those values into a range,
+because that needs the reporting-interval vocabulary `esmporium.enrich` holds.
 
 ## What this changes in the earlier notes
 

@@ -159,7 +159,7 @@ class TestPlanningWhatToRead:
             session.add(
                 DatasetVersionParent(
                     dataset_version_id=version_ids[0],
-                    source=ParentInfoSource.FILE_HEADER,
+                    source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
                     parent_experiment="piControl",
                 )
@@ -187,7 +187,7 @@ class TestPlanningWhatToRead:
             session.add(
                 DatasetVersionParent(
                     dataset_version_id=tas,
-                    source=ParentInfoSource.FILE_HEADER,
+                    source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
                     parent_experiment="piControl",
                     parent_model="bcc-csm1-1-m",
@@ -221,7 +221,7 @@ class TestPlanningWhatToRead:
             session.add(
                 DatasetVersionParent(
                     dataset_version_id=other,
-                    source=ParentInfoSource.FILE_HEADER,
+                    source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
                     parent_experiment="piControl",
                 )
@@ -328,7 +328,7 @@ class TestTheProvider:
         assert len(rows) == 4
         assert {row.parent_experiment for row in rows} == {"piControl"}
         assert {row.parent_variant_label for row in rows} == {"r1i1p1"}
-        assert {row.source for row in rows} == {ParentInfoSource.FILE_HEADER}
+        assert {row.source for row in rows} == {ParentInfoSource.GLOBAL_ATTRIBUTES}
         # Every row names the one file the bytes came from.
         assert len({row.file_id for row in rows}) == 1
         assert None not in {row.file_id for row in rows}
@@ -643,7 +643,7 @@ class TestApplyingAFixAlongsideAHeader:
             rows = session.exec(select(DatasetVersionParent)).all()
 
         assert {row.source for row in rows} == {
-            ParentInfoSource.FILE_HEADER,
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
             ParentInfoSource.FIX,
         }
 
@@ -672,7 +672,7 @@ class TestApplyingAFixAlongsideAHeader:
         assert preferred.source == ParentInfoSource.FIX
         assert preferred.parent_variant_label == "r1i1p1"
         assert SOURCE_PRECEDENCE.index(ParentInfoSource.FIX) < SOURCE_PRECEDENCE.index(
-            ParentInfoSource.FILE_HEADER
+            ParentInfoSource.GLOBAL_ATTRIBUTES
         )
 
     def test_a_fix_lands_even_when_no_node_serves_the_header(
@@ -726,7 +726,7 @@ class TestApplyingAFixAlongsideAHeader:
 
             rows = session.exec(select(DatasetVersionParent)).all()
 
-        assert [row.source for row in rows] == [ParentInfoSource.FILE_HEADER]
+        assert [row.source for row in rows] == [ParentInfoSource.GLOBAL_ATTRIBUTES]
 
     def test_no_fixes_given_means_none_applied(
         self, engine, a_dataset_version, cmip5_netcdf3_header
@@ -743,7 +743,7 @@ class TestApplyingAFixAlongsideAHeader:
 
             rows = session.exec(select(DatasetVersionParent)).all()
 
-        assert [row.source for row in rows] == [ParentInfoSource.FILE_HEADER]
+        assert [row.source for row in rows] == [ParentInfoSource.GLOBAL_ATTRIBUTES]
 
     def test_a_fix_can_be_supplied_without_being_one_of_ours(
         self, engine, a_dataset_version, cmip5_netcdf3_header

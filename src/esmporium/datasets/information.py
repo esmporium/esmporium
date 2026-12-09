@@ -26,7 +26,7 @@ class InformationSource(str, Enum):
     Where a piece of information about a dataset came from
 
     A source is what was looked at, not how it was fetched: one read of a file's first
-    few kilobytes gives both its [FILE_HEADER][(c).FILE_HEADER] and its
+    few kilobytes gives both its [GLOBAL_ATTRIBUTES][(c).GLOBAL_ATTRIBUTES] and its
     [VARIABLE_ATTRIBUTES][(c).VARIABLE_ATTRIBUTES].
     """
 
@@ -49,7 +49,7 @@ class InformationSource(str, Enum):
     [Assumption.LAST_STEP_IS_ONE_REPORTING_INTERVAL][(m).Assumption.LAST_STEP_IS_ONE_REPORTING_INTERVAL].
     """
 
-    FILE_HEADER = "file_header"
+    GLOBAL_ATTRIBUTES = "global_attributes"
     """
     A file's global attributes
 
@@ -95,7 +95,7 @@ A fix beats the data, and the data beats what was published about it. Of the two
 published sources the filename comes first because it can see a gap between files,
 which a version's search record cannot.
 
-[FILE_HEADER][(m).InformationSource.FILE_HEADER] and
+[GLOBAL_ATTRIBUTES][(m).InformationSource.GLOBAL_ATTRIBUTES] and
 [VARIABLE_ATTRIBUTES][(m).InformationSource.VARIABLE_ATTRIBUTES] are absent because
 neither says anything about a range.
 """

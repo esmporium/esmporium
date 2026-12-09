@@ -806,7 +806,7 @@ about the lookup's version filter rather than about what was recorded.
 
 _SOURCE_PHRASES: Mapping[ParentInfoSource, str] = {
     ParentInfoSource.SEARCH_METADATA: "parent published in the search index",
-    ParentInfoSource.FILE_HEADER: "parent read from a file header",
+    ParentInfoSource.GLOBAL_ATTRIBUTES: "parent read from a file header",
     ParentInfoSource.FIX: "parent supplied by a fix of ours",
 }
 """

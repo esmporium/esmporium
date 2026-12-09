@@ -28,13 +28,13 @@ from esmporium.datasets.information import (
 )
 from esmporium.datasets.time import (
     TimeAxis,
-    TimePoint,
     TimeRange,
     TimeStep,
     TimeUnits,
-    convert_time_point,
+    seconds_on_axis,
+    widen_to_whole_steps,
 )
-from esmporium.enrich.known_parsers import (
+from esmporium.enrich.reporting_intervals import (
     CLIMATOLOGY_INTERVALS_BY_PROJECT,
     DELTA_BY_REPORTING_INTERVAL,
     delta_of_reporting_interval,
@@ -58,18 +58,6 @@ Bounds are stored as floating-point numbers, so a bound written as the start of 
 can come back a hair either side of it, e.g. `1415999.9999998` hours rather than
 `1416000`. A second is far finer than any step a range is counted in, and far coarser
 than that error.
-"""
-
-_SECONDS_PER_DATED_STEP: Mapping[TimeStep, int] = {
-    TimeStep.DAYS: 86_400,
-    TimeStep.HOURS: 3_600,
-    TimeStep.MINUTES: 60,
-}
-"""
-How many seconds one step of a dated axis is, for the steps whose length is fixed
-
-A dated axis counting months or years has steps of varying length, so a bound on one is
-on a step edge only when it is exactly on it.
 """
 
 
@@ -305,8 +293,10 @@ def parse_variable_values(  # noqa: PLR0913 - one argument per injection seam
     dated = TimeRange.from_values(
         values.first_bounds[0], values.last_bounds[1], variable.axis
     )
-    natural, widened = _widened_to_whole_steps(
-        dated, TimeAxis(TimeUnits(natural_step_for(reporting_interval, deltas)))
+    natural, widened = widen_to_whole_steps(
+        dated,
+        TimeAxis(TimeUnits(natural_step_for(reporting_interval, deltas))),
+        within_seconds=ON_A_STEP_EDGE_WITHIN_SECONDS,
     )
 
     return ParsedTimeValues(
@@ -358,88 +348,9 @@ def _meet_end_to_end(
         [ON_A_STEP_EDGE_WITHIN_SECONDS][(m).ON_A_STEP_EDGE_WITHIN_SECONDS] of the next
         lower bound. A single step meets nothing, so is `True`.
     """
-    tolerance = _tolerance_on(axis)
+    tolerance = seconds_on_axis(ON_A_STEP_EDGE_WITHIN_SECONDS, axis)
 
     return all(
         abs(next_lower - upper) <= tolerance
         for (_, upper), (next_lower, _) in itertools.pairwise(pairs)
     )
-
-
-def _widened_to_whole_steps(
-    dated: TimeRange, natural_axis: TimeAxis
-) -> tuple[TimeRange, bool]:
-    """
-    Get the range of whole steps a dated range touches
-
-    Parameters
-    ----------
-    dated
-        The range, on a dated axis
-
-    natural_axis
-        The natural axis to count it in
-
-    Returns
-    -------
-    :
-        From the step `dated` starts in to the step after the one it ends in, and
-        whether either end had to be moved to reach a step edge
-    """
-    start = convert_time_point(dated.start, natural_axis)
-    start_moved = not _is_on_step_edge(start, dated.start)
-
-    # The step a half-open end falls in is the first step not in the data when the end
-    # is on its edge, and a step the data reaches part way into when it is not.
-    end_exclusive = convert_time_point(dated.end_exclusive, natural_axis)
-    end_moved = not _is_on_step_edge(end_exclusive, dated.end_exclusive)
-    if end_moved:
-        end_exclusive = TimePoint(end_exclusive.value + 1, natural_axis)
-
-    return TimeRange(start=start, end_exclusive=end_exclusive), start_moved or end_moved
-
-
-def _is_on_step_edge(step: TimePoint, instant: TimePoint) -> bool:
-    """
-    Determine whether an instant is where a step starts
-
-    Parameters
-    ----------
-    step
-        The step, on a natural axis
-
-    instant
-        The instant, on a dated axis
-
-    Returns
-    -------
-    :
-        `True` if `instant` is within
-        [ON_A_STEP_EDGE_WITHIN_SECONDS][(m).ON_A_STEP_EDGE_WITHIN_SECONDS] of the
-        start of `step`
-    """
-    edge = convert_time_point(step, instant.axis)
-
-    return abs(edge.value - instant.value) <= _tolerance_on(instant.axis)
-
-
-def _tolerance_on(axis: TimeAxis) -> float:
-    """
-    Get how far apart two values on a dated axis can be and still count as equal
-
-    Parameters
-    ----------
-    axis
-        The dated axis
-
-    Returns
-    -------
-    :
-        [ON_A_STEP_EDGE_WITHIN_SECONDS][(m).ON_A_STEP_EDGE_WITHIN_SECONDS] in the axis'
-        own step, or zero for a step whose length varies
-    """
-    seconds_per_step = _SECONDS_PER_DATED_STEP.get(axis.units.step)
-    if seconds_per_step is None:
-        return 0.0
-
-    return ON_A_STEP_EDGE_WITHIN_SECONDS / seconds_per_step

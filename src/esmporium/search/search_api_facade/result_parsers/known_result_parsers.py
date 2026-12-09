@@ -8,11 +8,12 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from esmporium.search.apis.esgf1 import extract_one_element_list
+from esmporium.search.apis.esgf1 import extract_one_element_list, solr_time_values
 from esmporium.search.apis.esgfng import (
     stac_data_access,
     stac_nodes,
     stac_parent_info,
+    stac_time_values,
 )
 from esmporium.search.apis.protocol import (
     describe_search_api,
@@ -232,6 +233,7 @@ def solr_parsed_document(
         esgf_doc_id=read("id", "this record's id"),
         raw_json=json.dumps(doc),
         raw_docs_format_tag=api.raw_docs_format_tag,
+        time_values=solr_time_values(doc),
     )
 
 
@@ -507,6 +509,7 @@ def stac_parsed_document(
             if parent_suffixes is None
             else stac_parent_info(feature, api=api, suffixes=parent_suffixes)
         ),
+        time_values=stac_time_values(feature, api=api),
     )
 
 

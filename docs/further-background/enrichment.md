@@ -728,7 +728,7 @@ The pattern to mirror is `PARENT_HEADER_READERS_BY_PROJECT` in
 `Mapping[str, Reader]` keyed by project, and every public function taking that
 mapping as a defaulted argument so a caller can override one project without
 forking anything. Its docstring already documents the idiom —
-`{**FILE_HEADER_PARSERS_BY_PROJECT, "CMIP5": my_parser}` — and
+`{**GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT, "CMIP5": my_parser}` — and
 `tests/integration/unmodelled_project/` exists to exercise exactly this.
 
 **Project-specific, so it needs a registry:**
@@ -788,13 +788,19 @@ src/esmporium/datasets/
                         at solve time; PR C2)
 
 src/esmporium/enrich/
-    protocol.py        FilenameTimeParser, and the raw range it returns
-    known_parsers.py   FILENAME_TIME_PARSERS_BY_PROJECT
-                       DELTA_BY_REPORTING_INTERVAL
-                       parser_for_project(project, parsers=...)
-    filename.py        parse_filename(filename, project=, reporting_interval=)
-    file_header.py     parse_file_header(attributes, project=, model=) -> ParentInfo,
-                       FILE_HEADER_PARSERS_BY_PROJECT (the per-project parent rules)
+    reporting_intervals.py
+                       DELTA_BY_REPORTING_INTERVAL, CLIMATOLOGY_INTERVALS_BY_PROJECT
+                       (what a reporting interval means, shared by the parsers)
+    filename.py        parse_filename(filename, project=, reporting_interval=),
+                       PublishedRange, FilenameTimeParser,
+                       FILENAME_TIME_PARSERS_BY_PROJECT (where each project's
+                       filenames put a range, and how they mark a climatology)
+    search_record.py   parse_search_record_time(time_values, project=,
+                       reporting_interval=) -> the natural range a search record's
+                       first and last time value imply
+    global_attributes.py
+                       parse_global_attributes(attributes, project=, model=) -> ParentInfo,
+                       GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT (the per-project parent rules)
     variable_attributes.py
                        parse_variable_attributes(attributes) -> axis, bounds and
                        climatology variable names (project-independent;
@@ -819,9 +825,10 @@ src/esmporium/headers/
                        (decision 21 and part two; PR C1, where the reads live)
 ```
 
-`parse_search_record` sits in `esmporium.search` (`search_record_time.py`), because
-which fields carry a record's first and last time value is the search format's
-convention. The tables the parsers' results are written to are
+Which fields carry a search record's first and last time value is each search API's
+convention, so the APIs read them (`solr_time_values`, `stac_time_values`) and their
+result parsers put them on `ParsedDocument.time_values`, beside the parent facts. The
+tables the parsers' results are written to are
 [part three](enrichment-storage.md#the-enrich-step-prs-c1-to-c4)'s, and so is the
 enrich step which dispatches an artefact to every parser that applies.
 

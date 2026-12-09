@@ -28,9 +28,9 @@ from esmporium.db.schema import (
     ParentInfoSource,
 )
 from esmporium.downloads import DEFAULT_DATA_NODE_SELECTOR, prepare_routes
-from esmporium.enrich.file_header import (
-    FILE_HEADER_PARSERS_BY_PROJECT,
-    parse_file_header,
+from esmporium.enrich.global_attributes import (
+    GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
+    parse_global_attributes,
 )
 from esmporium.headers import (
     DEFAULT_BLOCK_BYTES,
@@ -58,7 +58,7 @@ if TYPE_CHECKING:
         ParentSearchPlanItem,
     )
     from esmporium.downloads import DataNodeSelector, Route
-    from esmporium.enrich.file_header import FileHeaderParser
+    from esmporium.enrich.global_attributes import GlobalAttributesParser
     from esmporium.fixes import ParentFixes
     from esmporium.headers import (
         FileHeader,
@@ -292,10 +292,12 @@ def _stored_assertion_for(
     :
         An assertion to copy, or `None` if none is stored
 
-        Only a [FILE_HEADER][esmporium.db.schema.ParentInfoSource.FILE_HEADER] one. A
-        `SEARCH_METADATA` row is not copied, because a project whose index publishes
-        parents does not need this path at all; a `FIX` is not copied, because a fix is
-        aimed at the version it names and spreading it silently is not a fix's job.
+        Only a
+        [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES]
+        one. A `SEARCH_METADATA` row is not copied, because a project whose index
+        publishes parents does not need this path at all; a `FIX` is not copied, because
+        a fix is aimed at the version it names and spreading it silently is not a fix's
+        job.
     """
     return session.exec(
         select(DatasetVersionParent)
@@ -304,7 +306,9 @@ def _stored_assertion_for(
             col(DatasetVersionParent.dataset_version_id) == col(DatasetVersion.id),
         )
         .join(Dataset, col(DatasetVersion.dataset_id) == col(Dataset.id))
-        .where(col(DatasetVersionParent.source) == ParentInfoSource.FILE_HEADER.value)
+        .where(
+            col(DatasetVersionParent.source) == ParentInfoSource.GLOBAL_ATTRIBUTES.value
+        )
         .where(col(Dataset.project) == simulation.project)
         .where(col(Dataset.model) == simulation.model)
         .where(col(Dataset.experiment) == simulation.experiment)
@@ -484,7 +488,9 @@ def record_header_parent_facts(
     item: HeaderReadPlanItem,
     header: FileHeader,
     *,
-    parsers: Mapping[str, FileHeaderParser] = FILE_HEADER_PARSERS_BY_PROJECT,
+    parsers: Mapping[
+        str, GlobalAttributesParser
+    ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
     file_id: int | None = None,
 ) -> tuple[DatasetVersionParent, ...]:
     """
@@ -503,7 +509,7 @@ def record_header_parent_facts(
 
     parsers
         Which parser to use per project. See
-        [FILE_HEADER_PARSERS_BY_PROJECT][esmporium.enrich.FILE_HEADER_PARSERS_BY_PROJECT].
+        [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][esmporium.enrich.GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
 
     file_id
         The file whose header this is, or `None` for the item's first candidate
@@ -518,10 +524,10 @@ def record_header_parent_facts(
 
     Raises
     ------
-    UnknownProjectFileHeaderParserError
+    UnknownProjectGlobalAttributesParserError
         The simulation's project has no parser registered.
     """
-    info = parse_file_header(
+    info = parse_global_attributes(
         header.global_attributes,
         project=item.simulation.project,
         model=item.simulation.model,
@@ -548,7 +554,7 @@ def record_header_parent_facts(
             session,
             version_id,
             info,
-            ParentInfoSource.FILE_HEADER,
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
             # Every row points at the file the bytes really came from, including the
             # sibling datasets whose own files were never touched. That is the honest
             # record: the fact came from this file.
@@ -605,7 +611,7 @@ def copy_parent_facts(
             session,
             version_id,
             info,
-            ParentInfoSource.FILE_HEADER,
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
             # The file the bytes originally came from, carried across. The fact is
             # still traceable to the bytes it was read out of, which is the whole
             # reason this column exists.
@@ -619,7 +625,7 @@ def _read_and_record(  # noqa: PLR0913 - one argument per injection seam
     session: Session,
     items: Sequence[HeaderReadPlanItem],
     *,
-    parsers: Mapping[str, FileHeaderParser],
+    parsers: Mapping[str, GlobalAttributesParser],
     client: httpx.Client | None,
     selector: DataNodeSelector,
     observer: HeaderReadCallObserver | None,
@@ -755,7 +761,9 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
     *,
     client: httpx.Client | None = None,
     selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
-    parsers: Mapping[str, FileHeaderParser] = FILE_HEADER_PARSERS_BY_PROJECT,
+    parsers: Mapping[
+        str, GlobalAttributesParser
+    ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
     fixes: ParentFixes | None = None,
     observer: HeaderReadCallObserver | None = None,
     record_health: bool = True,
@@ -783,7 +791,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
 
     parsers
         Which parser turns each project's attributes into a parent. See
-        [FILE_HEADER_PARSERS_BY_PROJECT][esmporium.enrich.FILE_HEADER_PARSERS_BY_PROJECT].
+        [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][esmporium.enrich.GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
 
     fixes
         Corrections for simulations whose published parent is wrong, or `None` for none

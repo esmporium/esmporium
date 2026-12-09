@@ -28,6 +28,7 @@ from esmporium.search.result_parsing import (
     DataAccessPayload,
     FileInfo,
     ParsedFileDocument,
+    PublishedTimeValues,
 )
 
 
@@ -353,6 +354,47 @@ def solr_read_facet_as_string(doc: dict[str, Any], api_field: str) -> str | None
     """
     return single_facet_value_or_none(
         solr_read_facet_list_as_strings(doc, api_field), api_field
+    )
+
+
+def solr_time_values(doc: dict[str, Any]) -> PublishedTimeValues:
+    """
+    Read the first and last time value a Solr dataset document publishes
+
+    The first is `datetime_start`. The last is `datetime_stop` on ESGF-1's Solr and
+    `datetime_end` on the ESGF-1.5 bridge, which share this format, so both are read.
+
+    Parameters
+    ----------
+    doc
+        Document to read
+
+    Returns
+    -------
+    :
+        The two values, as the document wrote them
+
+    Raises
+    ------
+    MultipleFacetValuesError
+        One of the fields maps to more than one value
+
+    Examples
+    --------
+    >>> solr_time_values(
+    ...     {
+    ...         "datetime_start": "1850-01-16T12:00:00Z",
+    ...         "datetime_stop": "2014-12-16T12:00:00Z",
+    ...     }
+    ... )
+    PublishedTimeValues(first='1850-01-16T12:00:00Z', last='2014-12-16T12:00:00Z')
+    """
+    last = solr_read_facet_as_string(doc, "datetime_stop")
+    if last is None:
+        last = solr_read_facet_as_string(doc, "datetime_end")
+
+    return PublishedTimeValues(
+        first=solr_read_facet_as_string(doc, "datetime_start"), last=last
     )
 
 

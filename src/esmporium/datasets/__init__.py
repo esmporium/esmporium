@@ -55,8 +55,11 @@ from esmporium.datasets.time import (
     VersionTimeRange,
     check_time_point_value,
     convert_time_point,
+    convert_time_range,
+    seconds_on_axis,
     spanned,
     total_months,
+    widen_to_whole_steps,
     year_and_month,
 )
 
@@ -102,10 +105,13 @@ __all__ = [
     "branch_time_in_child_convention",
     "check_time_point_value",
     "convert_time_point",
+    "convert_time_range",
     "has_no_time_axis",
     "projects_with_a_known_time_axis_vocabulary",
+    "seconds_on_axis",
     "spanned",
     "time_range_trust_rank",
     "total_months",
+    "widen_to_whole_steps",
     "year_and_month",
 ]

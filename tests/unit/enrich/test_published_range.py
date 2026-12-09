@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from esmporium.datasets.time import TimeDelta, TimeRange, TimeStep, total_months
-from esmporium.enrich.protocol import (
+from esmporium.enrich.filename import (
     CalendarRequiredError,
     PublishedRange,
     StampPrecisionMismatchError,

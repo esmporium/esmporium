@@ -222,7 +222,7 @@ def _missing_cmip5_variant_label(
 PARENT_FIXES: Mapping[ParentSimulation, ParentFix] = dict(
     [
         # `inmcm4` -- spelled `INM-CM4` by CMIP5's search index, see
-        # `esmporium.enrich.parse_cmip5_file_header` -- publishes no
+        # `esmporium.enrich.parse_cmip5_global_attributes` -- publishes no
         # `parent_experiment_rip` attribute at all, in either of these experiments.
         _missing_cmip5_variant_label(
             model="INM-CM4",

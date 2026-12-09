@@ -8,12 +8,12 @@ from typing import ClassVar
 
 import pytest
 
-from esmporium.enrich.file_header import (
-    UnknownProjectFileHeaderParserError,
-    file_header_parser_for_project,
-    parse_cmip5_file_header,
-    parse_cmip6_file_header,
-    parse_file_header,
+from esmporium.enrich.global_attributes import (
+    UnknownProjectGlobalAttributesParserError,
+    global_attributes_parser_for_project,
+    parse_cmip5_global_attributes,
+    parse_cmip6_global_attributes,
+    parse_global_attributes,
 )
 
 
@@ -34,7 +34,7 @@ class TestParsingWhatCmip6Publishes:
     }
 
     def test_every_field_is_read(self):
-        parent = parse_cmip6_file_header(self.ATTRIBUTES)
+        parent = parse_cmip6_global_attributes(self.ATTRIBUTES)
 
         assert parent.parent_project == "CMIP6"
         assert parent.parent_activity == "CMIP"
@@ -53,12 +53,14 @@ class TestParsingWhatCmip6Publishes:
         root simply carries none of the keys -- hence a sentinel list rather than one
         string.
         """
-        parent = parse_cmip6_file_header({"parent_experiment_id": "no parent"})
+        parent = parse_cmip6_global_attributes({"parent_experiment_id": "no parent"})
 
         assert not parent.declares_a_parent
 
     def test_a_file_carrying_no_parent_keys_declares_no_parent(self):
-        assert not parse_cmip6_file_header({"source_id": "TaiESM1"}).declares_a_parent
+        assert not parse_cmip6_global_attributes(
+            {"source_id": "TaiESM1"}
+        ).declares_a_parent
 
     def test_piControl_is_not_assumed_to_be_a_root(self):
         """
@@ -68,7 +70,7 @@ class TestParsingWhatCmip6Publishes:
         stop at `piControl`, and reading one as a root would be wrong -- which is why
         `find_parents` stops on a named experiment rather than on a guess.
         """
-        parent = parse_cmip6_file_header(
+        parent = parse_cmip6_global_attributes(
             {
                 "parent_experiment_id": "piControl-spinup",
                 "parent_source_id": "TaiESM1",
@@ -103,7 +105,7 @@ class TestParsingWhatCmip5Publishes:
     }
 
     def test_the_differently_named_fields_are_read(self):
-        parent = parse_cmip5_file_header(self.ATTRIBUTES, **self.CHILD)
+        parent = parse_cmip5_global_attributes(self.ATTRIBUTES, **self.CHILD)
 
         assert parent.parent_experiment == "piControl"
         # CMIP5 calls the variant label `parent_experiment_rip`.
@@ -126,7 +128,7 @@ class TestParsingWhatCmip5Publishes:
         spelling would be searched for and never found -- and the failure would look
         like "this parent is not published" rather than like a naming mismatch.
         """
-        parent = parse_cmip5_file_header(self.ATTRIBUTES, **self.CHILD)
+        parent = parse_cmip5_global_attributes(self.ATTRIBUTES, **self.CHILD)
 
         assert parent.parent_model == "BCC-CSM1.1(m)"
         assert parent.parent_project == "CMIP5"
@@ -135,7 +137,7 @@ class TestParsingWhatCmip5Publishes:
         assert parent.parent_model != self.ATTRIBUTES["model_id"]
 
     def test_what_cmip5_simply_does_not_have_is_left_alone(self):
-        parent = parse_cmip5_file_header(self.ATTRIBUTES, **self.CHILD)
+        parent = parse_cmip5_global_attributes(self.ATTRIBUTES, **self.CHILD)
 
         # CMIP5 has no concept of an activity.
         assert parent.parent_activity is None
@@ -154,7 +156,7 @@ class TestParsingWhatCmip5Publishes:
         run in the archive into one asserting a parent it never named, which
         resolution could only fail on.
         """
-        parent = parse_cmip5_file_header(
+        parent = parse_cmip5_global_attributes(
             {"parent_experiment_id": "N/A", "model_id": "bcc-csm1-1-m"},
             **self.CHILD,
         )
@@ -171,7 +173,7 @@ class TestParsingWhatCmip5Publishes:
         -- there one field is unknown and the record still declares a parent. The gap
         is left as a gap, for a fix to close.
         """
-        parent = parse_cmip5_file_header(
+        parent = parse_cmip5_global_attributes(
             {"parent_experiment_id": "historical", "parent_experiment_rip": "N/A"},
             project="CMIP5",
             model="CMCC-CM",
@@ -193,7 +195,7 @@ class TestParsingWhatCmip5Publishes:
         unstated origin. With no `parent_time_units` published there is nothing to
         tell them apart, so this is stored as what a file said and never interpreted.
         """
-        parent = parse_cmip5_file_header(
+        parent = parse_cmip5_global_attributes(
             {"parent_experiment_id": "piControl", "branch_time": branch_time},
             **self.CHILD,
         )
@@ -203,22 +205,23 @@ class TestParsingWhatCmip5Publishes:
 
 class TestChoosingAParser:
     def test_each_project_gets_its_own(self):
-        assert file_header_parser_for_project("CMIP5") is parse_cmip5_file_header
-        assert file_header_parser_for_project("CMIP6") is parse_cmip6_file_header
+        assert (
+            global_attributes_parser_for_project("CMIP5")
+            is parse_cmip5_global_attributes
+        )
+        assert (
+            global_attributes_parser_for_project("CMIP6")
+            is parse_cmip6_global_attributes
+        )
 
-    def test_cmip7_refuses_although_we_search_it(self):
+    def test_cmip7_shares_cmip6s_parser(self):
         """
-        A project we search is not therefore a project whose headers we read
-
-        CMIP7 publishes its parent in the index, so nothing asks for its header, and
-        no CMIP7 file has been read to find out what its attributes are called.
-        Lending it CMIP6's parser would be the guess the test below rules out.
+        CMIP7 files name their parent with CMIP6's attributes
         """
-        with pytest.raises(UnknownProjectFileHeaderParserError) as caught:
-            file_header_parser_for_project("CMIP7")
-
-        assert caught.value.project == "CMIP7"
-        assert caught.value.known == ("CMIP5", "CMIP6")
+        assert (
+            global_attributes_parser_for_project("CMIP7")
+            is parse_cmip6_global_attributes
+        )
 
     def test_an_unknown_project_refuses_rather_than_guessing(self):
         """
@@ -228,18 +231,18 @@ class TestChoosingAParser:
         would record that every dataset in the project is a root of the tree, which is
         a plausible-looking and completely wrong answer.
         """
-        with pytest.raises(UnknownProjectFileHeaderParserError) as caught:
-            file_header_parser_for_project("CORDEX")
+        with pytest.raises(UnknownProjectGlobalAttributesParserError) as caught:
+            global_attributes_parser_for_project("CORDEX")
 
         assert caught.value.project == "CORDEX"
         assert "CMIP5" in caught.value.known
 
 
-def test_parse_file_header_hands_the_child_to_the_project_parser():
+def test_parse_global_attributes_hands_the_child_to_the_project_parser():
     """
     The child's project picks the parser, and its model is what CMIP5 infers
     """
-    parent = parse_file_header(
+    parent = parse_global_attributes(
         {"parent_experiment_id": "piControl", "parent_experiment_rip": "r1i1p1"},
         project="CMIP5",
         model="BCC-CSM1.1(m)",

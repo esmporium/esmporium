@@ -18,7 +18,7 @@ from esmporium.datasets.time import (
     MismatchedTimeAxisError,
     NoEpochError,
     UnknownCalendarError,
-    convert_time_point,
+    convert_time_range,
 )
 
 if TYPE_CHECKING:
@@ -294,9 +294,6 @@ def _moved_onto(time_range: TimeRange, axis: TimeAxis) -> TimeRange | str:
         )
 
     try:
-        return type(time_range)(
-            start=convert_time_point(time_range.start, axis),
-            end_exclusive=convert_time_point(time_range.end_exclusive, axis),
-        )
+        return convert_time_range(time_range, axis)
     except (MismatchedTimeAxisError, UnknownCalendarError, NoEpochError) as error:
         return str(error)

@@ -8,20 +8,20 @@ import pytest
 
 from esmporium.datasets.no_time_axis import NO_TIME_AXIS_INTERVALS_BY_PROJECT
 from esmporium.datasets.time import TimeDelta, TimeRange, TimeStep
-from esmporium.enrich.known_parsers import (
+from esmporium.enrich.filename import (
     CLIMATOLOGY_SUFFIX,
     FILENAME_TIME_PARSERS_BY_PROJECT,
+    CalendarRequiredError,
+    PublishedRange,
     UnknownProjectFilenameTimeParserError,
-    UnknownReportingIntervalError,
-    delta_of_reporting_interval,
+    UnreadableTimestampError,
     parse_trailing_range,
     parser_for_project,
     step_of_stamp,
 )
-from esmporium.enrich.protocol import (
-    CalendarRequiredError,
-    PublishedRange,
-    UnreadableTimestampError,
+from esmporium.enrich.reporting_intervals import (
+    UnknownReportingIntervalError,
+    delta_of_reporting_interval,
 )
 
 
@@ -338,7 +338,7 @@ def test_an_unknown_project_has_no_parser_and_no_fallback():
 
 def test_a_project_can_be_added_without_forking_anything():
     """
-    The registry idiom `FILE_HEADER_PARSERS_BY_PROJECT` already sets
+    The registry idiom `GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT` already sets
     """
 
     def parse_mip1(filename):

@@ -5,8 +5,8 @@ For time and ancestry purposes that is the run's parent and where it branched fr
 `parent_*` attributes and the branch times, which CMIP6 and CMIP7 publish in full and
 CMIP5 publishes in part. Which attributes carry them, and what an absent one means, is
 each project's own convention, so the parsing is one function per project, collected in
-[FILE_HEADER_PARSERS_BY_PROJECT][(m).FILE_HEADER_PARSERS_BY_PROJECT], and
-[parse_file_header][(m).parse_file_header] picks one.
+[GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][(m).GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT], and
+[parse_global_attributes][(m).parse_global_attributes] picks one.
 
 The input is the global attributes exactly as [esmporium.headers][] read them
 ([FileHeader.global_attributes][esmporium.headers.FileHeader.global_attributes]).
@@ -144,12 +144,12 @@ def _number(attributes: Mapping[str, object], name: str) -> float | None:
     return None
 
 
-class FileHeaderParser(Protocol):
+class GlobalAttributesParser(Protocol):
     """
     Turns one file's global attributes into what it says about its parent
 
     One per project, collected in
-    [FILE_HEADER_PARSERS_BY_PROJECT][(m).FILE_HEADER_PARSERS_BY_PROJECT].
+    [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][(m).GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
     """
 
     def __call__(
@@ -177,7 +177,7 @@ class FileHeaderParser(Protocol):
             are unused. They are here for CMIP5, which publishes no parent model and so
             has to take the child's -- and which must take it from **here** rather than
             from the file's own `model_id`, for the reason
-            [parse_cmip5_file_header][(m).parse_cmip5_file_header] gives.
+            [parse_cmip5_global_attributes][(m).parse_cmip5_global_attributes] gives.
 
         Returns
         -------
@@ -190,7 +190,7 @@ class FileHeaderParser(Protocol):
         """
 
 
-def parse_cmip6_file_header(
+def parse_cmip6_global_attributes(
     attributes: Mapping[str, object],
     *,
     project: str | None = None,
@@ -201,7 +201,9 @@ def parse_cmip6_file_header(
 
     These projects publish the parent completely, so nothing here is inferred: the
     file names the parent's era, activity, model, experiment and variant, and both
-    branch times. Confirmed against live CMIP6 files on 2026-11-05.
+    branch times. Confirmed against live CMIP6 files on 2026-11-05, and against the
+    CMIP7 `CanESM5-1` `1pctCO2` and `UKESM1-3-LL` `tminavg` files recorded in
+    `tests/test-data/headers/` on 2026-11-27.
 
     Parameters
     ----------
@@ -210,8 +212,8 @@ def parse_cmip6_file_header(
 
     project
         The project of the simulation whose file this is. **Unused**, and accepted only
-        so that this satisfies [FileHeaderParser][(m).FileHeaderParser] -- a project
-        which publishes its parent in full has nothing to infer.
+        so that this satisfies [GlobalAttributesParser][(m).GlobalAttributesParser] --
+        a project which publishes its parent in full has nothing to infer.
 
     model
         The model of the simulation whose file this is. **Unused**, for the same reason.
@@ -223,7 +225,7 @@ def parse_cmip6_file_header(
 
     Examples
     --------
-    >>> parent = parse_cmip6_file_header(
+    >>> parent = parse_cmip6_global_attributes(
     ...     {
     ...         "parent_mip_era": "CMIP6",
     ...         "parent_activity_id": "CMIP",
@@ -242,7 +244,9 @@ def parse_cmip6_file_header(
 
     A root run, which CMIP6 announces with a sentinel:
 
-    >>> parse_cmip6_file_header({"parent_experiment_id": "no parent"}).declares_a_parent
+    >>> parse_cmip6_global_attributes(
+    ...     {"parent_experiment_id": "no parent"}
+    ... ).declares_a_parent
     False
     """
     return ParentInfo(
@@ -257,7 +261,7 @@ def parse_cmip6_file_header(
     )
 
 
-def parse_cmip5_file_header(
+def parse_cmip5_global_attributes(
     attributes: Mapping[str, object], *, project: str, model: str
 ) -> ParentInfo:
     """
@@ -289,7 +293,7 @@ def parse_cmip5_file_header(
     Examples
     --------
     >>> child = {"project": "CMIP5", "model": "BCC-CSM1.1(m)"}
-    >>> parent = parse_cmip5_file_header(
+    >>> parent = parse_cmip5_global_attributes(
     ...     {
     ...         "parent_experiment_id": "piControl",
     ...         "parent_experiment_rip": "r1i1p1",
@@ -314,7 +318,7 @@ def parse_cmip5_file_header(
 
     A root run declares no parent, and nothing is inferred onto it:
 
-    >>> root = parse_cmip5_file_header({"parent_experiment_id": "N/A"}, **child)
+    >>> root = parse_cmip5_global_attributes({"parent_experiment_id": "N/A"}, **child)
     >>> root.declares_a_parent
     False
     >>> print(root.parent_model)
@@ -323,7 +327,7 @@ def parse_cmip5_file_header(
     A model which publishes no usable variant label still declares its parent, and the
     gap is left as a gap for a fix to close:
 
-    >>> partial = parse_cmip5_file_header(
+    >>> partial = parse_cmip5_global_attributes(
     ...     {"parent_experiment_id": "historical", "parent_experiment_rip": "N/A"},
     ...     **child,
     ... )
@@ -352,13 +356,16 @@ def parse_cmip5_file_header(
     )
 
 
-FILE_HEADER_PARSERS_BY_PROJECT: Mapping[str, FileHeaderParser] = {
-    "CMIP5": parse_cmip5_file_header,
-    "CMIP6": parse_cmip6_file_header,
+GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT: Mapping[str, GlobalAttributesParser] = {
+    "CMIP5": parse_cmip5_global_attributes,
+    "CMIP6": parse_cmip6_global_attributes,
+    "CMIP7": parse_cmip6_global_attributes,
 }
 """
 Which parser turns each project's global attributes into a
 [ParentInfo][esmporium.search.ParentInfo]
+
+CMIP7 writes its parent with CMIP6's attribute names, so it shares CMIP6's parser.
 
 Keyed by [Dataset.project][esmporium.db.schema.Dataset.project]. **Keyed by project
 and not by file format**, which is worth stating because the formats vary within a
@@ -367,11 +374,11 @@ format decides who reads the bytes ([esmporium.headers][] settles that from the 
 themselves); the project decides what the attributes mean.
 
 Pass a mapping of your own to override one, or to add a project, e.g.
-`{**FILE_HEADER_PARSERS_BY_PROJECT, "CMIP5": my_parser}`.
+`{**GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT, "CMIP5": my_parser}`.
 """
 
 
-class UnknownProjectFileHeaderParserError(KeyError):
+class UnknownProjectGlobalAttributesParserError(KeyError):
     """
     Raised when a project's file header has no parser
     """
@@ -393,10 +400,12 @@ class UnknownProjectFileHeaderParserError(KeyError):
         )
 
 
-def file_header_parser_for_project(
+def global_attributes_parser_for_project(
     project: str,
-    parsers: Mapping[str, FileHeaderParser] = FILE_HEADER_PARSERS_BY_PROJECT,
-) -> FileHeaderParser:
+    parsers: Mapping[
+        str, GlobalAttributesParser
+    ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
+) -> GlobalAttributesParser:
     """
     Get the file header parser for one project
 
@@ -416,22 +425,24 @@ def file_header_parser_for_project(
 
     Raises
     ------
-    UnknownProjectFileHeaderParserError
+    UnknownProjectGlobalAttributesParserError
         `project` has no parser.
     """
     found = parsers.get(project)
     if found is None:
-        raise UnknownProjectFileHeaderParserError(project, parsers)
+        raise UnknownProjectGlobalAttributesParserError(project, parsers)
 
     return found
 
 
-def parse_file_header(
+def parse_global_attributes(
     attributes: Mapping[str, object],
     *,
     project: str,
     model: str,
-    parsers: Mapping[str, FileHeaderParser] = FILE_HEADER_PARSERS_BY_PROJECT,
+    parsers: Mapping[
+        str, GlobalAttributesParser
+    ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
 ) -> ParentInfo:
     """
     Parse everything a file's global attributes say
@@ -454,7 +465,7 @@ def parse_file_header(
 
     parsers
         Which parser to use per project. See
-        [FILE_HEADER_PARSERS_BY_PROJECT][(m).FILE_HEADER_PARSERS_BY_PROJECT].
+        [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][(m).GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
 
     Returns
     -------
@@ -466,12 +477,12 @@ def parse_file_header(
 
     Raises
     ------
-    UnknownProjectFileHeaderParserError
+    UnknownProjectGlobalAttributesParserError
         `project` has no parser
 
     Examples
     --------
-    >>> parent = parse_file_header(
+    >>> parent = parse_global_attributes(
     ...     {
     ...         "parent_experiment_id": "piControl",
     ...         "parent_variant_label": "r1i1p1f1",
@@ -486,6 +497,6 @@ def parse_file_header(
     >>> parent.parent_experiment, parent.branch_time_in_parent
     ('piControl', 438000.0)
     """
-    parser = file_header_parser_for_project(project, parsers)
+    parser = global_attributes_parser_for_project(project, parsers)
 
     return parser(attributes, project=project, model=model)

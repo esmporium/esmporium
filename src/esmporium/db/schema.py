@@ -1765,7 +1765,7 @@ class ParentInfoSource(str, Enum):
     fetching anyway, so recording them costs no extra request.
     """
 
-    FILE_HEADER = "file_header"
+    GLOBAL_ATTRIBUTES = "global_attributes"
     """
     It was read out of a data file's global attributes
 
@@ -2028,7 +2028,8 @@ class DatasetVersionParent(EsmporiumBase, table=True):
     **Only ever read out of a file.** No search API publishes a branch time: an
     ESGF-NG STAC item carries the parent's identity and its time units but neither
     branch time. A value here
-    came from a [FILE_HEADER][esmporium.db.schema.ParentInfoSource.FILE_HEADER] or a
+    came from a
+    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] or a
     [FIX][esmporium.db.schema.ParentInfoSource.FIX].
 
     **Stored exactly as published and never interpreted**, which matters most for
@@ -2076,7 +2077,7 @@ class DatasetVersionParent(EsmporiumBase, table=True):
     answer can be traced back.
 
     `None` when this did not come from a search document, i.e. for a
-    [FILE_HEADER][esmporium.db.schema.ParentInfoSource.FILE_HEADER] or a
+    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] or a
     [FIX][esmporium.db.schema.ParentInfoSource.FIX].
     """
 
@@ -2085,8 +2086,8 @@ class DatasetVersionParent(EsmporiumBase, table=True):
     The file whose header this was read out of, when it was read from one
 
     See [File][esmporium.db.schema.File]. Set on every
-    [FILE_HEADER][esmporium.db.schema.ParentInfoSource.FILE_HEADER] row and `None` on
-    every other source, since a search document is not a file.
+    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] row and
+    `None` on every other source, since a search document is not a file.
 
     **Including on the sibling datasets whose own files were never read.** One header
     answers a whole simulation, so a simulation's other datasets get their facts from

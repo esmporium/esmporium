@@ -35,6 +35,7 @@ from esmporium.search.result_parsing import (
     DataNodeInfo,
     FileInfo,
     ParentInfo,
+    PublishedTimeValues,
 )
 
 
@@ -755,6 +756,57 @@ def stac_parent_info(
         parent_experiment=read["parent_experiment"],
         parent_variant_label=read["parent_variant_label"],
         parent_time_units=read["parent_time_units"],
+    )
+
+
+def stac_time_values(
+    feature: dict[str, Any], api: SearchAPI | None = None
+) -> PublishedTimeValues:
+    """
+    Read the first and last time value a STAC feature publishes
+
+    The item's `start_datetime` and `end_datetime` properties.
+
+    Parameters
+    ----------
+    feature
+        Feature (i.e. document) to read
+
+    api
+        The search API the feature came from
+
+        Only used to say who answered if a property cannot be read.
+
+    Returns
+    -------
+    :
+        The two values, as the feature wrote them
+
+    Raises
+    ------
+    UnreadableResponseError
+        `feature` carries no `properties` at all
+
+    MultipleFacetValuesError
+        One of the properties maps to more than one value
+
+    Examples
+    --------
+    >>> stac_time_values(
+    ...     {
+    ...         "properties": {
+    ...             "start_datetime": "2022-01-16T00:00:00Z",
+    ...             "end_datetime": "2100-12-16T00:00:00Z",
+    ...         }
+    ...     }
+    ... )
+    PublishedTimeValues(first='2022-01-16T00:00:00Z', last='2100-12-16T00:00:00Z')
+    """
+    context = describe_search_api(api) if api is not None else None
+
+    return PublishedTimeValues(
+        first=stac_read_facet_as_string(feature, "start_datetime", context),
+        last=stac_read_facet_as_string(feature, "end_datetime", context),
     )
 
 
