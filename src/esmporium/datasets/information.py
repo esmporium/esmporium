@@ -205,6 +205,19 @@ class Assumption(str, Enum):
     data starts and ends.
     """
 
+    BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND = (
+        "branch_time_in_child_is_first_time_bound"
+    )
+    """
+    The child branched at its own first time bound
+
+    How a branch point gets a child end when its project publishes no
+    `branch_time_in_child`, which is every CMIP5 file: see
+    [BranchTimeInChild.ASSUMED_FIRST_TIME_BOUND][esmporium.datasets.BranchTimeInChild.ASSUMED_FIRST_TIME_BOUND].
+    Wrong whenever a leading file is missing, which nothing published can show. A fix
+    which states the child end replaces it.
+    """
+
 
 class NoRangeReason(str, Enum):
     """

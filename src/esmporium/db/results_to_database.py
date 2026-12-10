@@ -26,7 +26,7 @@ from esmporium.db.schema import (
     DatasetRawDoc,
     DatasetVersion,
     DatasetVersionDataNodeLink,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     File,
     ParentInfoSource,
     ParentResolution,
@@ -351,7 +351,7 @@ class IngestedDocument:
     Empty for the same documents as `files`.
     """
 
-    parent_info: tuple[DatasetVersionParent, ...] = ()
+    parent_info: tuple[DatasetVersionParentInfo, ...] = ()
     """
     The parent assertion rows written for this document, flushed
 
@@ -825,8 +825,8 @@ PARENT_FACT_COLUMNS: tuple[str, ...] = (
     "branch_time_in_child",
 )
 """
-The columns of [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent] which
-describe the parent
+The columns of [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo]
+which describe the parent
 
 i.e. everything a source *asserts*, as opposed to the columns which identify the row
 (`dataset_version_id` and `source`), say how far it has got (`resolution`) or say where
@@ -848,7 +848,7 @@ class ParentFactsChangedWarning(UserWarning):
 
 
 def parent_fact_differences(
-    stored: DatasetVersionParent, info: ParentInfo
+    stored: DatasetVersionParentInfo, info: ParentInfo
 ) -> dict[str, tuple[Any, Any]]:
     """
     Find the parent facts a source asserts which disagree with what we hold
@@ -886,7 +886,9 @@ def parent_fact_differences(
     return differences
 
 
-def check_parent_facts_agree(stored: DatasetVersionParent, info: ParentInfo) -> None:
+def check_parent_facts_agree(
+    stored: DatasetVersionParentInfo, info: ParentInfo
+) -> None:
     """
     Check a source describes a parent we already hold the same way, and say so if not
 
@@ -933,7 +935,7 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
     source: ParentInfoSource,
     raw_doc_id: int | None = None,
     file_id: int | None = None,
-) -> DatasetVersionParent:
+) -> DatasetVersionParentInfo:
     """
     Write one source's answer about which simulation a version branched from
 
@@ -971,7 +973,7 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
     stored = get_or_create(
         session,
         lambda: _find_parent_info(session, dataset_version_id, source),
-        lambda: DatasetVersionParent(
+        lambda: DatasetVersionParentInfo(
             dataset_version_id=dataset_version_id,
             source=source,
             resolution=(
@@ -1025,12 +1027,12 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
 
 def _find_parent_info(
     session: Session, dataset_version_id: int, source: ParentInfoSource
-) -> DatasetVersionParent | None:
+) -> DatasetVersionParentInfo | None:
     """Find this source's answer about this version's parent, if we hold one."""
     return session.exec(
-        select(DatasetVersionParent).where(
-            DatasetVersionParent.dataset_version_id == dataset_version_id,
-            DatasetVersionParent.source == source,
+        select(DatasetVersionParentInfo).where(
+            DatasetVersionParentInfo.dataset_version_id == dataset_version_id,
+            DatasetVersionParentInfo.source == source,
         )
     ).one_or_none()
 

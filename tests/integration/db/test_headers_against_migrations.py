@@ -20,7 +20,7 @@ from esmporium.db.schema import (
     DataNode,
     Dataset,
     DatasetVersion,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     File,
     HeaderReadCallRecord,
     ParentInfoSource,
@@ -166,7 +166,7 @@ def test_branch_times_round_trip_on_a_parent_assertion(migrated):
         _, _, version_id = _a_file(session)
 
         session.add(
-            DatasetVersionParent(
+            DatasetVersionParentInfo(
                 dataset_version_id=version_id,
                 source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                 resolution=ParentResolution.UNRESOLVED,
@@ -181,7 +181,7 @@ def test_branch_times_round_trip_on_a_parent_assertion(migrated):
         )
         session.commit()
 
-        row = session.exec(select(DatasetVersionParent)).one()
+        row = session.exec(select(DatasetVersionParentInfo)).one()
 
     assert row.branch_time_in_parent == 438000.0
     assert row.branch_time_in_child == 0.0
@@ -201,7 +201,7 @@ def test_a_branch_time_of_zero_is_not_the_same_as_no_branch_time(migrated):
         _, _, version_id = _a_file(session)
 
         session.add(
-            DatasetVersionParent(
+            DatasetVersionParentInfo(
                 dataset_version_id=version_id,
                 source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                 resolution=ParentResolution.UNRESOLVED,
@@ -212,7 +212,7 @@ def test_a_branch_time_of_zero_is_not_the_same_as_no_branch_time(migrated):
         )
         session.commit()
 
-        row = session.exec(select(DatasetVersionParent)).one()
+        row = session.exec(select(DatasetVersionParentInfo)).one()
 
     assert row.branch_time_in_parent == 0.0
     assert row.branch_time_in_parent is not None

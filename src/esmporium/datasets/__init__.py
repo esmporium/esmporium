@@ -12,6 +12,7 @@ from esmporium.datasets.data_access import (
     AccessService,
     ContainerFormat,
     DownloadOutcome,
+    HeaderLayout,
     HeaderReadOutcome,
 )
 from esmporium.datasets.facets import DATASET_FACET_COLUMNS
@@ -79,6 +80,7 @@ __all__ = [
     "DownloadOutcome",
     "EmptyTimeRangeError",
     "FractionalCalendarFreeDeltaError",
+    "HeaderLayout",
     "HeaderReadOutcome",
     "InformationSource",
     "MismatchedTimeAxisError",

@@ -34,7 +34,7 @@ from sqlmodel import Session, create_engine, select
 
 from esmporium.db import (
     DatasetParentLink,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     HeaderReadCallRecord,
     ParentInfoSource,
     ParentVersionChoice,
@@ -244,7 +244,7 @@ def report(engine, *, file_bytes: int) -> None:
     with Session(engine) as session:
         heading("4. what was recorded")
 
-        rows = session.exec(select(DatasetVersionParent)).all()
+        rows = session.exec(select(DatasetVersionParentInfo)).all()
         by_claim: dict[tuple, int] = {}
         for row in rows:
             claim = (

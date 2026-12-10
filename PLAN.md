@@ -1685,6 +1685,12 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
+- **Two vocabularies for where a fact came from.** `ParentInfoSource`
+  (`SEARCH_METADATA`, `GLOBAL_ATTRIBUTES`, `FIX`), on `DatasetVersionParentInfo`, and
+  `InformationSource` (`SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`,
+  `VARIABLE_ATTRIBUTES`, `VARIABLE_VALUES`, `FIX`), on C3's tables, overlap, and name
+  the search index differently. Left apart in C3 to keep it to storage; folding the
+  first into the second is a rename of stored values, so step 22 is the natural time.
 
 ## Out of scope, named as follow-ups
 

@@ -23,7 +23,7 @@ from esmporium.db.schema import (
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
@@ -864,7 +864,7 @@ class ParentLinkMissingError(RuntimeError):
 
 
 def _parent_provenance(
-    info: DatasetVersionParent, link: DatasetParentLink | None
+    info: DatasetVersionParentInfo, link: DatasetParentLink | None
 ) -> str:
     """
     Describe how a parent came to be this dataset version's parent
@@ -957,8 +957,8 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     """
     rows = list(
         session.exec(
-            select(DatasetVersionParent).where(
-                col(DatasetVersionParent.dataset_version_id) == entry.id
+            select(DatasetVersionParentInfo).where(
+                col(DatasetVersionParentInfo.dataset_version_id) == entry.id
             )
         )
     )

@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from esmporium.datasets import HeaderReadOutcome
 from esmporium.db import (
     DatasetParentLink,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     HeaderReadCallRecord,
     ParentInfoSource,
     ParentResolution,
@@ -160,7 +160,7 @@ def test_a_cmip6_chain_is_walked_from_a_header(migrated_engine):
         assert result.hops >= 1
         assert result.linked, "a parent was found but never linked to a dataset"
 
-        facts = session.exec(select(DatasetVersionParent)).all()
+        facts = session.exec(select(DatasetVersionParentInfo)).all()
         header_facts = [
             row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
         ]
@@ -256,7 +256,7 @@ def test_a_cmip5_chain_is_walked_from_a_header(migrated_engine):
             "the file's rather than the index's, this is what that looks like"
         )
 
-        facts = session.exec(select(DatasetVersionParent)).all()
+        facts = session.exec(select(DatasetVersionParentInfo)).all()
         header_facts = [
             row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
         ]

@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-from esmporium.headers.contents import DEFAULT_TIME_VARIABLE, HeaderLayout
+from esmporium.datasets import HeaderLayout
+from esmporium.headers.contents import DEFAULT_TIME_VARIABLE
 from esmporium.headers.errors import (
     MissingVariableAttributesError,
     NoSuchVariableError,

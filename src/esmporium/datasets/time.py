@@ -2148,8 +2148,8 @@ class BranchPoint:
     Where the child branched, on the parent's axis
 
     Published as `branch_time_in_parent`, a float, on
-    [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent]. The axis it
-    counts on is published only by some projects: a CMIP6 header gives
+    [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo]. The axis
+    it counts on is published only by some projects: a CMIP6 header gives
     `parent_time_units` beside it, CMIP7 publishes them in the search index, and CMIP5
     publishes a bare `branch_time` with no units at all -- which is why a CMIP5 branch
     point needs a fix before one of these can be built.

@@ -147,7 +147,7 @@ class ParentInfo:
     The parent simulation one search document declared
 
     The search-layer mirror of
-    [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent].
+    [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo].
 
     Every field is optional because what identifies a parent is a *simulation* --
     a model, an experiment and a variant -- and a document can name all of that, or
@@ -160,43 +160,43 @@ class ParentInfo:
     parent_project: str | None
     """
     See
-    [DatasetVersionParent.parent_project][esmporium.db.schema.DatasetVersionParent.parent_project].
+    [DatasetVersionParentInfo.parent_project][esmporium.db.schema.DatasetVersionParentInfo.parent_project].
     """
 
     parent_activity: str | None
     """
     See
-    [DatasetVersionParent.parent_activity][esmporium.db.schema.DatasetVersionParent.parent_activity].
+    [DatasetVersionParentInfo.parent_activity][esmporium.db.schema.DatasetVersionParentInfo.parent_activity].
     """
 
     parent_model: str | None
     """
     See
-    [DatasetVersionParent.parent_model][esmporium.db.schema.DatasetVersionParent.parent_model].
+    [DatasetVersionParentInfo.parent_model][esmporium.db.schema.DatasetVersionParentInfo.parent_model].
     """
 
     parent_experiment: str | None
     """
     See
-    [DatasetVersionParent.parent_experiment][esmporium.db.schema.DatasetVersionParent.parent_experiment].
+    [DatasetVersionParentInfo.parent_experiment][esmporium.db.schema.DatasetVersionParentInfo.parent_experiment].
     """
 
     parent_variant_label: str | None
     """
     See
-    [DatasetVersionParent.parent_variant_label][esmporium.db.schema.DatasetVersionParent.parent_variant_label].
+    [DatasetVersionParentInfo.parent_variant_label][esmporium.db.schema.DatasetVersionParentInfo.parent_variant_label].
     """
 
     parent_time_units: str | None
     """
     See
-    [DatasetVersionParent.parent_time_units][esmporium.db.schema.DatasetVersionParent.parent_time_units].
+    [DatasetVersionParentInfo.parent_time_units][esmporium.db.schema.DatasetVersionParentInfo.parent_time_units].
     """
 
     branch_time_in_parent: float | None = None
     """
     See
-    [DatasetVersionParent.branch_time_in_parent][esmporium.db.schema.DatasetVersionParent.branch_time_in_parent].
+    [DatasetVersionParentInfo.branch_time_in_parent][esmporium.db.schema.DatasetVersionParentInfo.branch_time_in_parent].
 
     **Defaulted, unlike every field above it**, because the two branch times are the
     only facts here that no *search* document carries -- they come from a file header
@@ -207,7 +207,7 @@ class ParentInfo:
     branch_time_in_child: float | None = None
     """
     See
-    [DatasetVersionParent.branch_time_in_child][esmporium.db.schema.DatasetVersionParent.branch_time_in_child].
+    [DatasetVersionParentInfo.branch_time_in_child][esmporium.db.schema.DatasetVersionParentInfo.branch_time_in_child].
     """
 
     @property

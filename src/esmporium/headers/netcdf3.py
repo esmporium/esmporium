@@ -47,11 +47,11 @@ from dataclasses import dataclass
 from math import prod
 from typing import TYPE_CHECKING
 
+from esmporium.datasets import HeaderLayout
 from esmporium.headers.contents import (
     BoundsAttribute,
     FileHeader,
     FirstAndLastTimeBounds,
-    HeaderLayout,
     bounds_named_by,
 )
 from esmporium.headers.errors import TruncatedHeaderError, UnreadableHeaderError

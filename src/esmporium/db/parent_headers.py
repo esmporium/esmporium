@@ -23,7 +23,7 @@ from esmporium.db.results_to_database import flushed_id, save_parent_info
 from esmporium.db.schema import (
     Dataset,
     DatasetVersion,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     File,
     ParentInfoSource,
 )
@@ -202,11 +202,11 @@ class HeaderReadPlan:
     """
     Versions whose facts can be copied from another version of the same simulation
 
-    Keyed by the version needing facts, valued by the `DatasetVersionParent` row id to
-    copy from. **The fast path, and it costs nothing at all**: if the parent of a
-    simulation's `tas` is already stored, its `tos` has the same parent, so there is
-    no reason to read a second header. This is what makes attaching ancestry to a
-    whole archive affordable.
+    Keyed by the version needing facts, valued by the `DatasetVersionParentInfo` row id
+    to copy from. **The fast path, and it costs nothing at all**: if the parent of a
+    simulation's `tas` is already stored, its `tos` has the same parent, so there is no
+    reason to read a second header. This is what makes attaching ancestry to a whole
+    archive affordable.
     """
 
     unreadable: tuple[ParentSimulation, ...]
@@ -250,8 +250,8 @@ def _versions_needing_facts(
 
     already = set(
         session.exec(
-            select(DatasetVersionParent.dataset_version_id).where(
-                col(DatasetVersionParent.dataset_version_id).in_(wanted)
+            select(DatasetVersionParentInfo.dataset_version_id).where(
+                col(DatasetVersionParentInfo.dataset_version_id).in_(wanted)
             )
         ).all()
     )
@@ -271,7 +271,7 @@ def _versions_needing_facts(
 
 def _stored_assertion_for(
     session: Session, simulation: ParentSimulation
-) -> DatasetVersionParent | None:
+) -> DatasetVersionParentInfo | None:
     """
     Find a header-derived assertion already stored for any version of a simulation
 
@@ -300,20 +300,21 @@ def _stored_assertion_for(
         job.
     """
     return session.exec(
-        select(DatasetVersionParent)
+        select(DatasetVersionParentInfo)
         .join(
             DatasetVersion,
-            col(DatasetVersionParent.dataset_version_id) == col(DatasetVersion.id),
+            col(DatasetVersionParentInfo.dataset_version_id) == col(DatasetVersion.id),
         )
         .join(Dataset, col(DatasetVersion.dataset_id) == col(Dataset.id))
         .where(
-            col(DatasetVersionParent.source) == ParentInfoSource.GLOBAL_ATTRIBUTES.value
+            col(DatasetVersionParentInfo.source)
+            == ParentInfoSource.GLOBAL_ATTRIBUTES.value
         )
         .where(col(Dataset.project) == simulation.project)
         .where(col(Dataset.model) == simulation.model)
         .where(col(Dataset.experiment) == simulation.experiment)
         .where(col(Dataset.variant_label) == simulation.variant_label)
-        .order_by(col(DatasetVersionParent.id))
+        .order_by(col(DatasetVersionParentInfo.id))
     ).first()
 
 
@@ -492,7 +493,7 @@ def record_header_parent_facts(
         str, GlobalAttributesParser
     ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
     file_id: int | None = None,
-) -> tuple[DatasetVersionParent, ...]:
+) -> tuple[DatasetVersionParentInfo, ...]:
     """
     Write what one header said, against every dataset version it answers for
 
@@ -566,7 +567,7 @@ def record_header_parent_facts(
 
 def copy_parent_facts(
     session: Session, *, from_row_id: int, to_dataset_version_ids: Collection[int]
-) -> tuple[DatasetVersionParent, ...]:
+) -> tuple[DatasetVersionParentInfo, ...]:
     """
     Copy a stored header assertion onto other versions of the same simulation
 
@@ -579,8 +580,8 @@ def copy_parent_facts(
         The session to write into. Does not commit.
 
     from_row_id
-        The [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent] row to
-        copy
+        The [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo] row
+        to copy
 
     to_dataset_version_ids
         The versions to copy it onto
@@ -590,9 +591,9 @@ def copy_parent_facts(
     :
         The rows written or reused
     """
-    stored = session.get(DatasetVersionParent, from_row_id)
+    stored = session.get(DatasetVersionParentInfo, from_row_id)
     if stored is None:  # pragma: no cover - the caller just read this row's id
-        msg = f"no DatasetVersionParent row with id {from_row_id}"
+        msg = f"no DatasetVersionParentInfo row with id {from_row_id}"
         raise ValueError(msg)
 
     info = ParentInfo(

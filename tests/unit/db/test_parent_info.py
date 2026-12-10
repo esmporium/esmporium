@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 
 from esmporium.db import (
     PARENT_FACT_COLUMNS,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     ParentFactsChangedWarning,
     ParentInfoSource,
     ParentResolution,
@@ -156,7 +156,7 @@ def test_ingesting_a_cmip7_document_records_its_parent(engine):
         assert [len(one.parent_info) for one in ingested] == [
             len(one.versions) for one in ingested
         ]
-        rows = session.exec(select(DatasetVersionParent)).all()
+        rows = session.exec(select(DatasetVersionParentInfo)).all()
         assert len(rows) == sum(len(one.versions) for one in ingested)
         for row in rows:
             assert row.source == ParentInfoSource.SEARCH_METADATA
@@ -177,7 +177,7 @@ def test_ingesting_a_project_without_parents_records_nothing(engine):
         session.commit()
 
         assert all(one.parent_info == () for one in ingested)
-        assert session.exec(select(DatasetVersionParent)).all() == []
+        assert session.exec(select(DatasetVersionParentInfo)).all() == []
 
 
 def test_re_ingesting_the_same_document_reuses_the_row(engine):
@@ -189,12 +189,12 @@ def test_re_ingesting_the_same_document_reuses_the_row(engine):
     with Session(engine) as session:
         ingest_parsed_documents(session, documents)
         session.commit()
-        before = len(session.exec(select(DatasetVersionParent)).all())
+        before = len(session.exec(select(DatasetVersionParentInfo)).all())
 
         ingest_parsed_documents(session, documents)
         session.commit()
 
-        assert len(session.exec(select(DatasetVersionParent)).all()) == before
+        assert len(session.exec(select(DatasetVersionParentInfo)).all()) == before
 
 
 def test_a_silent_source_does_not_erase_what_we_hold(engine, a_dataset_version):
@@ -283,7 +283,7 @@ def test_two_sources_each_get_their_own_row(engine, a_dataset_version):
         session.commit()
 
         rows = session.exec(
-            select(DatasetVersionParent).order_by(DatasetVersionParent.source)
+            select(DatasetVersionParentInfo).order_by(DatasetVersionParentInfo.source)
         ).all()
         assert [row.source for row in rows] == [
             ParentInfoSource.FIX,
@@ -312,7 +312,7 @@ def test_a_record_declaring_no_parent_is_recorded_as_a_root(engine, a_dataset_ve
 
 def test_parent_fact_differences_ignores_silence():
     """Only a real disagreement counts, which is what the merge rule rests on."""
-    held = DatasetVersionParent(
+    held = DatasetVersionParentInfo(
         dataset_version_id=1,
         source=ParentInfoSource.SEARCH_METADATA,
         resolution=ParentResolution.UNRESOLVED,

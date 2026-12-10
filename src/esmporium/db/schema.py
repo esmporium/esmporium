@@ -6,6 +6,7 @@ Database schema
 # from __future__ import annotations
 
 import datetime
+import json
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -17,13 +18,28 @@ from esmporium.datasets.data_access import (
     AccessService,
     ContainerFormat,
     DownloadOutcome,
+    HeaderLayout,
     HeaderReadOutcome,
+)
+from esmporium.datasets.information import (
+    Assumption,
+    InformationSource,
+    SourcedTimeRange,
+)
+from esmporium.datasets.time import (
+    BranchPoint,
+    TimeAxis,
+    TimePoint,
+    TimeRange,
+    TimeUnits,
+    VersionTimeRange,
 )
 
 if TYPE_CHECKING:
-    # Only needed for `SearchAPICallRecord.from_call`'s annotation, which is quoted
-    # by hand below. Importing it at runtime would make the schema -- the lowest
-    # layer of `esmporium.db` -- depend on the whole of `esmporium.search`.
+    # Only needed for annotations, which are quoted by hand below. Importing them at
+    # runtime would make the schema -- the lowest layer of `esmporium.db` -- depend on
+    # the whole of `esmporium.search` and `esmporium.headers`.
+    from esmporium.headers import FileHeader
     from esmporium.search.health import SearchAPICall
 
 
@@ -1774,7 +1790,7 @@ class ParentInfoSource(str, Enum):
     [build_header_facts_provider][esmporium.db.build_header_facts_provider], which
     fetches a few kilobytes of a file and reads its global attributes, and which
     records the file it read on
-    [DatasetVersionParent.file_id][esmporium.db.schema.DatasetVersionParent.file_id].
+    [DatasetVersionParentInfo.file_id][esmporium.db.schema.DatasetVersionParentInfo.file_id].
 
     One row per *simulation's worth* of datasets, in effect: a parent belongs to the
     run rather than to the variable, so one header read is written against every
@@ -1899,7 +1915,7 @@ class ParentVersionChoice(str, Enum):
     """
 
 
-class DatasetVersionParent(EsmporiumBase, table=True):
+class DatasetVersionParentInfo(EsmporiumBase, table=True):
     """
     The parent simulation one source says a dataset version branched from
     """
@@ -2128,13 +2144,13 @@ class DatasetParentLink(EsmporiumBase, table=True):
     """Surrogate key; assigned by the database"""
 
     parent_info_id: int = Field(
-        foreign_key="datasetversionparent.id", unique=True, index=True
+        foreign_key="datasetversionparentinfo.id", unique=True, index=True
     )
     """
     The declared parent this resolves
 
-    See [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent]. Unique in
-    this table: one assertion resolves to one parent dataset, because the child's
+    See [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo]. Unique
+    in this table: one assertion resolves to one parent dataset, because the child's
     variable picks exactly one out of the parent simulation.
     """
 
@@ -2171,3 +2187,1009 @@ class DatasetParentLink(EsmporiumBase, table=True):
 
     See [ParentVersionChoice][esmporium.db.schema.ParentVersionChoice].
     """
+
+
+def _axis_columns(axis: TimeAxis) -> tuple[str, str | None]:
+    """
+    Get the `units` and `calendar` columns for an axis
+
+    Parameters
+    ----------
+    axis
+        The axis
+
+    Returns
+    -------
+    :
+        The units as [TimeUnits.__str__][esmporium.datasets.time.TimeUnits.__str__]
+        renders them, and the calendar
+    """
+    return str(axis.units), axis.calendar
+
+
+def _axis_from_columns(units: str, calendar: str | None) -> TimeAxis:
+    """
+    Get the axis a row's `units` and `calendar` columns describe
+
+    Parameters
+    ----------
+    units
+        The `units` column
+
+    calendar
+        The `calendar` column
+
+    Returns
+    -------
+    :
+        The axis
+    """
+    return TimeAxis(TimeUnits.parse(units), calendar)
+
+
+def _range_from_columns(
+    start: float | None,
+    end_exclusive: float | None,
+    units: str | None,
+    calendar: str | None,
+) -> TimeRange | None:
+    """
+    Get the range a row's value columns describe, if they describe one
+
+    Parameters
+    ----------
+    start
+        The `start` column
+
+    end_exclusive
+        The `end_exclusive` column
+
+    units
+        The `units` column
+
+    calendar
+        The `calendar` column
+
+    Returns
+    -------
+    :
+        The range, or `None` when the row holds none
+
+        Read back through the value type, so a natural row whose ends are not whole
+        numbers raises [NotAWholeStepError][esmporium.datasets.time.NotAWholeStepError]
+        rather than being handed on.
+    """
+    if start is None or end_exclusive is None or units is None:
+        return None
+
+    return TimeRange.from_values(
+        start, end_exclusive, _axis_from_columns(units, calendar)
+    )
+
+
+class FileMetadataDoc(EsmporiumBase, table=True):
+    """
+    Everything one read of a file's header found
+
+    One row per [File][esmporium.db.schema.File] whose bytes we have read. Kept whole,
+    for the reason [DatasetRawDoc][esmporium.db.schema.DatasetRawDoc] keeps whole search
+    records: getting the bytes is the expensive part, so nothing they said is lost to
+    our column choices, and a parser we get wrong can be run again without a data node.
+
+    Mirrors [FileHeader][esmporium.headers.FileHeader], except for its time bounds,
+    which are parsed into [FileTimeRange][esmporium.db.schema.FileTimeRange].
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    file_id: int = Field(foreign_key="file.id", unique=True, index=True)
+    """
+    The file that was read
+
+    See [File][esmporium.db.schema.File]. Unique in this table: a re-read replaces what
+    an earlier read found.
+    """
+
+    global_attributes: str
+    """
+    Every global attribute the file declares, as a JSON object
+
+    Exactly as
+    [FileHeader.global_attributes][esmporium.headers.FileHeader.global_attributes] holds
+    them: nothing renamed or reinterpreted.
+    """
+
+    variable_attributes: str
+    """
+    Every variable's attributes, as a JSON object keyed by variable name
+
+    Every variable the read reached, not only the time variable, in the order the file
+    declares them.
+    """
+
+    layout: HeaderLayout = Field(sa_type=AutoString)
+    """
+    Which on-disk layout the file's first bytes announced
+
+    See [HeaderLayout][esmporium.datasets.HeaderLayout]. Kept so that a bug in one
+    reader can be traced to the rows it wrote.
+    """
+
+    file_size: int = Field(sa_type=BigInteger)
+    """
+    How long the whole file is, in bytes
+
+    `BigInteger` for the same reason as [File.size][esmporium.db.schema.File.size].
+    """
+
+    bytes_read: int
+    """How many bytes of the file the read fetched"""
+
+    n_requests: int
+    """How many separate fetches or reads of the file it took"""
+
+    data_node_id: int | None = Field(
+        default=None, foreign_key="datanode.id", index=True
+    )
+    """
+    The data node the bytes came from, or `None` for a local file
+
+    See [DataNode][esmporium.db.schema.DataNode].
+    """
+
+    data_access_id: int | None = Field(
+        default=None, foreign_key="dataaccess.id", index=True
+    )
+    """
+    The stored route the bytes came from, when they came from a stored one
+
+    See [DataAccess][esmporium.db.schema.DataAccess]. `None` for a local file, and for a
+    route we derived rather than read (an `https://` twin of an `http://`-only route).
+    """
+
+    url: str | None = None
+    """
+    The URL the bytes came from, or `None` for a local file
+
+    Exactly one of this and [local_path][(c).local_path] is set.
+    """
+
+    local_path: str | None = None
+    """
+    The local file the bytes came from, or `None` for a data node
+
+    Exactly one of this and [url][(c).url] is set.
+    """
+
+    retrieved_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When the bytes were read (UTC)"""
+
+    @classmethod
+    def from_file_header(
+        cls,
+        header: "FileHeader",
+        *,
+        file_id: int,
+        data_node_id: int | None = None,
+        local_path: str | None = None,
+    ) -> "FileMetadataDoc":
+        """
+        Initialise from what one read of a file's header found
+
+        Parameters
+        ----------
+        header
+            What the read found
+
+            Where it came from is read off its route, when it has one.
+
+        file_id
+            The file that was read
+
+        data_node_id
+            The row of the data node that served the bytes
+
+            Required when `header` came from a data node, because a route names its
+            node but not its row.
+
+        local_path
+            The local file the bytes were read from
+
+            Required when `header` did not come from a data node.
+
+        Returns
+        -------
+        :
+            Initialised object
+
+        Raises
+        ------
+        ValueError
+            Where the bytes came from is not said exactly once
+        """
+        route = header.route
+        if (route is None) == (local_path is None):
+            msg = (
+                "Say where the bytes came from exactly once: a header read from a "
+                "data node carries its route, and one read from a local file needs "
+                f"`local_path`. Got route={route!r} and local_path={local_path!r}."
+            )
+            raise ValueError(msg)
+
+        if route is not None and data_node_id is None:
+            msg = (
+                f"The header was read from {route.data_node!r}, so `data_node_id` "
+                "has to name that node's row."
+            )
+            raise ValueError(msg)
+
+        return cls(
+            file_id=file_id,
+            global_attributes=json.dumps(dict(header.global_attributes)),
+            variable_attributes=json.dumps(
+                {name: dict(each) for name, each in header.variable_attributes.items()}
+            ),
+            layout=header.layout,
+            file_size=header.file_size,
+            bytes_read=header.bytes_read,
+            n_requests=header.n_requests,
+            data_node_id=data_node_id,
+            data_access_id=route.data_access_id if route is not None else None,
+            url=route.url if route is not None else None,
+            local_path=local_path,
+        )
+
+
+class FileTimeRange(EsmporiumBase, table=True):
+    """
+    What one source says one file spans
+
+    One row per file per source, for the two sources which see a single file:
+    [FILENAME][esmporium.datasets.InformationSource.FILENAME] and
+    [VARIABLE_VALUES][esmporium.datasets.InformationSource.VARIABLE_VALUES]. A version's
+    range is combined from many files, so no one pair of stamps is the raw form of it,
+    and the raw text lives here, per file.
+
+    The parse is kept beside the raw text: the text is the observation, and the
+    numbers are our reading of it, so a wrong parser can be corrected without reading
+    anything again.
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    __table_args__ = (UniqueConstraint("file_id", "source"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    file_id: int = Field(foreign_key="file.id", index=True)
+    """
+    The file
+
+    See [File][esmporium.db.schema.File].
+    """
+
+    source: InformationSource = Field(sa_type=AutoString)
+    """
+    What was looked at
+
+    See [InformationSource][esmporium.datasets.InformationSource]. Stored as its value,
+    so compare with `==` and not `is`.
+    """
+
+    start_raw: str
+    """
+    Where the file starts, as published
+
+    The filename's first stamp, e.g. `"185001"`, or the first lower time bound, e.g.
+    `"0.0"`.
+    """
+
+    end_raw: str
+    """
+    Where the file ends, as published
+
+    The filename's last stamp, e.g. `"201412"`, which is inclusive, or the last upper
+    time bound, which is not.
+    """
+
+    start: float | None = None
+    """
+    The first step in the file, on the axis `units` and `calendar` describe
+
+    `None` when the raw values give no range on any axis, e.g. a daily filename, whose
+    dates are a length only once the calendar is known.
+    """
+
+    end_exclusive: float | None = None
+    """
+    The first step *not* in the file, on the same axis as `start`
+
+    Half-open, so `end_exclusive - start` is the extent, and two files are adjacent
+    exactly when one's `end_exclusive` is the next one's `start`. **Not** what a
+    filename says: a monthly file ending `201412` has an `end_exclusive` of January
+    2015. `None` exactly when `start` is.
+    """
+
+    units: str | None = None
+    """
+    What `start` and `end_exclusive` count, e.g. `months` or `days since 1850-01-01`
+
+    See [TimeUnits][esmporium.datasets.time.TimeUnits]. `None` exactly when `start` is.
+    """
+
+    calendar: str | None = None
+    """
+    The CF calendar of a dated axis, e.g. `noleap`
+
+    Always `None` on a natural axis, which needs none.
+    """
+
+    assumption: Assumption | None = Field(default=None, sa_type=AutoString)
+    """
+    The guess the range rests on, or `None` when it rests on none
+
+    See [Assumption][esmporium.datasets.Assumption].
+    """
+
+    recorded_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When we recorded this (UTC)"""
+
+    @classmethod
+    def from_sourced(
+        cls,
+        sourced: SourcedTimeRange,
+        *,
+        file_id: int,
+        start_raw: str,
+        end_raw: str,
+    ) -> "FileTimeRange":
+        """
+        Initialise from a parsed range and the raw values it was parsed from
+
+        Parameters
+        ----------
+        sourced
+            The range, its source and its assumption
+
+        file_id
+            The file
+
+        start_raw
+            Where the file starts, as published
+
+        end_raw
+            Where the file ends, as published
+
+        Returns
+        -------
+        :
+            Initialised object
+        """
+        units, calendar = _axis_columns(sourced.range.axis)
+        return cls(
+            file_id=file_id,
+            source=sourced.source,
+            start_raw=start_raw,
+            end_raw=end_raw,
+            start=sourced.range.start.value,
+            end_exclusive=sourced.range.end_exclusive.value,
+            units=units,
+            calendar=calendar,
+            assumption=sourced.assumption,
+        )
+
+    def to_sourced(self) -> SourcedTimeRange | None:
+        """
+        Get the range this row records, with its source and assumption
+
+        Returns
+        -------
+        :
+            The range, or `None` when the row holds only raw values
+        """
+        time_range = _range_from_columns(
+            self.start, self.end_exclusive, self.units, self.calendar
+        )
+        if time_range is None:
+            return None
+
+        return SourcedTimeRange(
+            time_range,
+            InformationSource(self.source),
+            Assumption(self.assumption) if self.assumption is not None else None,
+        )
+
+
+class DatasetVersionTimeAxis(EsmporiumBase, table=True):
+    """
+    The time axis a dataset version's data is on: its units and its calendar
+
+    A table of its own rather than columns on a range, because an axis is known without
+    a range -- the first few kilobytes read for a parent give it for free -- and because
+    a branch point needs the axes of both runs it joins.
+
+    One row per version per source:
+    [VARIABLE_ATTRIBUTES][esmporium.datasets.InformationSource.VARIABLE_ATTRIBUTES] or a
+    [FIX][esmporium.datasets.InformationSource.FIX].
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    __table_args__ = (UniqueConstraint("dataset_version_id", "source"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    dataset_version_id: int = Field(foreign_key="datasetversion.id", index=True)
+    """
+    The version
+
+    See [DatasetVersion][esmporium.db.schema.DatasetVersion].
+    """
+
+    source: InformationSource = Field(sa_type=AutoString)
+    """
+    What was looked at
+
+    See [InformationSource][esmporium.datasets.InformationSource].
+    """
+
+    units: str
+    """
+    The time variable's units, e.g. `days since 1850-01-01`
+
+    See [TimeUnits][esmporium.datasets.time.TimeUnits].
+    """
+
+    calendar: str | None = None
+    """
+    The time variable's CF calendar, e.g. `noleap`
+
+    Never defaulted: a file which states no calendar gives no axis row, rather than one
+    on CF's default `standard`.
+    """
+
+    file_id: int | None = Field(default=None, foreign_key="file.id", index=True)
+    """
+    The file whose attributes said so, or `None` for a fix
+
+    See [File][esmporium.db.schema.File]. As with
+    [DatasetVersionParentInfo.file_id][esmporium.db.schema.DatasetVersionParentInfo.file_id],
+    one file's attributes can answer for a whole simulation, so this may name a file of
+    another version.
+    """
+
+    recorded_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When we recorded this (UTC)"""
+
+    @classmethod
+    def from_time_axis(
+        cls,
+        axis: TimeAxis,
+        *,
+        dataset_version_id: int,
+        source: InformationSource,
+        file_id: int | None = None,
+    ) -> "DatasetVersionTimeAxis":
+        """
+        Initialise from an axis
+
+        Parameters
+        ----------
+        axis
+            The axis
+
+        dataset_version_id
+            The version whose data is on it
+
+        source
+            What said so
+
+        file_id
+            The file whose attributes said so, if any
+
+        Returns
+        -------
+        :
+            Initialised object
+        """
+        units, calendar = _axis_columns(axis)
+        return cls(
+            dataset_version_id=dataset_version_id,
+            source=source,
+            units=units,
+            calendar=calendar,
+            file_id=file_id,
+        )
+
+    def to_time_axis(self) -> TimeAxis:
+        """
+        Get the axis this row records
+
+        Returns
+        -------
+        :
+            The axis
+        """
+        return _axis_from_columns(self.units, self.calendar)
+
+
+class TimeRangeStatus(str, Enum):
+    """
+    What happened when a version's time range was looked for
+
+    `str`-valued, for the same reason as every other enum stored here.
+    """
+
+    RECORDED = "recorded"
+    """
+    A range was found and is on the row
+
+    Says nothing about how far it can be believed: that is the row's `source`.
+    """
+
+    NO_TIME_AXIS = "no_time_axis"
+    """
+    The version's data has no time axis, e.g. `fx` data
+
+    Terminal. Recorded so that nothing is ever fetched for such a version twice.
+    """
+
+    NEEDS_A_CALENDAR = "needs_a_calendar"
+    """
+    The source gives dates, and a range in these units needs the calendar to place them
+
+    E.g. a daily filename, wanted as a count of days. Not terminal: a read of the time
+    variable's attributes is what moves it on.
+    """
+
+    UNREADABLE = "unreadable"
+    """
+    The source has a value where the range should be, and it is not one we read
+
+    Recorded so that it is not retried for ever; the source is worth a look by hand.
+    """
+
+
+VERSION_TIME_RANGE_IDENTITY_INDEX = "datasetversiontimerange_identity_idx"
+"""
+Name of the unique index that enforces
+[DatasetVersionTimeRange][esmporium.db.schema.DatasetVersionTimeRange] identity
+
+Chosen by hand, as [DATASET_IDENTITY_INDEX][esmporium.db.schema.DATASET_IDENTITY_INDEX]
+is, because the index holds an expression. Alembic cannot compare an expression index
+on SQLite, so a test checks this one exists on a migrated database.
+"""
+
+
+class DatasetVersionTimeRange(EsmporiumBase, table=True):
+    """
+    What one source says a dataset version's data spans
+
+    Combined from the version's [FileTimeRange][esmporium.db.schema.FileTimeRange] rows
+    for the same source, or read off its search record. One row per version, per source,
+    per units: one source can give a natural range and a dated one (time bounds give a
+    dated range exactly, and a natural one derived from it, which outranks the
+    filename's).
+
+    A row is written when no range was found, too, with a
+    [status][(c).status] saying why, so nothing is fetched again for ever.
+
+    Which rows a combined row was computed from is not a column: it is every
+    `FileTimeRange` of this version with this source, and [n_files][(c).n_files] is
+    how a row combined before a file was added is found.
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    # `units` is NULL on a row which holds no range, and SQLite treats NULLs as distinct
+    # in a plain UNIQUE, so a second "no time axis" row would be let in -- and the
+    # version fetched again. Hence `coalesce`, as `Dataset`'s identity index does for
+    # `grid_label`, and hence an index rather than a constraint.
+    __table_args__ = (
+        Index(
+            VERSION_TIME_RANGE_IDENTITY_INDEX,
+            "dataset_version_id",
+            "source",
+            text("coalesce(units, '')"),
+            unique=True,
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    dataset_version_id: int = Field(foreign_key="datasetversion.id", index=True)
+    """
+    The version
+
+    See [DatasetVersion][esmporium.db.schema.DatasetVersion].
+    """
+
+    source: InformationSource = Field(sa_type=AutoString)
+    """
+    What was looked at
+
+    See [InformationSource][esmporium.datasets.InformationSource]. Which source's row
+    answers a question is the reader's choice, by
+    [TIME_RANGE_TRUST_ORDER][esmporium.datasets.TIME_RANGE_TRUST_ORDER].
+    """
+
+    status: TimeRangeStatus = Field(sa_type=AutoString, index=True)
+    """
+    Whether a range was found, and if not why
+
+    See [TimeRangeStatus][esmporium.db.schema.TimeRangeStatus].
+    """
+
+    start: float | None = None
+    """
+    The first step in the data, on the axis `units` and `calendar` describe
+
+    `None` unless [status][(c).status] is
+    [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED].
+    """
+
+    end_exclusive: float | None = None
+    """
+    The first step *not* in the data, on the same axis as `start`
+
+    Half-open: `end_exclusive - start` is the extent, with no correction term. `None`
+    exactly when `start` is.
+    """
+
+    units: str | None = None
+    """
+    What `start` and `end_exclusive` count, e.g. `months` or `days since 1850-01-01`
+
+    See [TimeUnits][esmporium.datasets.time.TimeUnits]. `None` exactly when `start` is.
+    """
+
+    calendar: str | None = None
+    """
+    The CF calendar of a dated axis, e.g. `noleap`
+
+    Always `None` on a natural axis.
+    """
+
+    is_contiguous: bool | None = None
+    """
+    Whether the version's files fill the range with no gap and no overlap
+
+    `None` for a [SEARCH_RECORD][esmporium.datasets.InformationSource.SEARCH_RECORD]
+    row, which cannot see files, and for a row with no range.
+    """
+
+    n_files: int | None = None
+    """
+    How many files the range was combined from
+
+    `None` for a [SEARCH_RECORD][esmporium.datasets.InformationSource.SEARCH_RECORD] row
+    and for a row with no range.
+    """
+
+    assumption: Assumption | None = Field(default=None, sa_type=AutoString)
+    """
+    The guess the range rests on, or `None` when it rests on none
+
+    See [Assumption][esmporium.datasets.Assumption].
+    """
+
+    raw_doc_id: int | None = Field(
+        default=None, foreign_key="datasetrawdoc.id", index=True
+    )
+    """
+    The search document a
+    [SEARCH_RECORD][esmporium.datasets.InformationSource.SEARCH_RECORD] row was read off
+
+    See [DatasetRawDoc][esmporium.db.schema.DatasetRawDoc]. Which document, because a
+    version can be described by several and they can disagree. `None` for every other
+    source.
+    """
+
+    recorded_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When we recorded this (UTC)"""
+
+    @classmethod
+    def from_sourced(
+        cls,
+        sourced: SourcedTimeRange,
+        *,
+        dataset_version_id: int,
+        combined: VersionTimeRange | None = None,
+        raw_doc_id: int | None = None,
+    ) -> "DatasetVersionTimeRange":
+        """
+        Initialise a [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED] row
+
+        Parameters
+        ----------
+        sourced
+            The range, its source and its assumption
+
+        dataset_version_id
+            The version
+
+        combined
+            What the version's files added up to, when the range was combined from
+            files
+
+            Its range has to be `sourced`'s; its contiguity and file count are recorded.
+
+        raw_doc_id
+            The search document the range was read off, for a search record
+
+        Returns
+        -------
+        :
+            Initialised object
+
+        Raises
+        ------
+        ValueError
+            `combined` holds a different range from `sourced`
+        """
+        if combined is not None and combined.range != sourced.range:
+            msg = (
+                f"The combined range {combined.range} is not the range being "
+                f"recorded, {sourced.range}."
+            )
+            raise ValueError(msg)
+
+        units, calendar = _axis_columns(sourced.range.axis)
+        return cls(
+            dataset_version_id=dataset_version_id,
+            source=sourced.source,
+            status=TimeRangeStatus.RECORDED,
+            start=sourced.range.start.value,
+            end_exclusive=sourced.range.end_exclusive.value,
+            units=units,
+            calendar=calendar,
+            is_contiguous=combined.is_contiguous if combined is not None else None,
+            n_files=combined.n_files if combined is not None else None,
+            assumption=sourced.assumption,
+            raw_doc_id=raw_doc_id,
+        )
+
+    def to_sourced(self) -> SourcedTimeRange | None:
+        """
+        Get the range this row records, with its source and assumption
+
+        Returns
+        -------
+        :
+            The range, or `None` when the row records why there is none
+        """
+        time_range = _range_from_columns(
+            self.start, self.end_exclusive, self.units, self.calendar
+        )
+        if time_range is None:
+            return None
+
+        return SourcedTimeRange(
+            time_range,
+            InformationSource(self.source),
+            Assumption(self.assumption) if self.assumption is not None else None,
+        )
+
+
+class DatasetVersionBranchPoint(EsmporiumBase, table=True):
+    """
+    Where a run branched from its parent, placed on the axes both runs are recorded on
+
+    The published branch times stay exactly as published on
+    [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo], which is
+    never rewritten. This holds what is derived from them when a version is enriched:
+    each end placed on the axis its own run's range is recorded on, so that
+    [Covers][esmporium.requirements.Covers] compares positions without converting
+    anything at solve time.
+
+    On a natural axis an end is the ordinal of the step the branch instant falls in, so
+    it is whole by construction. That says which month the run branched in; it is not a
+    rounding of the published float, which is still on the parent-info row.
+
+    Keyed on the parent-info row, as
+    [DatasetParentLink][esmporium.db.schema.DatasetParentLink] is, so a branch point
+    follows its source: a fix's parent-info row gets a branch point derived from the
+    fix.
+
+    The axis and range rows each end was placed with are recorded, so that when a more
+    trusted one is written the branch points it makes stale can be found and derived
+    again.
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    parent_info_id: int = Field(
+        foreign_key="datasetversionparentinfo.id", unique=True, index=True
+    )
+    """
+    The published branch point this was derived from
+
+    See [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo].
+    Unique in this table: one published branch point, one derived one.
+    """
+
+    child_dataset_version_id: int = Field(foreign_key="datasetversion.id", index=True)
+    """
+    The version whose branch point this is
+
+    Derivable from `parent_info_id`, and kept for the reason
+    [DatasetParentLink.child_dataset_version_id][esmporium.db.schema.DatasetParentLink.child_dataset_version_id]
+    is: one indexed lookup rather than a join.
+    """
+
+    in_parent: float
+    """
+    Where the child branched, on the parent's recorded range axis
+
+    From the published `branch_time_in_parent`.
+    """
+
+    in_parent_units: str
+    """The units of `in_parent`, e.g. `months` or `days since 1850-01-01`"""
+
+    in_parent_calendar: str | None = None
+    """The CF calendar of `in_parent`'s axis, `None` on a natural axis"""
+
+    in_child: float | None = None
+    """
+    Where the child branched, on the child's recorded range axis
+
+    From the published `branch_time_in_child`, or, where the project publishes none,
+    from what [assumption][(c).assumption] names. `None` when neither gives one.
+    """
+
+    in_child_units: str | None = None
+    """The units of `in_child`; `None` exactly when it is"""
+
+    in_child_calendar: str | None = None
+    """The CF calendar of `in_child`'s axis, `None` on a natural axis"""
+
+    assumption: Assumption | None = Field(default=None, sa_type=AutoString)
+    """
+    The guess the branch point rests on, or `None` when both ends were published
+
+    E.g.
+    [BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND][esmporium.datasets.Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND]
+    for CMIP5.
+    """
+
+    parent_axis_id: int | None = Field(
+        default=None, foreign_key="datasetversiontimeaxis.id", index=True
+    )
+    """
+    The parent's axis row `in_parent` was placed with, if one was needed
+
+    See [DatasetVersionTimeAxis][esmporium.db.schema.DatasetVersionTimeAxis].
+    """
+
+    parent_range_id: int | None = Field(
+        default=None, foreign_key="datasetversiontimerange.id", index=True
+    )
+    """
+    The parent's range row whose axis `in_parent` is on
+
+    See [DatasetVersionTimeRange][esmporium.db.schema.DatasetVersionTimeRange].
+    """
+
+    child_axis_id: int | None = Field(
+        default=None, foreign_key="datasetversiontimeaxis.id", index=True
+    )
+    """The child's axis row `in_child` was placed with, if one was needed"""
+
+    child_range_id: int | None = Field(
+        default=None, foreign_key="datasetversiontimerange.id", index=True
+    )
+    """
+    The child's range row whose axis `in_child` is on
+
+    For CMIP5, also the row whose first step `in_child` was assumed to be.
+    """
+
+    recorded_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When we derived this (UTC)"""
+
+    @classmethod
+    def from_branch_point(  # noqa: PLR0913 - one argument per derived-from row
+        cls,
+        branch_point: BranchPoint,
+        *,
+        parent_info_id: int,
+        child_dataset_version_id: int,
+        assumption: Assumption | None = None,
+        parent_axis_id: int | None = None,
+        parent_range_id: int | None = None,
+        child_axis_id: int | None = None,
+        child_range_id: int | None = None,
+    ) -> "DatasetVersionBranchPoint":
+        """
+        Initialise from a branch point placed on the two runs' axes
+
+        Parameters
+        ----------
+        branch_point
+            The branch point
+
+        parent_info_id
+            The published branch point it was derived from
+
+        child_dataset_version_id
+            The version whose branch point it is
+
+        assumption
+            The guess it rests on, if any
+
+        parent_axis_id
+            The parent's axis row it was placed with
+
+        parent_range_id
+            The parent's range row whose axis it is on
+
+        child_axis_id
+            The child's axis row it was placed with
+
+        child_range_id
+            The child's range row whose axis it is on
+
+        Returns
+        -------
+        :
+            Initialised object
+        """
+        in_parent_units, in_parent_calendar = _axis_columns(branch_point.in_parent.axis)
+        in_child = branch_point.in_child
+        in_child_units, in_child_calendar = (
+            _axis_columns(in_child.axis) if in_child is not None else (None, None)
+        )
+        return cls(
+            parent_info_id=parent_info_id,
+            child_dataset_version_id=child_dataset_version_id,
+            in_parent=branch_point.in_parent.value,
+            in_parent_units=in_parent_units,
+            in_parent_calendar=in_parent_calendar,
+            in_child=in_child.value if in_child is not None else None,
+            in_child_units=in_child_units,
+            in_child_calendar=in_child_calendar,
+            assumption=assumption,
+            parent_axis_id=parent_axis_id,
+            parent_range_id=parent_range_id,
+            child_axis_id=child_axis_id,
+            child_range_id=child_range_id,
+        )
+
+    def to_branch_point(self) -> BranchPoint:
+        """
+        Get the branch point this row records
+
+        Returns
+        -------
+        :
+            The branch point, each end on its own axis
+        """
+        in_child = None
+        if self.in_child is not None and self.in_child_units is not None:
+            in_child = TimePoint(
+                self.in_child,
+                _axis_from_columns(self.in_child_units, self.in_child_calendar),
+            )
+
+        return BranchPoint(
+            in_parent=TimePoint(
+                self.in_parent,
+                _axis_from_columns(self.in_parent_units, self.in_parent_calendar),
+            ),
+            in_child=in_child,
+        )

@@ -566,3 +566,23 @@ class HeaderReadOutcome(str, Enum):
             HeaderReadOutcome.TRUNCATED_HEADER,
             HeaderReadOutcome.UNSUPPORTED_FORMAT,
         }
+
+
+class HeaderLayout(str, Enum):
+    """
+    The on-disk layout of a file we can read a header out of
+    """
+
+    NETCDF3 = "netcdf3"
+    r"""
+    Classic netCDF or its 64-bit-offset variant: `CDF\x01` or `CDF\x02`
+
+    Read by [esmporium.headers.netcdf3][], which needs nothing installed.
+    """
+
+    NETCDF4_HDF5 = "netcdf4_hdf5"
+    r"""
+    netCDF-4, which is HDF5: `\x89HDF\r\n\x1a\n`
+
+    Read by [esmporium.headers.hdf5][], which needs the optional `headers` extra.
+    """

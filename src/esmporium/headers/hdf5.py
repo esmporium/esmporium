@@ -12,11 +12,11 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING, Any
 
+from esmporium.datasets import HeaderLayout
 from esmporium.headers.contents import (
     BoundsAttribute,
     FileHeader,
     FirstAndLastTimeBounds,
-    HeaderLayout,
     bounds_named_by,
 )
 from esmporium.headers.errors import (
