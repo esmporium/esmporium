@@ -579,7 +579,9 @@ As built, beyond the above:
   variable (about 1,755 more, about 44 minutes), they are not read
   (`CLIMATOLOGY_BOUNDS_NOT_CHECKED`). `cell_methods` is not used.
   `cmip7-netcdf4-climatology` was re-recorded to hold the climatology bounds; the file
-  has since gone from CEDA (404 on 2026-11-27).
+  has since gone from CEDA (404 on 2026-11-27). A time variable carrying both `bounds`
+  and `climatology`, which CF does not allow, is read by its `climatology` bounds, so it
+  goes through the end-to-end check and gives no wrong range either way.
 - What a filename says is split between the project and what every project shares.
   Each project's parser (`FILENAME_TIME_PARSERS_BY_PROJECT`) says where the range sits
   and whether the filename marks a climatology (`PublishedRange.is_climatology`); the

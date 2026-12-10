@@ -441,6 +441,19 @@ def needs_h5netcdf() -> None:
     pytest.importorskip("h5netcdf", reason="needs the optional `headers` extra")
 
 
+@pytest.fixture
+def needs_cftime() -> None:
+    """
+    Skip a test which cannot run without the optional `calendars` extra
+
+    Placing a dated instant on a month or a year needs `cftime`, which is the
+    `calendars` extra rather than a dependency. CI runs the suite without extras, so a
+    test which moves between a dated axis and a natural one has to stand aside there
+    rather than fail.
+    """
+    pytest.importorskip("cftime", reason="needs the optional `calendars` extra")
+
+
 def recorded_pieces(name: str) -> tuple[dict[int, bytes], int]:
     """
     Load a recording of the bytes a header and time-bounds read touched

@@ -5,6 +5,7 @@ Tests of reading a netCDF-4/HDF5 file's header, and its first and last time valu
 from __future__ import annotations
 
 import builtins
+from typing import ClassVar
 
 import pytest
 from tests.conftest import CMIP6_FILE_SIZE
@@ -18,6 +19,8 @@ from esmporium.headers import (
     UnreadableHeaderError,
     read_hdf5_file_header,
 )
+
+from .netcdf4_files import monthly_time_file
 
 
 def test_a_real_cmip6_header_reads_its_parent_facts(
@@ -257,3 +260,88 @@ class TestTimeBounds:
                 HeldBytesSource(cmip6_netcdf4_prefix, size=CMIP6_FILE_SIZE),
                 time_variable="time",
             )
+
+
+class TestClimatologyBoundsByHowTheyAreStored:
+    """
+    Every pair of climatology bounds is read only when that costs nothing
+
+    The recorded CMIP7 file stores them in one piece. These build the other layouts,
+    which no recording has.
+    """
+
+    TIME: ClassVar[dict[str, str]] = {
+        "units": "days since 1850-01-01",
+        "calendar": "360_day",
+    }
+
+    CLIMATOLOGY: ClassVar[dict[str, str]] = {**TIME, "climatology": "climatology_bnds"}
+
+    def test_every_pair_is_read_when_they_are_in_one_piece(self, needs_h5netcdf):
+        source = monthly_time_file(
+            12, steps_per_chunk=12, time_attributes=self.CLIMATOLOGY
+        )
+
+        bounds = read_hdf5_file_header(source, time_variable="time").time_bounds
+
+        assert bounds is not None
+        assert bounds.climatology_bounds == tuple(
+            (30.0 * step - 1000, 30.0 * step + 30) for step in range(12)
+        )
+
+    def test_no_pairs_are_read_when_they_are_chunked_along_time(self, needs_h5netcdf):
+        """
+        One step per chunk, as CMOR writes: every pair would be a request of its own
+
+        Measured on a CMIP6 file, that is about 900 requests and 23 minutes, so only
+        the first and last pairs are read and the rest are left unread.
+        """
+        source = monthly_time_file(
+            12, steps_per_chunk=1, time_attributes=self.CLIMATOLOGY
+        )
+
+        bounds = read_hdf5_file_header(source, time_variable="time").time_bounds
+
+        assert bounds is not None
+        assert bounds.bounds_attribute is BoundsAttribute.CLIMATOLOGY
+        assert bounds.first_bounds == (-1000.0, 30.0)
+        assert bounds.last_bounds == (30.0 * 11 - 1000, 30.0 * 12)
+        assert bounds.climatology_bounds is None
+
+    def test_ordinary_bounds_in_one_piece_are_not_read_whole(self, needs_h5netcdf):
+        """
+        Only climatology bounds need every pair, so only they are read whole
+        """
+        source = monthly_time_file(
+            12,
+            steps_per_chunk=12,
+            time_attributes={**self.TIME, "bounds": "time_bnds"},
+        )
+
+        bounds = read_hdf5_file_header(source, time_variable="time").time_bounds
+
+        assert bounds is not None
+        assert bounds.bounds_attribute is BoundsAttribute.BOUNDS
+        assert bounds.climatology_bounds is None
+
+    def test_a_time_variable_naming_both_is_read_by_its_climatology_bounds(
+        self, needs_h5netcdf
+    ):
+        """
+        Not CF, which says climatology bounds are carried instead of bounds
+
+        Reading them as climatology bounds sends them through the check that they
+        meet end to end, which gives no wrong range whichever the data is.
+        """
+        source = monthly_time_file(
+            12,
+            steps_per_chunk=12,
+            time_attributes={**self.CLIMATOLOGY, "bounds": "time_bnds"},
+        )
+
+        bounds = read_hdf5_file_header(source, time_variable="time").time_bounds
+
+        assert bounds is not None
+        assert bounds.bounds_attribute is BoundsAttribute.CLIMATOLOGY
+        assert bounds.bounds_variable == "climatology_bnds"
+        assert bounds.first_bounds == (-1000.0, 30.0)

@@ -9,12 +9,16 @@ from typing import ClassVar
 import pytest
 
 from esmporium.enrich.global_attributes import (
+    GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
     UnknownProjectGlobalAttributesParserError,
     global_attributes_parser_for_project,
     parse_cmip5_global_attributes,
     parse_cmip6_global_attributes,
     parse_global_attributes,
 )
+from esmporium.search import ParentInfo
+
+from .recorded_headers import RECORDED_HEADERS
 
 
 class TestParsingWhatCmip6Publishes:
@@ -250,3 +254,109 @@ def test_parse_global_attributes_hands_the_child_to_the_project_parser():
 
     assert parent.parent_model == "BCC-CSM1.1(m)"
     assert parent.parent_project == "CMIP5"
+
+
+# ------------------------------------------------------------ the recorded headers
+
+RECORDED_PARENTS = {
+    # CMIP5 publishes no activity, no parent time units and no branch time in the
+    # child, and its parent's model is the child's.
+    "cmip5-netcdf3-time-bounds": ParentInfo(
+        parent_project="CMIP5",
+        parent_activity=None,
+        parent_model="BCC-CSM1.1(m)",
+        parent_experiment="piControl",
+        parent_variant_label="r1i1p1",
+        parent_time_units=None,
+        branch_time_in_parent=240.0,
+    ),
+    "cmip6-netcdf4-time-bounds": ParentInfo(
+        parent_project="CMIP6",
+        parent_activity="CMIP",
+        parent_model="TaiESM1",
+        parent_experiment="piControl",
+        parent_variant_label="r1i1p1f1",
+        parent_time_units="days since 0701-01-01",
+        branch_time_in_parent=438000.0,
+        branch_time_in_child=0.0,
+    ),
+    "cmip7-netcdf4-time-bounds": ParentInfo(
+        parent_project="CMIP7",
+        parent_activity="CMIP",
+        parent_model="CanESM5-1",
+        parent_experiment="piControl",
+        parent_variant_label="r1i1p2f1",
+        parent_time_units="days since 1850-01-01",
+        branch_time_in_parent=1734115.0,
+        branch_time_in_child=0.0,
+    ),
+    "cmip7-netcdf4-climatology": ParentInfo(
+        parent_project="CMIP7",
+        parent_activity="CMIP",
+        parent_model="UKESM1-3-LL",
+        parent_experiment="esm-hist",
+        parent_variant_label="r1i1p1f1",
+        parent_time_units="days since 1850-01-01",
+        branch_time_in_parent=61920.0,
+        branch_time_in_child=61920.0,
+    ),
+}
+"""What each recorded file's global attributes say about its parent"""
+
+
+@pytest.mark.parametrize(
+    "recording",
+    [pytest.param(recording, id=recording.name) for recording in RECORDED_HEADERS],
+)
+def test_what_a_recorded_file_says_about_its_parent(recording):
+    """
+    Read and parsed end to end, through the project's parser
+
+    The CMIP7 files are parsed with CMIP6's parser, which they match field for field.
+    """
+    header = recording.read()
+
+    parent = parse_global_attributes(
+        header.global_attributes, project=recording.project, model=recording.model
+    )
+
+    assert parent == RECORDED_PARENTS[recording.name]
+
+
+class TestAProjectWeDoNotMap:
+    """
+    CMIP6Plus, which is not registered, and what a caller does about it
+
+    The counterpart of `test_cmip6plus_registration.py`: CMIP6Plus files are
+    expected to use CMIP6's attributes, but none has been read to confirm it, so the
+    mapping is left to whoever needs it.
+    """
+
+    ATTRIBUTES: ClassVar[dict[str, object]] = {
+        "parent_mip_era": "CMIP6Plus",
+        "parent_activity_id": "CMIP",
+        "parent_source_id": "MODEL",
+        "parent_experiment_id": "piControl",
+        "parent_variant_label": "r1i1p1f1",
+        "parent_time_units": "days since 1850-01-01",
+        "branch_time_in_parent": 0.0,
+        "branch_time_in_child": 0.0,
+    }
+
+    def test_it_is_refused(self):
+        with pytest.raises(UnknownProjectGlobalAttributesParserError):
+            parse_global_attributes(self.ATTRIBUTES, project="CMIP6Plus", model="MODEL")
+
+    def test_a_caller_can_map_it_without_forking_anything(self):
+        parent = parse_global_attributes(
+            self.ATTRIBUTES,
+            project="CMIP6Plus",
+            model="MODEL",
+            parsers={
+                **GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
+                "CMIP6Plus": parse_cmip6_global_attributes,
+            },
+        )
+
+        assert parent.parent_project == "CMIP6Plus"
+        assert parent.parent_experiment == "piControl"

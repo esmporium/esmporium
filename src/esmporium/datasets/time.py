@@ -2348,8 +2348,9 @@ def widen_to_whole_steps(
 
     A step the range covers only part of is counted as covered, so the range is widened
     outwards to the edges of the steps its ends fall in. An end within `within_seconds`
-    of a step edge counts as on it, because a bound stored as a float can come back a
-    hair either side of the instant it was written as.
+    of a step edge counts as on it, because a bound stored as a float can come back
+    slightly either side of the instant it was written as, through floating-point
+    error.
 
     Parameters
     ----------
@@ -2406,17 +2407,22 @@ def widen_to_whole_steps(
     """
     tolerance = seconds_on_axis(within_seconds, dated.axis)
 
-    start = convert_time_point(dated.start, natural_axis)
-    start_moved = not _is_on_step_edge(start, dated.start, tolerance)
+    start, start_on_edge = _step_and_whether_on_its_edge(
+        dated.start, natural_axis, tolerance
+    )
 
     # The step a half-open end falls in is the first step not in the data when the end
     # is on its edge, and a step the data reaches part way into when it is not.
-    end_exclusive = convert_time_point(dated.end_exclusive, natural_axis)
-    end_moved = not _is_on_step_edge(end_exclusive, dated.end_exclusive, tolerance)
-    if end_moved:
+    end_exclusive, end_on_edge = _step_and_whether_on_its_edge(
+        dated.end_exclusive, natural_axis, tolerance
+    )
+    if not end_on_edge:
         end_exclusive = TimePoint(end_exclusive.value + 1, natural_axis)
 
-    return TimeRange(start=start, end_exclusive=end_exclusive), start_moved or end_moved
+    return (
+        TimeRange(start=start, end_exclusive=end_exclusive),
+        not (start_on_edge and end_on_edge),
+    )
 
 
 def seconds_on_axis(seconds: float, axis: TimeAxis) -> float:
@@ -2451,6 +2457,41 @@ def seconds_on_axis(seconds: float, axis: TimeAxis) -> float:
         return 0.0
 
     return seconds / (minutes_per_step * 60)
+
+
+def _step_and_whether_on_its_edge(
+    instant: TimePoint, natural_axis: TimeAxis, tolerance: float
+) -> tuple[TimePoint, bool]:
+    """
+    Get the step an instant falls in, and whether it is where that step starts
+
+    An instant within `tolerance` before a step starts is taken to be where it starts,
+    since floating-point error can leave a bound slightly either side of what was
+    written.
+
+    Parameters
+    ----------
+    instant
+        The instant, on a dated axis
+
+    natural_axis
+        The natural axis whose steps it falls in
+
+    tolerance
+        How far apart, in `instant`'s own step, two values can be and still be one
+        instant
+
+    Returns
+    -------
+    :
+        The step, and `True` if `instant` is within `tolerance` of its start
+    """
+    step = convert_time_point(instant, natural_axis)
+    following = TimePoint(step.value + 1, natural_axis)
+    if _is_on_step_edge(following, instant, tolerance):
+        return following, True
+
+    return step, _is_on_step_edge(step, instant, tolerance)
 
 
 def _is_on_step_edge(step: TimePoint, instant: TimePoint, tolerance: float) -> bool:

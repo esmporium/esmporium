@@ -55,9 +55,9 @@ Used to decide whether a bound is on the edge of a month (or a year), and whethe
 step of climatology bounds ends where the next begins.
 
 Bounds are stored as floating-point numbers, so a bound written as the start of a month
-can come back a hair either side of it, e.g. `1415999.9999998` hours rather than
-`1416000`. A second is far finer than any step a range is counted in, and far coarser
-than that error.
+can come back slightly either side of it through floating-point error, e.g.
+`1415999.9999998` hours rather than `1416000`. A second is far finer than any step a
+range is counted in, and far coarser than that error.
 """
 
 

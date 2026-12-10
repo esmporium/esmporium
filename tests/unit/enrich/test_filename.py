@@ -6,23 +6,29 @@ from __future__ import annotations
 
 import pytest
 
+from esmporium.datasets import Assumption, InformationSource, NoRangeReason
 from esmporium.datasets.no_time_axis import NO_TIME_AXIS_INTERVALS_BY_PROJECT
-from esmporium.datasets.time import TimeDelta, TimeRange, TimeStep
+from esmporium.datasets.time import TimeDelta, TimeRange, TimeStep, total_months
 from esmporium.enrich.filename import (
     CLIMATOLOGY_SUFFIX,
     FILENAME_TIME_PARSERS_BY_PROJECT,
     CalendarRequiredError,
     PublishedRange,
+    StampPrecisionMismatchError,
     UnknownProjectFilenameTimeParserError,
     UnreadableTimestampError,
+    parse_filename,
     parse_trailing_range,
     parser_for_project,
     step_of_stamp,
 )
 from esmporium.enrich.reporting_intervals import (
+    UnknownProjectClimatologyIntervalsError,
     UnknownReportingIntervalError,
     delta_of_reporting_interval,
 )
+
+from .recorded_headers import RECORDED_HEADER_PARAMS
 
 
 def half_open(read: PublishedRange, reporting_interval: str) -> TimeRange:
@@ -133,6 +139,7 @@ def test_a_climatology_keeps_its_range_and_its_suffix():
 
     assert (read.start_raw, read.end_raw) == ("185001", "185012")
     assert read.suffix == CLIMATOLOGY_SUFFIX
+    assert read.is_climatology
     assert half_open(read, "monC").extent == TimeDelta(12, TimeStep.MONTHS)
 
 
@@ -159,6 +166,8 @@ def test_a_monthly_file_has_no_suffix():
     read = parse_trailing_range(
         "tas_Amon_ACCESS-ESM1-5_historical_r1i1p1f1_gn_185001-185012.nc"
     )
+
+    assert not read.is_climatology
 
     assert read.suffix is None
 
@@ -306,14 +315,6 @@ def test_a_stamp_we_cannot_read_is_refused(stamp):
 # --------------------------------------------------------------- what we refuse
 
 
-def test_an_interval_whose_width_we_do_not_know_is_refused():
-    """
-    `subhr` says the data is finer than hourly without saying how much finer
-    """
-    with pytest.raises(UnknownReportingIntervalError, match="subhr"):
-        delta_of_reporting_interval("subhr")
-
-
 def test_a_range_written_to_a_precision_we_do_not_read_is_kept_raw():
     """
     The parser keeps the stamps as written, and reading their precision refuses them
@@ -368,32 +369,226 @@ def test_the_two_registries_name_the_same_projects():
     )
 
 
-# ---------------------------------------------------------- reporting intervals
+# -------------------------------------------------------- everything a filename says
+
+
+def parsed_range(filename: str, project: str, reporting_interval: str):
+    """
+    Parse a filename and get its natural range as plain numbers
+
+    Parameters
+    ----------
+    filename
+        The filename
+
+    project
+        The project it belongs to
+
+    reporting_interval
+        The dataset's reporting interval
+
+    Returns
+    -------
+    :
+        The range's start and end, or `None` with the reason there is no range
+    """
+    parsed = parse_filename(
+        filename, project=project, reporting_interval=reporting_interval
+    )
+    assert parsed is not None
+    if parsed.natural is None:
+        return None, parsed.no_range_because
+
+    return parsed.natural.range.start.value, parsed.natural.range.end_exclusive.value
+
+
+def test_a_monthly_filename_gives_its_range_and_says_what_it_assumed():
+    parsed = parse_filename(
+        "tas_Amon_HadGEM2-ES_historical_r1i1p1_185912-188411.nc",
+        project="CMIP5",
+        reporting_interval="mon",
+    )
+
+    assert parsed is not None
+    assert parsed.precision is TimeStep.MONTHS
+    assert parsed.published.start_raw == "185912"
+    assert parsed.natural is not None
+    assert (
+        parsed.natural.range.start.value,
+        parsed.natural.range.end_exclusive.value,
+    ) == (total_months(1859, 12), total_months(1884, 12))
+    assert parsed.natural.source is InformationSource.FILENAME
+    assert parsed.natural.assumption is Assumption.LAST_STEP_IS_ONE_REPORTING_INTERVAL
+    assert parsed.no_range_because is None
+
+
+def test_a_yearly_filename_gives_whole_years():
+    assert parsed_range(
+        "tas_yr_MODEL_historical_r1i1p1f1_gn_1850-2014.nc", "CMIP6", "yr"
+    ) == (1850, 2015)
 
 
 @pytest.mark.parametrize(
-    ("reporting_interval", "expected"),
+    ("filename", "project", "reporting_interval"),
     [
-        ("yr", TimeDelta(1, TimeStep.YEARS)),
-        ("dec", TimeDelta(10, TimeStep.YEARS)),
-        ("mon", TimeDelta(1, TimeStep.MONTHS)),
-        ("monC", TimeDelta(1, TimeStep.MONTHS)),
-        ("monClim", TimeDelta(1, TimeStep.MONTHS)),
-        ("day", TimeDelta(1, TimeStep.DAYS)),
-        ("6hr", TimeDelta(6, TimeStep.HOURS)),
-        ("3hr", TimeDelta(3, TimeStep.HOURS)),
-        ("1hr", TimeDelta(1, TimeStep.HOURS)),
+        pytest.param(
+            "tas_Amon_ACCESS-ESM1-5_historical_r1i1p1f1_gn_185001-185012-clim.nc",
+            "CMIP6",
+            "mon",
+            id="a -clim filename",
+        ),
+        pytest.param(
+            "phalf_Amon_E3SM-1-0_historical_r1i1p1f1_gr_185001-189912.nc",
+            "CMIP6",
+            "monC",
+            id="CMIP6 monC with a plain filename",
+        ),
+        pytest.param(
+            "rsut_E1hrClimMon_HadGEM3-GC31-LL_historical_r1i1p1f3_gn_185001010030-185012312330.nc",
+            "CMIP6",
+            "1hrCM",
+            id="CMIP6 1hrCM, stamped finer than a month",
+        ),
+        pytest.param(
+            "difvho_Oclim_HadGEM2-ES_historical_r1i1p1_185001-185012.nc",
+            "CMIP5",
+            "monClim",
+            id="CMIP5 monClim with a plain filename",
+        ),
     ],
 )
-def test_how_wide_one_reporting_step_is(reporting_interval, expected):
+def test_a_climatology_gives_no_range(filename, project, reporting_interval):
     """
-    The assumption a filename's half-open end rests on, checked by the time bounds
+    Its stamps are the period averaged over, not a run of data
+
+    Labelled by its filename or by its reporting interval, and either is enough. The
+    label is checked before the stamps' precision, so a climatology stamped to the
+    minute says it is a climatology.
     """
-    assert delta_of_reporting_interval(reporting_interval) == expected
+    assert parsed_range(filename, project, reporting_interval) == (
+        None,
+        NoRangeReason.CLIMATOLOGY,
+    )
 
 
-def test_cmip5_and_cmip6_spell_a_monthly_climatology_differently():
+def test_a_cmip7_monthly_filename_gives_a_range():
     """
-    `monClim` and `monC` are the same width, and both have to be known
+    CMIP7 has no climatology frequency, so `mon` is a run of data
     """
-    assert delta_of_reporting_interval("monClim") == delta_of_reporting_interval("monC")
+    assert parsed_range(
+        "tas_tavg-h2m-hxy-u_mon_glb_g100_MODEL_historical_r1i1p1f1_185001-201412.nc",
+        "CMIP7",
+        "mon",
+    ) == (total_months(1850, 1), total_months(2015, 1))
+
+
+@pytest.mark.parametrize(
+    ("filename", "reporting_interval"),
+    [
+        ("tas_day_CanESM5_historical_r1i1p1f1_gn_18500101-18601231.nc", "day"),
+        ("tas_3hr_MODEL_historical_r1i1p1f1_gn_185001010300-185101010000.nc", "3hr"),
+    ],
+)
+def test_a_filename_stamped_finer_than_a_month_keeps_its_stamps_and_gives_no_range(
+    filename, reporting_interval
+):
+    parsed = parse_filename(
+        filename, project="CMIP6", reporting_interval=reporting_interval
+    )
+
+    assert parsed is not None
+    assert parsed.natural is None
+    assert parsed.no_range_because is NoRangeReason.FINER_THAN_A_MONTH
+    assert parsed.published.start_raw.startswith("18500101")
+
+
+def test_a_fixed_field_s_filename_says_nothing():
+    assert (
+        parse_filename(
+            "areacella_fx_HadGEM2-ES_historical_r0i0p0.nc",
+            project="CMIP5",
+            reporting_interval="fx",
+        )
+        is None
+    )
+
+
+def test_stamps_written_to_different_precisions_are_refused():
+    with pytest.raises(StampPrecisionMismatchError):
+        parse_filename(
+            "tas_Amon_MODEL_historical_r1i1p1f1_gn_185001-1850.nc",
+            project="CMIP6",
+            reporting_interval="mon",
+        )
+
+
+def test_a_project_whose_filenames_we_do_not_parse_is_refused():
+    with pytest.raises(UnknownProjectFilenameTimeParserError):
+        parse_filename(
+            "tas_MODEL_185001-185012.nc", project="CORDEX", reporting_interval="mon"
+        )
+
+
+def test_a_project_whose_climatologies_we_do_not_know_is_refused():
+    with pytest.raises(UnknownProjectClimatologyIntervalsError):
+        parse_filename(
+            "tas_MODEL_185001-185012.nc",
+            project="MIP1",
+            reporting_interval="mon",
+            parsers={**FILENAME_TIME_PARSERS_BY_PROJECT, "MIP1": parse_trailing_range},
+        )
+
+
+def test_an_interval_whose_width_we_do_not_know_is_refused():
+    with pytest.raises(UnknownReportingIntervalError):
+        parse_filename(
+            "tas_MODEL_historical_185001-185012.nc",
+            project="CMIP6",
+            reporting_interval="subhr",
+        )
+
+
+def test_a_project_s_parser_decides_what_marks_a_climatology():
+    """
+    A project which marks a climatology some other way is believed
+
+    `MIP1` here marks one by ending its filenames `_clim`, which no CMIP project does.
+    """
+
+    def parse_mip1(filename: str) -> PublishedRange | None:
+        published = parse_trailing_range(filename.removesuffix("_clim.nc") + ".nc")
+        if published is None:
+            return None
+
+        return PublishedRange(
+            start_raw=published.start_raw,
+            end_raw=published.end_raw,
+            is_climatology=filename.endswith("_clim.nc"),
+        )
+
+    parsed = parse_filename(
+        "tas_MIP1_185001-185012_clim.nc",
+        project="MIP1",
+        reporting_interval="mon",
+        parsers={**FILENAME_TIME_PARSERS_BY_PROJECT, "MIP1": parse_mip1},
+        climatology_intervals={"MIP1": frozenset()},
+    )
+
+    assert parsed is not None
+    assert parsed.no_range_because is NoRangeReason.CLIMATOLOGY
+
+
+@pytest.mark.parametrize("recording", RECORDED_HEADER_PARAMS)
+def test_the_range_a_recorded_file_s_name_gives(recording):
+    expected = (
+        (None, NoRangeReason.FINER_THAN_A_MONTH)
+        if recording.filename_natural is None
+        else recording.filename_natural
+    )
+
+    assert (
+        parsed_range(
+            recording.filename, recording.project, recording.reporting_interval
+        )
+        == expected
+    )

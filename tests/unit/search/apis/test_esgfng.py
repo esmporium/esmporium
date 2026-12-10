@@ -10,6 +10,7 @@ import pytest
 
 from esmporium.search.apis import (
     LimitOutOfRangeError,
+    MultipleFacetValuesError,
     NoFacetValuesReturnedError,
     NoSearchResultDocumentsError,
     NoSearchResultNumberOfMatchesReturnedError,
@@ -17,8 +18,8 @@ from esmporium.search.apis import (
     UncompilableFacetPatternError,
     UnreadableResponseError,
 )
-from esmporium.search.apis.esgfng import stac_nodes
-from esmporium.search.result_parsing import DataNodeInfo
+from esmporium.search.apis.esgfng import stac_nodes, stac_time_values
+from esmporium.search.result_parsing import DataNodeInfo, PublishedTimeValues
 from esmporium.search.retry import build_transient_retrying
 
 
@@ -480,3 +481,39 @@ def test_n_matches_with_no_count_raises(raw, exp):
     """A response we cannot read a count out of is one we have not understood"""
     with exp:
         api().get_n_matches(raw)
+
+
+# ------------------------------------------------------------- first and last time
+
+
+def test_a_stac_feature_s_time_values_are_its_start_and_end_datetime():
+    values = stac_time_values(
+        {
+            "properties": {
+                "start_datetime": "2022-01-16T00:00:00Z",
+                "end_datetime": "2100-12-16T00:00:00Z",
+            }
+        }
+    )
+
+    assert values == PublishedTimeValues("2022-01-16T00:00:00Z", "2100-12-16T00:00:00Z")
+
+
+def test_a_stac_feature_without_time_values_has_none():
+    assert stac_time_values({"properties": {}}) == PublishedTimeValues(None, None)
+
+
+def test_a_stac_feature_with_no_properties_is_refused():
+    with pytest.raises(UnreadableResponseError):
+        stac_time_values({"id": "a feature"})
+
+
+def test_a_stac_time_value_with_two_values_is_refused():
+    with pytest.raises(MultipleFacetValuesError):
+        stac_time_values(
+            {
+                "properties": {
+                    "start_datetime": ["2022-01-16T00:00:00Z", "2023-01-16T00:00:00Z"]
+                }
+            }
+        )

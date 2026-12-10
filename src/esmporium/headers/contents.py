@@ -46,10 +46,10 @@ class BoundsAttribute(str, Enum):
     """
     Which attribute of a time variable names the variable holding its bounds
 
-    CF has two, and a time variable carries at most one of them. Which one was used
-    says whether the time is ordinary or climatological, and that can change what the
-    bounds mean: for a multi-year climatology they are the period averaged over, not
-    the time the data covers. So it is kept for whoever interprets them.
+    CF has two, and a time variable is meant to carry at most one of them. Which one
+    was used says whether the time is ordinary or climatological, and that can change
+    what the bounds mean: for a multi-year climatology they are the period averaged
+    over, not the time the data covers. So it is kept for whoever interprets them.
     """
 
     BOUNDS = "bounds"
@@ -74,11 +74,31 @@ class BoundsAttribute(str, Enum):
     """
 
 
+_BOUNDS_ATTRIBUTES_MOST_CAUTIOUS_FIRST = (
+    BoundsAttribute.CLIMATOLOGY,
+    BoundsAttribute.BOUNDS,
+)
+"""
+The order the two attributes are looked for in, when a time variable carries both
+
+CF says a climatological time variable carries `climatology` instead of `bounds`, so a
+variable carrying both does not follow it. Following `climatology` sends the bounds
+through the check that they meet end to end, which gives a range when they do and none
+when they do not, so it gives no wrong range whichever the data is. Following `bounds`
+would give a range without that check.
+"""
+
+
 def bounds_named_by(
     attributes: Mapping[str, object],
 ) -> tuple[BoundsAttribute, str] | None:
     """
     Get which variable holds a time variable's bounds, and which attribute said so
+
+    A time variable carrying both attributes is read by its `climatology` one, which
+    sends its bounds through the check that they meet end to end. That gives a range
+    when they do and none when they do not, so it gives no wrong range whichever the
+    data is.
 
     Parameters
     ----------
@@ -95,10 +115,13 @@ def bounds_named_by(
     >>> bounds_named_by({"climatology": "climatology_bnds"})
     (<BoundsAttribute.CLIMATOLOGY: 'climatology'>, 'climatology_bnds')
 
+    >>> bounds_named_by({"bounds": "time_bnds", "climatology": "climatology_bnds"})
+    (<BoundsAttribute.CLIMATOLOGY: 'climatology'>, 'climatology_bnds')
+
     >>> print(bounds_named_by({"units": "days since 1850-01-01"}))
     None
     """
-    for attribute in BoundsAttribute:
+    for attribute in _BOUNDS_ATTRIBUTES_MOST_CAUTIOUS_FIRST:
         name = attributes.get(attribute.value)
         if name is not None:
             return attribute, str(name)

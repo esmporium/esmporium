@@ -20,6 +20,7 @@ from esmporium.datasets.time import (
     TimeStep,
     TimeUnits,
     UnknownTimeUnitsError,
+    seconds_on_axis,
     spanned,
     total_months,
     year_and_month,
@@ -666,3 +667,27 @@ def test_a_branch_point_on_a_natural_axis_is_a_whole_number_of_steps():
     """
     with pytest.raises(NotAWholeStepError):
         BranchPoint(in_parent=TimePoint(100.5, YEARLY))
+
+
+# ---------------------------------------------------- seconds on an axis's own step
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        (TimeStep.DAYS, 1 / 86_400),
+        (TimeStep.HOURS, 1 / 3_600),
+        (TimeStep.MINUTES, 1 / 60),
+    ],
+)
+def test_a_second_in_an_axis_own_step(step, expected):
+    axis = TimeAxis(TimeUnits(step, "1850-01-01"), "noleap")
+
+    assert seconds_on_axis(1.0, axis) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("step", [TimeStep.MONTHS, TimeStep.YEARS])
+def test_no_number_of_seconds_is_a_fixed_count_of_months_or_years(step):
+    axis = TimeAxis(TimeUnits(step, "1850-01-01"), "noleap")
+
+    assert seconds_on_axis(1.0, axis) == 0.0

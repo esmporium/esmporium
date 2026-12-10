@@ -351,6 +351,36 @@ class TestTimeBounds:
         assert bounds is not None
         assert bounds.climatology_bounds == ((0.0, 30.0), (30.0, 60.0), (60.0, 90.0))
 
+    def test_a_time_variable_naming_both_is_read_by_its_climatology_bounds(self):
+        """
+        Not CF, which says climatology bounds are carried instead of bounds
+
+        Reading them as climatology bounds sends them through the check that they
+        meet end to end, which gives no wrong range whichever the data is.
+        """
+        variables = monthly_time(3)
+        variables[0].attributes["climatology"] = "climatology_bnds"
+        variables.append(
+            Variable(
+                "climatology_bnds",
+                ("time", "bnds"),
+                "double",
+                [
+                    value
+                    for step in range(3)
+                    for value in (30.0 * step - 1000, 30.0 * (step + 1))
+                ],
+            )
+        )
+        built = build({"time": 3, "bnds": 2}, variables)
+
+        bounds = read(built.whole(), time_variable="time").time_bounds
+
+        assert bounds is not None
+        assert bounds.bounds_attribute is BoundsAttribute.CLIMATOLOGY
+        assert bounds.bounds_variable == "climatology_bnds"
+        assert bounds.first_bounds == (-1000.0, 30.0)
+
     def test_records_are_padded_when_there_are_several_record_variables(self):
         """
         Two-byte values make a slab that is not a multiple of four, so padding shows
