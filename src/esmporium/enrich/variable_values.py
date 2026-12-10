@@ -61,6 +61,33 @@ than that error.
 """
 
 
+class TimeVariableMismatchError(ValueError):
+    """
+    Raised when a file's time values and time attributes come from different variables
+    """
+
+    def __init__(self, values_of: str, attributes_of: str) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        values_of
+            The variable the time values were read from
+
+        attributes_of
+            The variable the time attributes were parsed from
+        """
+        self.values_of = values_of
+        self.attributes_of = attributes_of
+        super().__init__(
+            f"The time values were read from {values_of!r} but the time attributes "
+            f"were parsed from {attributes_of!r}. Reading one variable's values on "
+            f"another's units and calendar would give a range that looks right and "
+            f"is not, so they are refused."
+        )
+
+
 @dataclass(frozen=True)
 class ParsedTimeValues:
     """
@@ -200,6 +227,9 @@ def parse_variable_values(  # noqa: PLR0913 - one argument per injection seam
 
     Raises
     ------
+    TimeVariableMismatchError
+        `values` and `variable` are about different variables
+
     UnknownProjectClimatologyIntervalsError
         We do not know which of `project`'s reporting intervals are climatologies
 
@@ -281,6 +311,9 @@ def parse_variable_values(  # noqa: PLR0913 - one argument per injection seam
     ... ).no_range_because.value
     'climatology_bounds_not_contiguous'
     """
+    if values.time_variable != variable.name:
+        raise TimeVariableMismatchError(values.time_variable, variable.name)
+
     if is_climatology_interval(project, reporting_interval, climatology_intervals):
         return _no_range(NoRangeReason.CLIMATOLOGY)
 

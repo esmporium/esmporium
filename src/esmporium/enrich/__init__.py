@@ -72,6 +72,7 @@ from esmporium.enrich.variable_attributes import (
 from esmporium.enrich.variable_values import (
     ON_A_STEP_EDGE_WITHIN_SECONDS,
     ParsedTimeValues,
+    TimeVariableMismatchError,
     natural_step_for,
     parse_variable_values,
 )
@@ -103,6 +104,7 @@ __all__ = [
     "PublishedRange",
     "StampPrecisionMismatchError",
     "TimeRangeDisagreement",
+    "TimeVariableMismatchError",
     "UnknownProjectClimatologyIntervalsError",
     "UnknownProjectFilenameTimeParserError",
     "UnknownProjectGlobalAttributesParserError",
