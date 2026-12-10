@@ -2289,6 +2289,236 @@ def spanned(ranges: Iterable[TimeRange]) -> TimeRange:
     )
 
 
+def convert_time_range(time_range: TimeRange, to_axis: TimeAxis) -> TimeRange:
+    """
+    Get the same range on another axis
+
+    Each end is moved with [convert_time_point][(m).convert_time_point], so onto a
+    natural axis each end lands on the step it falls in. A dated end part way through a
+    step therefore lands on the start of that step, which drops the part-step at the
+    end of the range. To count a part-step as covered, use
+    [widen_to_whole_steps][(m).widen_to_whole_steps].
+
+    Parameters
+    ----------
+    time_range
+        The range
+
+    to_axis
+        The axis wanted
+
+    Returns
+    -------
+    :
+        The range on `to_axis`
+
+    Raises
+    ------
+    MissingCalendarsExtraError
+        A dated axis is involved and `cftime` is not installed
+
+    UnknownCalendarError
+        A dated axis involved does not know its calendar
+
+    MismatchedTimeAxisError
+        Both axes are dated and on different calendars
+
+    NoEpochError
+        A natural axis involved is finer than a month
+
+    Examples
+    --------
+    >>> yearly = TimeAxis(TimeUnits(TimeStep.YEARS))
+    >>> monthly = TimeAxis(TimeUnits(TimeStep.MONTHS))
+    >>> moved = convert_time_range(TimeRange.from_values(1850, 2015, yearly), monthly)
+    >>> moved.start.value, moved.end_exclusive.value
+    (22189, 24169)
+    """
+    return TimeRange(
+        start=convert_time_point(time_range.start, to_axis),
+        end_exclusive=convert_time_point(time_range.end_exclusive, to_axis),
+    )
+
+
+def widen_to_whole_steps(
+    dated: TimeRange, natural_axis: TimeAxis, *, within_seconds: float
+) -> tuple[TimeRange, bool]:
+    """
+    Get the range of whole natural steps a dated range touches
+
+    A step the range covers only part of is counted as covered, so the range is widened
+    outwards to the edges of the steps its ends fall in. An end within `within_seconds`
+    of a step edge counts as on it, because a bound stored as a float can come back
+    slightly either side of the instant it was written as, through floating-point
+    error.
+
+    Parameters
+    ----------
+    dated
+        The range, on a dated axis
+
+    natural_axis
+        The natural axis to count it in
+
+    within_seconds
+        How close an end has to be to a step edge to count as on it
+
+        Only applies on a dated axis counting days, hours or minutes. On one counting
+        months or years, whose steps vary in length, an end is on an edge only when it
+        is exactly on it.
+
+    Returns
+    -------
+    :
+        From the step `dated` starts in to the step after the one it ends in, and
+        whether either end had to be moved to reach a step edge
+
+    Raises
+    ------
+    MissingCalendarsExtraError
+        `cftime` is not installed
+
+    UnknownCalendarError
+        `dated`'s axis does not know its calendar
+
+    NoEpochError
+        `natural_axis` is finer than a month
+
+    Examples
+    --------
+    >>> since_1850 = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "noleap")
+    >>> monthly = TimeAxis(TimeUnits(TimeStep.MONTHS))
+
+    A run of 1850 which ends on 16 December is counted as covering December:
+
+    >>> widened, moved = widen_to_whole_steps(
+    ...     TimeRange.from_values(0, 349, since_1850), monthly, within_seconds=1.0
+    ... )
+    >>> widened.start.value, widened.end_exclusive.value, moved
+    (22189, 22201, True)
+
+    A run on the edges of its months is not moved:
+
+    >>> _, moved = widen_to_whole_steps(
+    ...     TimeRange.from_values(0, 365, since_1850), monthly, within_seconds=1.0
+    ... )
+    >>> moved
+    False
+    """
+    tolerance = seconds_on_axis(within_seconds, dated.axis)
+
+    start, start_on_edge = _step_and_whether_on_its_edge(
+        dated.start, natural_axis, tolerance
+    )
+
+    # The step a half-open end falls in is the first step not in the data when the end
+    # is on its edge, and a step the data reaches part way into when it is not.
+    end_exclusive, end_on_edge = _step_and_whether_on_its_edge(
+        dated.end_exclusive, natural_axis, tolerance
+    )
+    if not end_on_edge:
+        end_exclusive = TimePoint(end_exclusive.value + 1, natural_axis)
+
+    return (
+        TimeRange(start=start, end_exclusive=end_exclusive),
+        not (start_on_edge and end_on_edge),
+    )
+
+
+def seconds_on_axis(seconds: float, axis: TimeAxis) -> float:
+    """
+    Get how many of an axis' own steps a number of seconds is
+
+    For telling apart two values on one axis which are meant to be the same instant
+    and differ only by floating-point error.
+
+    Parameters
+    ----------
+    seconds
+        The number of seconds
+
+    axis
+        The axis
+
+    Returns
+    -------
+    :
+        `seconds` in the axis' own step, or zero for a step whose length varies
+        (months and years), on which no number of seconds is a fixed count of steps
+
+    Examples
+    --------
+    >>> in_hours = TimeAxis(TimeUnits(TimeStep.HOURS, "1850-01-01"), "noleap")
+    >>> seconds_on_axis(1.0, in_hours) == 1 / 3600
+    True
+    """
+    minutes_per_step = _MINUTES_PER_EXACT_STEP.get(axis.units.step)
+    if minutes_per_step is None:
+        return 0.0
+
+    return seconds / (minutes_per_step * 60)
+
+
+def _step_and_whether_on_its_edge(
+    instant: TimePoint, natural_axis: TimeAxis, tolerance: float
+) -> tuple[TimePoint, bool]:
+    """
+    Get the step an instant falls in, and whether it is where that step starts
+
+    An instant within `tolerance` before a step starts is taken to be where it starts,
+    since floating-point error can leave a bound slightly either side of what was
+    written.
+
+    Parameters
+    ----------
+    instant
+        The instant, on a dated axis
+
+    natural_axis
+        The natural axis whose steps it falls in
+
+    tolerance
+        How far apart, in `instant`'s own step, two values can be and still be one
+        instant
+
+    Returns
+    -------
+    :
+        The step, and `True` if `instant` is within `tolerance` of its start
+    """
+    step = convert_time_point(instant, natural_axis)
+    following = TimePoint(step.value + 1, natural_axis)
+    if _is_on_step_edge(following, instant, tolerance):
+        return following, True
+
+    return step, _is_on_step_edge(step, instant, tolerance)
+
+
+def _is_on_step_edge(step: TimePoint, instant: TimePoint, tolerance: float) -> bool:
+    """
+    Determine whether an instant is where a step starts
+
+    Parameters
+    ----------
+    step
+        The step, on a natural axis
+
+    instant
+        The instant, on a dated axis
+
+    tolerance
+        How far apart, in `instant`'s own step, the two can be and still be one instant
+
+    Returns
+    -------
+    :
+        `True` if `instant` is within `tolerance` of the start of `step`
+    """
+    edge = convert_time_point(step, instant.axis)
+
+    return abs(edge.value - instant.value) <= tolerance
+
+
 def _import_cftime() -> Any:
     """
     Import `cftime`, naming the extra if it is not installed

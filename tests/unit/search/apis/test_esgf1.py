@@ -10,6 +10,7 @@ import pytest
 
 from esmporium.search.apis import (
     LimitOutOfRangeError,
+    MultipleFacetValuesError,
     NoFacetValuesReturnedError,
     NoSearchResultDocumentsError,
     NoSearchResultNumberOfMatchesReturnedError,
@@ -17,6 +18,8 @@ from esmporium.search.apis import (
     SearchAPIESGF1Solr,
     UnreadableResponseError,
 )
+from esmporium.search.apis.esgf1 import solr_time_values
+from esmporium.search.result_parsing import PublishedTimeValues
 from esmporium.search.retry import build_transient_retrying
 
 
@@ -441,3 +444,66 @@ def test_build_file_search_request_passes_on_distrib():
             "h.example", build_transient_retrying(1), distrib=False
         ).build_file_search_request(["a|node"], limit=1)
     ).params["distrib"] == "false"
+
+
+# ------------------------------------------------------------- first and last time
+
+
+def test_esgf1_solr_spells_the_last_time_value_datetime_stop():
+    values = solr_time_values(
+        {
+            "datetime_start": "1850-01-16T12:00:00Z",
+            "datetime_stop": "2014-12-16T12:00:00Z",
+        }
+    )
+
+    assert values == PublishedTimeValues("1850-01-16T12:00:00Z", "2014-12-16T12:00:00Z")
+
+
+def test_the_bridge_spells_the_last_time_value_datetime_end():
+    """
+    The bridge shares the Solr format, so its documents go through the same reader
+    """
+    values = solr_time_values(
+        {
+            "datetime_start": "1850-01-16T00:00:00Z",
+            "datetime_end": "2014-12-16T00:00:00Z",
+        }
+    )
+
+    assert values.last == "2014-12-16T00:00:00Z"
+
+
+def test_datetime_stop_is_read_before_datetime_end():
+    values = solr_time_values(
+        {
+            "datetime_start": "1850-01-16T12:00:00Z",
+            "datetime_stop": "2014-12-16T12:00:00Z",
+            "datetime_end": "1999-12-16T12:00:00Z",
+        }
+    )
+
+    assert values.last == "2014-12-16T12:00:00Z"
+
+
+def test_a_value_in_a_one_element_list_is_read():
+    """
+    How Solr returns many of its fields
+    """
+    values = solr_time_values({"datetime_start": ["1850-01-16T12:00:00Z"]})
+
+    assert values.first == "1850-01-16T12:00:00Z"
+
+
+def test_a_document_without_time_values_has_none():
+    """
+    A fixed field has no time to publish
+    """
+    assert solr_time_values({}) == PublishedTimeValues(None, None)
+
+
+def test_a_time_value_with_two_values_is_refused():
+    with pytest.raises(MultipleFacetValuesError):
+        solr_time_values(
+            {"datetime_start": ["1850-01-16T12:00:00Z", "1851-01-16T12:00:00Z"]}
+        )

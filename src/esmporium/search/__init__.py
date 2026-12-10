@@ -37,6 +37,7 @@ from esmporium.search.apis.esgf1 import (
     solr_file_access,
     solr_file_search_params,
     solr_parsed_file_documents,
+    solr_time_values,
     solr_url_triple,
 )
 from esmporium.search.apis.esgfng import (
@@ -50,6 +51,7 @@ from esmporium.search.apis.esgfng import (
     stac_asset_roles,
     stac_data_access,
     stac_parent_info,
+    stac_time_values,
 )
 from esmporium.search.check_query_values import (
     AllowedValues,
@@ -100,6 +102,7 @@ from esmporium.search.result_parsing import (
     ParentInfo,
     ParsedDocument,
     ParsedFileDocument,
+    PublishedTimeValues,
     ResultProcessor,
 )
 from esmporium.search.retry import build_transient_retrying
@@ -249,6 +252,7 @@ __all__ = [
     "ParsedFileDocument",
     "ProcessorFactory",
     "ProjectPrefixMismatchError",
+    "PublishedTimeValues",
     "Request",
     "RequestBuilder",
     "ResultParserProtocol",
@@ -318,11 +322,13 @@ __all__ = [
     "solr_file_access",
     "solr_file_search_params",
     "solr_parsed_file_documents",
+    "solr_time_values",
     "solr_url_triple",
     "stac_asset_is_one_file",
     "stac_asset_roles",
     "stac_data_access",
     "stac_parent_info",
+    "stac_time_values",
     "to_search_plan",
     "values_set_for",
 ]

@@ -245,6 +245,23 @@ class ParentInfo:
 
 
 @dataclass(frozen=True)
+class PublishedTimeValues:
+    """
+    The first and last time value one search document published, as it wrote them
+
+    Points, not bounds: `1850-01-16T12:00:00Z` is the middle of January 1850, the first
+    value of monthly data. No calendar is published with them. What range they imply
+    is [esmporium.enrich.parse_search_record_time][]'s to say.
+    """
+
+    first: str | None
+    """The first time value, or `None` when the document has none"""
+
+    last: str | None
+    """The last time value, or `None` when the document has none"""
+
+
+@dataclass(frozen=True)
 class DataAccessPayload:
     """
     Every file and route one search document described, for one dataset version
@@ -341,6 +358,14 @@ class ParsedDocument:
     read parent information, because the project does not publish any in its index
     (CMIP5 and CMIP6 publish none on either API; for those the facts live in file
     headers). No parent row is written for such a document.
+    """
+
+    time_values: PublishedTimeValues | None = None
+    """
+    The first and last time value this document published
+
+    `None` means **nothing looked**: this document came from a parser which does not
+    read them.
     """
 
 

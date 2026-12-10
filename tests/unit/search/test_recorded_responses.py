@@ -21,6 +21,8 @@ from pathlib import Path
 import pytest
 
 from esmporium.datasets import AccessService, ContainerFormat
+from esmporium.datasets.time import total_months
+from esmporium.enrich import parse_search_record_time
 from esmporium.query import facet_spec
 from esmporium.search import (
     ESGF1_CMIP5_FACADE_PARAMETERS,
@@ -275,6 +277,64 @@ def test_non_cmip5_document_is_a_single_dataset(name, facade):
 
     for document in documents:
         assert len(document.datasets) == 1
+
+
+@pytest.mark.parametrize("name, facade", RECORDED_CASES)
+def test_every_recorded_document_carries_its_first_and_last_time_value(name, facade):
+    """
+    Read by each API's own field names: `datetime_stop` on ESGF-1's Solr,
+    `datetime_end` on the bridge, `start_datetime`/`end_datetime` on STAC
+    """
+    documents = facade.parse_search_results(load(f"{name}-search"))
+
+    for document in documents:
+        assert document.time_values is not None
+        assert document.time_values.first
+        assert document.time_values.last
+
+
+RECORDED_TIME_RANGES = {
+    "esgf1-solr-cmip5": {(total_months(1850, 1), total_months(2006, 1))},
+    "esgf1-solr-cmip6": {(total_months(1850, 1), total_months(2015, 1))},
+    "esgf15-bridge-cmip6": {
+        (total_months(1850, 1), total_months(2015, 1)),
+        (total_months(1970, 1), total_months(2015, 1)),
+    },
+    "esgf-ng-stac-cmip6-east": {(total_months(1850, 1), total_months(2015, 1))},
+    # The record says its data runs from 00:00:00 to 00:00:01 on 1 January 1850. It is
+    # parsed as published; checking it against the filenames is what finds it out.
+    "esgf-ng-stac-cmip6-west": {(total_months(1850, 1), total_months(1850, 2))},
+    "esgf-ng-stac-cmip7-east": {(total_months(2022, 1), total_months(2101, 1))},
+    # Daily, so there is no range to give.
+    "esgf-ng-stac-cmip7-west": {None},
+}
+"""What range each recorded search's records give, in months"""
+
+
+@pytest.mark.parametrize("name, facade", RECORDED_CASES)
+def test_the_range_a_recorded_search_record_gives(name, facade):
+    documents = facade.parse_search_results(load(f"{name}-search"))
+
+    ranges = set()
+    for document in documents:
+        row = document.datasets[0]
+        assert document.time_values is not None
+        parsed = parse_search_record_time(
+            document.time_values,
+            project=row.project,
+            reporting_interval=row.reporting_interval,
+        )
+        assert parsed is not None
+        ranges.add(
+            None
+            if parsed.natural is None
+            else (
+                parsed.natural.range.start.value,
+                parsed.natural.range.end_exclusive.value,
+            )
+        )
+
+    assert ranges == RECORDED_TIME_RANGES[name]
 
 
 STAC_RECORDED_CASES = tuple(case for case in RECORDED_CASES if "stac" in str(case.id))

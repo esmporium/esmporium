@@ -1487,7 +1487,7 @@ class _Classified:
 
 SOURCE_PRECEDENCE: tuple[ParentInfoSource, ...] = (
     ParentInfoSource.FIX,
-    ParentInfoSource.FILE_HEADER,
+    ParentInfoSource.GLOBAL_ATTRIBUTES,
     ParentInfoSource.SEARCH_METADATA,
 )
 """

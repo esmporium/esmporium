@@ -27,11 +27,14 @@ from esmporium.datasets.time import (
     TimeAxis,
     TimeDelta,
     TimePoint,
+    TimeRange,
     TimeStep,
     TimeUnits,
     UnknownCalendarError,
     convert_time_point,
+    convert_time_range,
     total_months,
+    widen_to_whole_steps,
 )
 
 cftime = pytest.importorskip("cftime", reason="the optional `calendars` extra")
@@ -613,6 +616,157 @@ def test_a_natural_axis_cannot_carry_a_calendar():
     """
     with pytest.raises(CalendarOnANaturalAxisError):
         TimeAxis(TimeUnits(DAYS), "360_day")
+
+
+# ---------------------------------------------------- converting and widening ranges
+
+
+def test_converting_a_range_between_natural_axes():
+    moved = convert_time_range(TimeRange.from_values(1850, 2015, YEARLY), MONTHLY)
+
+    assert (moved.start.value, moved.end_exclusive.value) == (
+        total_months(1850, 1),
+        total_months(2015, 1),
+    )
+
+
+def test_converting_a_natural_range_onto_a_dated_axis_gives_its_instants():
+    moved = convert_time_range(
+        TimeRange.from_values(total_months(1850, 1), total_months(1851, 1), MONTHLY),
+        daily("noleap"),
+    )
+
+    assert (moved.start.value, moved.end_exclusive.value) == (0, 365)
+
+
+def test_converting_a_dated_range_onto_a_natural_axis_drops_a_part_step_at_the_end():
+    """
+    Each end lands on the step it falls in, which is what `widen_to_whole_steps` is for
+    """
+    moved = convert_time_range(TimeRange.from_values(0, 349, daily("noleap")), MONTHLY)
+
+    assert moved.end_exclusive.value == total_months(1850, 12)
+
+
+def test_converting_a_range_between_calendars_is_refused():
+    with pytest.raises(MismatchedTimeAxisError):
+        convert_time_range(
+            TimeRange.from_values(0, 365, daily("noleap")), daily("360_day")
+        )
+
+
+@pytest.mark.parametrize(
+    ("start", "end_exclusive", "expected", "moved"),
+    [
+        pytest.param(
+            0,
+            365,
+            (total_months(1850, 1), total_months(1851, 1)),
+            False,
+            id="on month edges",
+        ),
+        pytest.param(
+            0,
+            349,
+            (total_months(1850, 1), total_months(1851, 1)),
+            True,
+            id="ends on 16 December",
+        ),
+        pytest.param(
+            15,
+            365,
+            (total_months(1850, 1), total_months(1851, 1)),
+            True,
+            id="starts on 16 January",
+        ),
+        pytest.param(
+            15,
+            349,
+            (total_months(1850, 1), total_months(1851, 1)),
+            True,
+            id="both",
+        ),
+    ],
+)
+def test_widening_a_range_to_whole_months(start, end_exclusive, expected, moved):
+    widened, was_moved = widen_to_whole_steps(
+        TimeRange.from_values(start, end_exclusive, daily("noleap")),
+        MONTHLY,
+        within_seconds=1.0,
+    )
+
+    assert (widened.start.value, widened.end_exclusive.value) == expected
+    assert was_moved is moved
+
+
+def test_widening_a_range_to_whole_years():
+    widened, moved = widen_to_whole_steps(
+        TimeRange.from_values(31, 365 * 2, daily("noleap")), YEARLY, within_seconds=1.0
+    )
+
+    assert (widened.start.value, widened.end_exclusive.value) == (1850, 1852)
+    assert moved
+
+
+def test_an_end_within_the_tolerance_below_a_month_edge_counts_as_on_it():
+    """
+    Bounds are floats, so the start of a month can come back slightly either side of
+    it, through floating-point error
+    """
+    hourly = TimeAxis(TimeUnits(HOURS, "1850-01-01"), "noleap")
+
+    widened, moved = widen_to_whole_steps(
+        TimeRange.from_values(0.0, 365 * 24 - 0.0000002, hourly),
+        MONTHLY,
+        within_seconds=1.0,
+    )
+
+    assert widened.end_exclusive.value == total_months(1851, 1)
+    assert not moved
+
+
+def test_a_start_within_the_tolerance_below_a_month_edge_counts_as_on_it():
+    """
+    Rather than landing in the month before and widening the range to cover it
+    """
+    hourly = TimeAxis(TimeUnits(HOURS, "1850-01-01"), "noleap")
+
+    widened, moved = widen_to_whole_steps(
+        TimeRange.from_values(-0.0000002, 365 * 24, hourly),
+        MONTHLY,
+        within_seconds=1.0,
+    )
+
+    assert widened.start.value == total_months(1850, 1)
+    assert not moved
+
+
+def test_bounds_within_the_tolerance_above_a_month_edge_count_as_on_it():
+    hourly = TimeAxis(TimeUnits(HOURS, "1850-01-01"), "noleap")
+
+    widened, moved = widen_to_whole_steps(
+        TimeRange.from_values(0.0000002, 365 * 24 + 0.0000002, hourly),
+        MONTHLY,
+        within_seconds=1.0,
+    )
+
+    assert (widened.start.value, widened.end_exclusive.value) == (
+        total_months(1850, 1),
+        total_months(1851, 1),
+    )
+    assert not moved
+
+
+def test_a_bound_further_off_a_month_edge_than_the_tolerance_is_moved():
+    hourly = TimeAxis(TimeUnits(HOURS, "1850-01-01"), "noleap")
+
+    _, moved = widen_to_whole_steps(
+        TimeRange.from_values(0.0, 365 * 24 - 0.01, hourly),
+        MONTHLY,
+        within_seconds=1.0,
+    )
+
+    assert moved
 
 
 # ------------------------------------------------- placing a year and month on an axis

@@ -1274,7 +1274,7 @@ def test_a_fix_outranks_the_header_it_corrects(engine, a_dataset_version, entry_
             session,
             child,
             a_declared_parent(variant_label="r1i1p1f1"),
-            ParentInfoSource.FILE_HEADER,
+            ParentInfoSource.GLOBAL_ATTRIBUTES,
         )
         resolve_parent_links(session)
 

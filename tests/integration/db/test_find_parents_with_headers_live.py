@@ -162,7 +162,7 @@ def test_a_cmip6_chain_is_walked_from_a_header(migrated_engine):
 
         facts = session.exec(select(DatasetVersionParent)).all()
         header_facts = [
-            row for row in facts if row.source == ParentInfoSource.FILE_HEADER
+            row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
         ]
         assert header_facts, "no fact came from a header"
 
@@ -258,7 +258,7 @@ def test_a_cmip5_chain_is_walked_from_a_header(migrated_engine):
 
         facts = session.exec(select(DatasetVersionParent)).all()
         header_facts = [
-            row for row in facts if row.source == ParentInfoSource.FILE_HEADER
+            row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
         ]
         assert header_facts
 
