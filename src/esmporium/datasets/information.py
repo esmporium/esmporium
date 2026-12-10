@@ -59,11 +59,11 @@ class InformationSource(str, Enum):
 
     VARIABLE_ATTRIBUTES = "variable_attributes"
     """
-    The attributes of a file's time variable
+    The attributes of a file's variables
 
-    Gives the time units, the calendar and the name of the bounds variable. Nothing
-    else in a file or an index records the calendar, so there is nothing to check this
-    against and it is believed unless fixed.
+    Gives which variable is time, its units, its calendar and the name of its bounds
+    variable. Nothing else in a file or an index records the calendar, so there is
+    nothing to check this against and it is believed unless fixed.
     """
 
     VARIABLE_VALUES = "variable_values"

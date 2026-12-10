@@ -543,6 +543,13 @@ As built, beyond the above:
   `GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT`, `parse_cmip5_global_attributes`, ...), and
   `read_time_axis` became `parse_variable_attributes`, which also names the bounds and
   climatology variables.
+- `parse_variable_attributes` takes every variable's attributes, as
+  `FileHeader.variable_attributes` holds them, and returns `ParsedVariableAttributes`
+  with one field today, `time` (`None` for a file with no time variable). It finds the
+  time variable itself by CF's markers (`axis = "T"`, then `standard_name = "time"`,
+  then the name `time`), and names it, so C4 can check it is the variable C1 read
+  bounds for. Other variables' attributes (the data variable's units, `cell_methods`,
+  levels) are left for the step that needs them.
 - A natural range from time bounds is **widened to whole steps**: a bound part way
   through a month counts that month as covered, and the range names
   `PART_STEPS_COUNT_AS_COVERED` when that happened (bounds within a second of a step

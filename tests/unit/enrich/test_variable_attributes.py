@@ -1,9 +1,9 @@
 """
-Tests of parsing a time variable's attributes
+Tests of parsing a file's variable attributes
 
-Note what is being passed in throughout: the attributes of the file's **time
-variable**. A CMIP file does not publish its own calendar globally, which is why these
-tests never build a dict of global attributes and call it a header.
+Note what is being passed in throughout: the attributes of the file's **variables**,
+keyed by name. A CMIP file does not publish its own calendar globally, which is why
+these tests never build a dict of global attributes and call it a header.
 """
 
 from __future__ import annotations
@@ -14,8 +14,26 @@ from esmporium.datasets.time import TimeStep, UnknownTimeUnitsError
 from esmporium.enrich.variable_attributes import (
     NoCalendarError,
     NoTimeUnitsError,
+    ParsedTimeVariable,
     parse_variable_attributes,
 )
+
+
+def parse_time(attributes: dict[str, object]) -> ParsedTimeVariable | None:
+    """
+    Parse a file whose only variable is a time variable named `time`
+
+    Parameters
+    ----------
+    attributes
+        The time variable's attributes
+
+    Returns
+    -------
+    :
+        What the time variable says
+    """
+    return parse_variable_attributes({"time": attributes}).time
 
 
 @pytest.mark.parametrize(
@@ -42,7 +60,7 @@ def test_parsing_a_time_axis(attributes, units, calendar):
     """
     The units string is kept as the file wrote it, because that is the observation
     """
-    axis = parse_variable_attributes(attributes).axis
+    axis = parse_time(attributes).axis
 
     assert str(axis.units) == units
     assert axis.calendar == calendar
@@ -52,7 +70,7 @@ def test_the_bounds_variable_is_named_and_other_attributes_are_ignored():
     """
     A time variable carries bounds, axis labels and long names too
     """
-    parsed = parse_variable_attributes(
+    parsed = parse_time(
         {
             "units": "days since 1850-01-01",
             "calendar": "noleap",
@@ -72,7 +90,7 @@ def test_a_climatology_names_its_climatological_bounds():
     """
     Carried instead of `bounds`, as CMIP7's `tminavg` and `tmaxavg` files do
     """
-    parsed = parse_variable_attributes(
+    parsed = parse_time(
         {
             "units": "days since 1850-01-01",
             "calendar": "360_day",
@@ -98,7 +116,7 @@ def test_a_file_which_names_no_calendar_says_so(calendar):
         attributes["calendar"] = calendar
 
     with pytest.raises(NoCalendarError, match=r"axis, .*units") as error:
-        parse_variable_attributes(attributes)
+        parse_time(attributes)
 
     assert error.value.attributes is attributes
 
@@ -111,7 +129,7 @@ def test_attributes_with_no_units_say_what_is_missing_and_why():
     you read the wrong half of the header, so the message says so.
     """
     with pytest.raises(NoTimeUnitsError, match="global attributes"):
-        parse_variable_attributes({"long_name": "time", "axis": "T"})
+        parse_time({"long_name": "time", "axis": "T"})
 
 
 def test_units_we_cannot_read_are_refused():
@@ -119,7 +137,7 @@ def test_units_we_cannot_read_are_refused():
     Rather than guessed at
     """
     with pytest.raises(UnknownTimeUnitsError):
-        parse_variable_attributes({"units": "fortnights since 1850-01-01"})
+        parse_time({"units": "fortnights since 1850-01-01"})
 
 
 def test_a_character_attribute_stored_as_bytes_is_decoded():
@@ -130,9 +148,7 @@ def test_a_character_attribute_stored_as_bytes_is_decoded():
     is a name no calendar library has heard of -- arrived at silently, which is the
     worst way to be wrong.
     """
-    axis = parse_variable_attributes(
-        {"units": b"days since 1850-01-01", "calendar": b"noleap"}
-    ).axis
+    axis = parse_time({"units": b"days since 1850-01-01", "calendar": b"noleap"}).axis
 
     assert axis.calendar == "noleap"
     assert str(axis.units) == "days since 1850-01-01"

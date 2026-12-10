@@ -802,10 +802,11 @@ src/esmporium/enrich/
                        parse_global_attributes(attributes, project=, model=) -> ParentInfo,
                        GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT (the per-project parent rules)
     variable_attributes.py
-                       parse_variable_attributes(attributes) -> axis, bounds and
-                       climatology variable names (project-independent;
-                       `attributes` are the time variable's, per decision 21.
-                        Raises rather than defaulting to `standard`
+                       parse_variable_attributes(variable_attributes)
+                       -> ParsedVariableAttributes(time=...): which variable is
+                       time, its axis, bounds and climatology variable names
+                       (project-independent; every variable's attributes, per
+                        decision 21. Raises rather than defaulting to `standard`
                         when `calendar` is absent)
     variable_values.py parse_variable_values(bounds, variable, reporting_interval=)
                        -> dated range, and a natural one widened to whole steps

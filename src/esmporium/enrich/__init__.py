@@ -61,9 +61,12 @@ from esmporium.enrich.search_record import (
     parse_search_record_time,
 )
 from esmporium.enrich.variable_attributes import (
+    ManyTimeVariablesError,
     NoCalendarError,
     NoTimeUnitsError,
     ParsedTimeVariable,
+    ParsedVariableAttributes,
+    find_time_variable,
     parse_variable_attributes,
 )
 from esmporium.enrich.variable_values import (
@@ -86,6 +89,7 @@ __all__ = [
     "CalendarRequiredError",
     "FilenameTimeParser",
     "GlobalAttributesParser",
+    "ManyTimeVariablesError",
     "NoCalendarError",
     "NoFilesToCombineError",
     "NoTimeUnitsError",
@@ -95,6 +99,7 @@ __all__ = [
     "ParsedSearchRecordTime",
     "ParsedTimeValues",
     "ParsedTimeVariable",
+    "ParsedVariableAttributes",
     "PublishedRange",
     "StampPrecisionMismatchError",
     "TimeRangeDisagreement",
@@ -107,6 +112,7 @@ __all__ = [
     "compare_branch_time_in_child",
     "compare_time_ranges",
     "delta_of_reporting_interval",
+    "find_time_variable",
     "global_attributes_parser_for_project",
     "is_climatology_interval",
     "natural_step_for",

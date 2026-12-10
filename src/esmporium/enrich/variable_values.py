@@ -175,8 +175,9 @@ def parse_variable_values(  # noqa: PLR0913 - one argument per injection seam
         [esmporium.headers][] read them
 
     variable
-        What the same time variable's attributes say, which gives the axis the bounds
-        are on
+        What the same time variable's attributes say
+        ([ParsedVariableAttributes.time][esmporium.enrich.ParsedVariableAttributes.time]),
+        which gives the axis the bounds are on
 
     project
         The project the dataset belongs to, which says which reporting intervals are
@@ -220,11 +221,14 @@ def parse_variable_values(  # noqa: PLR0913 - one argument per injection seam
     >>> from esmporium.headers import BoundsAttribute, FirstAndLastTimeBounds
     >>> variable = parse_variable_attributes(
     ...     {
-    ...         "units": "days since 1850-01-01",
-    ...         "calendar": "noleap",
-    ...         "bounds": "time_bnds",
+    ...         "time": {
+    ...             "axis": "T",
+    ...             "units": "days since 1850-01-01",
+    ...             "calendar": "noleap",
+    ...             "bounds": "time_bnds",
+    ...         }
     ...     }
-    ... )
+    ... ).time
     >>> values = FirstAndLastTimeBounds(
     ...     time_variable="time",
     ...     n_steps=1980,

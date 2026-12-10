@@ -366,7 +366,7 @@ each pure, each returning everything that source can say:
 | `parse_search_record_time` | the first and last time value a search API's result parser read off a record (`ParsedDocument.time_values`), with the dataset's project and reporting interval | the values as published, and the natural range guessed from them with the assumption named |
 | `parse_filename` | a filename and the dataset's reporting interval | raw stamps, any suffix (e.g. `-clim`), the natural range where the step is calendar-free, and the assumption used for the end |
 | `parse_global_attributes` | a file's global attributes | parent facts (what `db/parent_headers.py` extracts today) and the raw branch times with their units |
-| `parse_variable_attributes` | a variable's attributes | time units, calendar, bounds variable name |
+| `parse_variable_attributes` | every variable's attributes, keyed by name | which variable is time, and its units, calendar and bounds variable name; more as later steps need them |
 | `parse_variable_values` | the first and last time bounds, with the axis from `parse_variable_attributes` | rich start and end, and the natural range where the calendar allows it |
 
 Two things follow.
