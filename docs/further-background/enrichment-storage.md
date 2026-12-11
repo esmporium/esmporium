@@ -158,7 +158,7 @@ and "which version speaks for it" was answered by `describing_version` at **ever
 the newest version (by version string, ties broken by id) which passes the lookup's `VersionFilter`.
 Facets were read through it at `find` (merged from every version that passed),
 parents through it at `parent_of`, and PR D's time lookups would have had to do the same.
-`CatalogueWithTimeInfo.get_time_range(entry)` takes no filter,
+`CatalogueWithTimeInfo.get_time_range(entry)` (gone since PR D) took no filter,
 so it could only have guessed which filter the solve used,
 and answered for a different version than the one whose facets and parent the solve had read.
 That latent inconsistency is the argument for the change, not tidiness.
@@ -340,6 +340,26 @@ which is what lets a `Fail` resting on filenames say
 
 `CatalogueWithTimeInfo.get_time_range` gains the `wanted` step in PR D:
 `Covers` knows it, because `pad` and `min_overlap` are `TimeDelta`s.
+
+> *Revised in PR D.* Built without `wanted`, and in `esmporium.datasets` as
+> `preferred_time_range(records)`, which takes every `TimeRangeRecord` of a version and
+> returns the one that answers:
+>
+> 1. only a record with a range **and** a contiguity flag, so a `SEARCH_RECORD` row
+>    never answers. Rule 3 above is overturned: an unknown gap is not no gap, the
+>    filenames cost nothing, and `Covers` asks for them (`NEEDS_ENRICHMENT` /
+>    `TIME_RANGE`) instead;
+> 2. a natural row before a dated one, because a requirement is stated in years or
+>    months only (rule 4 cannot arise yet), and branch points are always derived on the
+>    natural axes. A dated row answers only where a version has no natural row, which
+>    enrichment never leaves it with;
+> 3. then the most trusted source, as rules 1 and 2 say.
+>
+> `wanted` comes back with sub-monthly requirements; the `TODO` on
+> `preferred_time_range` says so. `branch_point_on` picks the branch point on the two
+> chosen ranges' axes. A disagreement is not recomputed at solve time: the message says
+> which ranges rest on filenames and how to check them, and `EnrichmentReport` lists
+> disagreements when they are recorded.
 
 ### Consistency between sources
 
@@ -634,9 +654,50 @@ what C4 changes is that a prefix read for parents and one read for time are the 
   before enrichment the group is `couldnt_answer` / `NEEDS_ENRICHMENT`, not `unsatisfied`.
 - One opt-in live test behind a new marker beside `reads_file_headers`, with a `make` target.
 
+As built:
+
+- **The entry carries its version's range rows; the link carries its branch points.**
+  `CatalogueEntry.time_ranges` is every `DatasetVersionTimeRange` row of the version, as
+  `TimeRangeRecord`s, those which record why there is no range included, so "looked and
+  found nothing" is told apart from "nobody looked". The branch points go on the edge
+  (decision 14): `ParentLookup.branch_points` and `Lineage.branch_points`, one tuple per
+  hop. Both load on `needs_time_info`, which `solve` sets when a constraint declares
+  `reads_time_info = True`.
+- **`CatalogueWithTimeInfo` is deleted** rather than vacated: with the facts on the
+  entry and the edge there was nothing left on it. The generic `Constraint[CatalogueT]`
+  stays, with no shipped example.
+- **Why there is no range decides what `Covers` asks for**, so the loop cannot ask for
+  what is already recorded: nothing or only a search record is `TIME_RANGE`
+  (filenames); filenames read and no usable range (daily data) is the new
+  `MissingTimeFact.TIME_BOUNDS`, which the enricher maps to `VARIABLE_VALUES`; a
+  climatology or no time axis is `Fail`; time bounds read and nothing usable is
+  `MissingFeature`.
+- `TimeRangeStatus` moved from `db/schema.py` to `esmporium.datasets`, beside
+  `TimeRangeRecord`, because the solve reads it.
+- Tests: `tests/integration/requirements/test_covers_against_database.py` runs the loop
+  offline (solve, `find_parents`, solve, enrich, solve, enrich, solve) on the recorded
+  TaiESM1 header as a downloaded copy, and checks the answer against `InMemoryCatalogue`;
+  `test_covers_live.py` runs it against ESGF under `end_to_end_live`
+  (`make test-end-to-end`); `scripts/covers_demo.py` prints each stage.
+- Measured live on 2026-12-11 (ACCESS-CM2 `1pctCO2` against `piControl`): four solves to
+  an answer, two headers read, satisfied.
+
 ### PR P — parallel enrichment
 
-As above.
+As above, plus two things PR D's live run found, both marked `TODO PR P` in
+`esmporium.headers`:
+
+- **The request budget is too small for some files.** ACCESS-CM2's `piControl` `tas`
+  `Amon` is one 449 MB netCDF-4 file whose last time bounds sit about 346 MB in;
+  reaching them takes more than `DEFAULT_MAX_REQUESTS` (8), so the read stops with
+  `TruncatedHeaderError` and the version's range stays filename-only. A budget per kind
+  of retrieval (a header needs one fetch, bounds several), or one scaled by file size,
+  fits this PR's per-kind executors.
+- **A budget failure is retried on every mirror.** `TRUNCATED_HEADER` is a fact about
+  the file, as its own docstring says, yet `read_one_header`'s route loop moves on to
+  the next route: in that run a second CEDA route, a 404, a 30 s connect timeout and
+  four 502s, most of the run's time. Stopping on the file-level outcomes is a small
+  change, measured together with the budget.
 
 ### PR E — `download_by_id`
 
