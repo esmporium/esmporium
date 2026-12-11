@@ -108,7 +108,7 @@ Each is `breaking` where it touches a requirement's hash or a public signature.
   so "the last step is one interval wide" is a convention there, not a fact.
 - **No default calendar.** `read_time_axis` stops applying CF's `standard` when `calendar` is absent,
   and raises an error listing the attributes it did find.
-  `CF_DEFAULT_CALENDAR` goes. A fix can supply a calendar.
+  `CF_DEFAULT_CALENDAR` goes. A fix could supply a calendar (not built: see "Fixes").
 - **`TimeUnits.parse` stops re-implementing CF.**
   It splits `<step> since <epoch>`, and interpreting the epoch is `cftime`'s job,
   which implements the CF and udunits rules (CF conventions §4.4) we would otherwise be copying.
@@ -404,21 +404,22 @@ enrich_datasets(session, inputs, *, sources=…, prefer_local=True, executors=�
 
 ## Fixes, and the check that makes them safe
 
-`src/esmporium/fixes/time.py`, reusing `ParentFix`'s shape: a whole source payload,
+A fix is `ParentFix`'s shape: a whole source payload,
 plus a **mandatory** `reason` and `evidence`, with that file's own warning kept:
 
 > **Required, and required to be honest.** The one thing that must not happen is a guess
 > recorded as a certainty: a fix outranks the file itself, so an unfounded one is worse
 > than no fix at all.
 
-Fixes can set a version's time axis, its range, or a parent-info row (for branch times).
+A fix sets a parent-info row, branch times included: a `ParentFix`'s `ParentInfo`
+carries `parent_time_units`, `branch_time_in_parent` and `branch_time_in_child`, and
+that is the case the CMIP5 sampling below shows a need for.
 
-*As built in C4:* only the parent-info row. A branch-time fix is a `ParentFix`, whose
-`ParentInfo` already carries `parent_time_units`, `branch_time_in_parent` and
-`branch_time_in_child`, and that is the case the CMIP5 sampling below shows a need for.
-Fixing an axis or a range waits for a first real case: a file with no calendar is
-logged and gets no axis row, and a wrong range shows up as a disagreement in
-`EnrichmentReport`. `fixes/time.py` is built from whichever comes first.
+*Revised in C4:* fixing a version's time axis or its range is not built, because no
+case has been met. `FIX` stays a source in both trust orders, so a row written by one
+would answer like any other fix. A file with no calendar is logged and gets no axis
+row, and a wrong range shows up as a disagreement in `EnrichmentReport`; either is the
+case such a fix would be built from.
 
 `schema.py` records a sampling across 47 CMIP5 models on 2026-11-04,
 in which one `branch_time` attribute carried at least five incompatible encodings:
@@ -618,7 +619,7 @@ and round-trip tests beside `tests/integration/db/test_headers_against_migration
 ### PR C4 — `enrich_datasets`, serial
 
 Planning, retrieving (serially), parsing, recording, storing search records' time values,
-`sources`, `prefer_local`, fixes and the fix check.
+`sources`, `prefer_local`, and the check on branch-time fixes.
 `db/parent_headers.py` already parses through `parse_global_attributes` (C2);
 what C4 changes is that a prefix read for parents and one read for time are the same read.
 
