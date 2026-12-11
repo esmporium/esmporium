@@ -19,12 +19,12 @@ Classic netCDF is read by this package's own parser; netCDF-4/HDF5 by `h5netcdf`
 the optional `headers` extra.
 """
 
+from esmporium.datasets import HeaderLayout
 from esmporium.headers.contents import (
     DEFAULT_TIME_VARIABLE,
     BoundsAttribute,
     FileHeader,
     FirstAndLastTimeBounds,
-    HeaderLayout,
     bounds_named_by,
 )
 from esmporium.headers.errors import (

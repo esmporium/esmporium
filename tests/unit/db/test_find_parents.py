@@ -17,7 +17,7 @@ from esmporium.db import (
     Dataset,
     DatasetParentLink,
     DatasetVersion,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     IncompleteParentError,
     MatchOutcome,
     NoParentFactsProviderError,
@@ -255,8 +255,8 @@ def test_a_parent_in_another_project_is_refused(engine, a_dataset_version):
         )
         # Refusing to chase it does not throw it away.
         kept = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == version_id
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == version_id
             )
         ).one()
         assert kept.parent_experiment == "piControl"
@@ -283,8 +283,8 @@ def test_resolving_links_a_child_to_the_parent_of_its_own_variable(
         link = result.linked[0]
         assert link.child_dataset_version_id == child
         parent_dataset = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == child
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == child
             )
         ).one()
         assert parent_dataset.resolution == ParentResolution.RESOLVED
@@ -582,8 +582,8 @@ def test_a_variable_a_parent_does_not_publish_is_settled_once(
         assert result.linked == []
         assert len(result.variable_gaps) == 1
         settled = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == child
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == child
             )
         ).one()
         assert settled.resolution == ParentResolution.VARIABLE_NOT_PUBLISHED
@@ -639,8 +639,8 @@ def test_a_sibling_inherits_a_known_variable_gap(engine, a_dataset_version):
         assert len(result.variable_gaps) == 1
         assert result.still_unresolved == ()
         inherited = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == sibling
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == sibling
             )
         ).one()
         assert inherited.resolution == ParentResolution.VARIABLE_NOT_PUBLISHED
@@ -662,8 +662,8 @@ def test_a_broken_chain_keeps_being_reported(engine, a_dataset_version):
         # Nothing stored for the parent, and no search will find one offline either:
         # mark it the way a fruitless search would have.
         info = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == child
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == child
             )
         ).one()
         info.resolution = ParentResolution.NOT_ON_ESGF
@@ -821,7 +821,7 @@ def test_cmip6_walks_a_whole_chain_once_facts_are_provided(engine, a_dataset_ver
 
         # The facts came from a header, and say so.
         sources = {
-            one.source for one in session.exec(select(DatasetVersionParent)).all()
+            one.source for one in session.exec(select(DatasetVersionParentInfo)).all()
         }
         assert sources == {ParentInfoSource.GLOBAL_ATTRIBUTES}
 
@@ -882,7 +882,7 @@ def test_a_header_fact_beats_what_the_index_published(engine, a_dataset_version)
         a_cmip6_dataset(session, a_dataset_version, "piControl")
         session.commit()
 
-        assert len(session.exec(select(DatasetVersionParent)).all()) == 2
+        assert len(session.exec(select(DatasetVersionParentInfo)).all()) == 2
 
         result = resolve_parent_links(session, [child])
         session.commit()
@@ -895,7 +895,7 @@ def test_a_header_fact_beats_what_the_index_published(engine, a_dataset_version)
 def test_precedence_puts_a_fix_above_everything():
     """A correction exists because the published value is wrong, so it has to win."""
     rows = [
-        DatasetVersionParent(
+        DatasetVersionParentInfo(
             id=index,
             dataset_version_id=1,
             source=source,
@@ -943,8 +943,8 @@ def test_ambiguity_is_reported_and_left_unresolved(engine, a_dataset_version):
         assert len(result.ambiguous) == 1
         assert len(result.ambiguous[0].candidate_dataset_ids) == 2
         stored = session.exec(
-            select(DatasetVersionParent).where(
-                DatasetVersionParent.dataset_version_id == child
+            select(DatasetVersionParentInfo).where(
+                DatasetVersionParentInfo.dataset_version_id == child
             )
         ).one()
         assert stored.resolution == ParentResolution.UNRESOLVED
@@ -1043,7 +1043,7 @@ def test_a_republished_parent_is_linked_at_its_newest_and_reported(
         )
         assert str(reported.parent) == "CMIP7 UKESM1-3-LL piControl r1i1p1f1"
 
-        (held,) = session.exec(select(DatasetVersionParent)).all()
+        (held,) = session.exec(select(DatasetVersionParentInfo)).all()
         assert held.resolution == ParentResolution.RESOLVED
 
 
@@ -1194,7 +1194,7 @@ def test_a_chooser_which_declines_leaves_the_row_unresolved(engine, a_dataset_ve
         assert sorted(reported.candidate_dataset_version_ids) == sorted([first, second])
         assert "I will not guess" in reported.reason
 
-        (held,) = session.exec(select(DatasetVersionParent)).all()
+        (held,) = session.exec(select(DatasetVersionParentInfo)).all()
         assert held.resolution == ParentResolution.UNRESOLVED
         assert session.exec(select(DatasetParentLink)).all() == []
 

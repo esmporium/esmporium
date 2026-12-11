@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from esmporium.datasets import HeaderLayout
     from esmporium.downloads import Route
 
 DEFAULT_TIME_VARIABLE = "time"
@@ -20,26 +21,6 @@ The name of the time coordinate variable to read first and last values of
 The name CMIP files give their time coordinate. A file which names it something else
 can be read by passing that name.
 """
-
-
-class HeaderLayout(str, Enum):
-    """
-    The on-disk layout of a file we can read a header out of
-    """
-
-    NETCDF3 = "netcdf3"
-    r"""
-    Classic netCDF or its 64-bit-offset variant: `CDF\x01` or `CDF\x02`
-
-    Read by [esmporium.headers.netcdf3][], which needs nothing installed.
-    """
-
-    NETCDF4_HDF5 = "netcdf4_hdf5"
-    r"""
-    netCDF-4, which is HDF5: `\x89HDF\r\n\x1a\n`
-
-    Read by [esmporium.headers.hdf5][], which needs the optional `headers` extra.
-    """
 
 
 class BoundsAttribute(str, Enum):

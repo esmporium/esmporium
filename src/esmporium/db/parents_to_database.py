@@ -17,7 +17,7 @@ This module closes that gap, in two steps which are deliberately separate:
 
 Both steps start from a **parent fact**: one source's assertion about where a version
 branched from, i.e. the `parent_*` columns of
-[DatasetVersionParent][esmporium.db.schema.DatasetVersionParent], listed in
+[DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo], listed in
 [PARENT_FACT_COLUMNS][esmporium.db.PARENT_FACT_COLUMNS]. A version *has* facts once any
 source has spoken, which is not the same as our knowing its parent: a row whose
 `parent_*` columns are all `None` declared no parent, and that counts.
@@ -48,7 +48,7 @@ from esmporium.db.schema import (
     Dataset,
     DatasetParentLink,
     DatasetVersion,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
@@ -180,7 +180,7 @@ class ParentSimulation:
     The project the parent belongs to, e.g. `CMIP7`
 
     See
-    [DatasetVersionParent.parent_project][esmporium.db.schema.DatasetVersionParent.parent_project].
+    [DatasetVersionParentInfo.parent_project][esmporium.db.schema.DatasetVersionParentInfo.parent_project].
     """
 
     model: str
@@ -208,7 +208,7 @@ class IncompleteParentError(ValueError):
     Raised when a declared parent names too little to be searched for
     """
 
-    def __init__(self, parent_info: DatasetVersionParent) -> None:
+    def __init__(self, parent_info: DatasetVersionParentInfo) -> None:
         self.parent_info = parent_info
         """The row we could not read a simulation out of"""
 
@@ -240,7 +240,7 @@ class CrossProjectParentError(ValueError):
     either way, so nothing is lost by refusing to chase it.
     """
 
-    def __init__(self, parent_info: DatasetVersionParent, project: str) -> None:
+    def __init__(self, parent_info: DatasetVersionParentInfo, project: str) -> None:
         self.parent_info = parent_info
         """The row we refused"""
 
@@ -714,20 +714,22 @@ def plan_parent_searches(
         declared it.
     """
     statement = (
-        select(DatasetVersionParent, Dataset)
+        select(DatasetVersionParentInfo, Dataset)
         .join(
             DatasetVersion,
-            col(DatasetVersion.id) == col(DatasetVersionParent.dataset_version_id),
+            col(DatasetVersion.id) == col(DatasetVersionParentInfo.dataset_version_id),
         )
         .join(Dataset, col(Dataset.id) == col(DatasetVersion.dataset_id))
-        .where(DatasetVersionParent.resolution == ParentResolution.UNRESOLVED)
+        .where(DatasetVersionParentInfo.resolution == ParentResolution.UNRESOLVED)
     )
     if dataset_version_ids is not None:
         if not dataset_version_ids:
             return ()
 
         statement = statement.where(
-            col(DatasetVersionParent.dataset_version_id).in_(tuple(dataset_version_ids))
+            col(DatasetVersionParentInfo.dataset_version_id).in_(
+                tuple(dataset_version_ids)
+            )
         )
 
     wanted: dict[ParentSimulation, set[str]] = {}
@@ -749,7 +751,7 @@ def plan_parent_searches(
 
 
 def parent_simulation(
-    parent_info: DatasetVersionParent, project: str
+    parent_info: DatasetVersionParentInfo, project: str
 ) -> ParentSimulation:
     """
     Read the simulation a row declares, refusing one we could not search for
@@ -859,21 +861,23 @@ def resolve_parent_links(
     check_engine_is_configured(session)
 
     statement = (
-        select(DatasetVersionParent, DatasetVersion, Dataset)
+        select(DatasetVersionParentInfo, DatasetVersion, Dataset)
         .join(
             DatasetVersion,
-            col(DatasetVersion.id) == col(DatasetVersionParent.dataset_version_id),
+            col(DatasetVersion.id) == col(DatasetVersionParentInfo.dataset_version_id),
         )
         .join(Dataset, col(Dataset.id) == col(DatasetVersion.dataset_id))
-        .where(DatasetVersionParent.resolution == ParentResolution.UNRESOLVED)
-        .order_by(col(DatasetVersionParent.id))
+        .where(DatasetVersionParentInfo.resolution == ParentResolution.UNRESOLVED)
+        .order_by(col(DatasetVersionParentInfo.id))
     )
     if dataset_version_ids is not None:
         if not dataset_version_ids:
             return ParentResolutionResult()
 
         statement = statement.where(
-            col(DatasetVersionParent.dataset_version_id).in_(tuple(dataset_version_ids))
+            col(DatasetVersionParentInfo.dataset_version_id).in_(
+                tuple(dataset_version_ids)
+            )
         )
 
     linked: list[DatasetParentLink] = []
@@ -886,7 +890,7 @@ def resolve_parent_links(
     # Grouped by child version and run through precedence, so a version described by
     # two sources is resolved once, from the one we believe. One dict per thing being
     # collected rather than one dict of tuples, so each says what it holds.
-    assertions: defaultdict[int, list[DatasetVersionParent]] = defaultdict(list)
+    assertions: defaultdict[int, list[DatasetVersionParentInfo]] = defaultdict(list)
     child_versions: dict[int, DatasetVersion] = {}
     child_datasets: dict[int, Dataset] = {}
     for parent_info, child_version, child_dataset in session.exec(statement).all():
@@ -1006,7 +1010,7 @@ class _ResolvedChild:
 
 def _resolve_one_assertion(  # noqa: PLR0913 - one argument per thing the two decisions need
     session: Session,
-    parent_info: DatasetVersionParent,
+    parent_info: DatasetVersionParentInfo,
     *,
     child_version: DatasetVersion,
     child: Dataset,
@@ -1157,19 +1161,20 @@ def _variable_known_unpublished(
     """
     return (
         session.exec(
-            select(DatasetVersionParent)
+            select(DatasetVersionParentInfo)
             .join(
                 DatasetVersion,
-                col(DatasetVersion.id) == col(DatasetVersionParent.dataset_version_id),
+                col(DatasetVersion.id)
+                == col(DatasetVersionParentInfo.dataset_version_id),
             )
             .join(Dataset, col(Dataset.id) == col(DatasetVersion.dataset_id))
             .where(
-                DatasetVersionParent.resolution
+                DatasetVersionParentInfo.resolution
                 == ParentResolution.VARIABLE_NOT_PUBLISHED,
-                DatasetVersionParent.parent_project == parent.project,
-                DatasetVersionParent.parent_model == parent.model,
-                DatasetVersionParent.parent_experiment == parent.experiment,
-                DatasetVersionParent.parent_variant_label == parent.variant_label,
+                DatasetVersionParentInfo.parent_project == parent.project,
+                DatasetVersionParentInfo.parent_model == parent.model,
+                DatasetVersionParentInfo.parent_experiment == parent.experiment,
+                DatasetVersionParentInfo.parent_variant_label == parent.variant_label,
                 Dataset.variable == variable,
             )
         ).first()
@@ -1493,8 +1498,8 @@ SOURCE_PRECEDENCE: tuple[ParentInfoSource, ...] = (
 """
 Which source to believe first, most trusted first
 
-A version can carry one row per source
-(see [DatasetVersionParent][esmporium.db.schema.DatasetVersionParent]), and they can
+A version can carry one row per source (see
+[DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo]), and they can
 disagree -- which is the point of holding them separately. This is the order a reader
 resolves that with:
 
@@ -1509,9 +1514,9 @@ than a new column.
 
 
 def preferred_parent_info(
-    rows: Sequence[DatasetVersionParent],
+    rows: Sequence[DatasetVersionParentInfo],
     precedence: Sequence[ParentInfoSource] = SOURCE_PRECEDENCE,
-) -> DatasetVersionParent | None:
+) -> DatasetVersionParentInfo | None:
     """
     Pick the one answer to believe, out of a version's rows
 
@@ -1588,8 +1593,8 @@ def _projects_of_versions_without_facts(
     """Count the versions here which carry no parent assertion, by project."""
     with_facts = set(
         session.exec(
-            select(DatasetVersionParent.dataset_version_id).where(
-                col(DatasetVersionParent.dataset_version_id).in_(
+            select(DatasetVersionParentInfo.dataset_version_id).where(
+                col(DatasetVersionParentInfo.dataset_version_id).in_(
                     tuple(dataset_version_ids)
                 )
             )
@@ -1631,10 +1636,10 @@ def _classify_frontier(
             .where(col(DatasetVersion.id).in_(tuple(frontier)))
         ).all()
     }
-    held: dict[int, list[DatasetVersionParent]] = {}
+    held: dict[int, list[DatasetVersionParentInfo]] = {}
     for parent_info in session.exec(
-        select(DatasetVersionParent).where(
-            col(DatasetVersionParent.dataset_version_id).in_(tuple(frontier))
+        select(DatasetVersionParentInfo).where(
+            col(DatasetVersionParentInfo.dataset_version_id).in_(tuple(frontier))
         )
     ).all():
         held.setdefault(parent_info.dataset_version_id, []).append(parent_info)
@@ -1761,9 +1766,9 @@ def _record_search_outcomes(
             parent_info = preferred_parent_info(
                 tuple(
                     session.exec(
-                        select(DatasetVersionParent).where(
-                            DatasetVersionParent.dataset_version_id == version_id,
-                            DatasetVersionParent.resolution
+                        select(DatasetVersionParentInfo).where(
+                            DatasetVersionParentInfo.dataset_version_id == version_id,
+                            DatasetVersionParentInfo.resolution
                             == ParentResolution.UNRESOLVED,
                         )
                     ).all()
@@ -1798,14 +1803,16 @@ def _projects_to_check(
         select(Dataset.project)
         .join(DatasetVersion, col(DatasetVersion.dataset_id) == col(Dataset.id))
         .join(
-            DatasetVersionParent,
-            col(DatasetVersionParent.dataset_version_id) == col(DatasetVersion.id),
+            DatasetVersionParentInfo,
+            col(DatasetVersionParentInfo.dataset_version_id) == col(DatasetVersion.id),
         )
         .distinct()
     )
     if dataset_version_ids is not None:
         statement = statement.where(
-            col(DatasetVersionParent.dataset_version_id).in_(tuple(dataset_version_ids))
+            col(DatasetVersionParentInfo.dataset_version_id).in_(
+                tuple(dataset_version_ids)
+            )
         )
 
     return tuple(sorted(session.exec(statement).all()))
@@ -1835,7 +1842,7 @@ def _starting_frontier(
     return tuple(
         sorted(
             session.exec(
-                select(DatasetVersionParent.dataset_version_id).distinct()
+                select(DatasetVersionParentInfo.dataset_version_id).distinct()
             ).all()
         )
     )

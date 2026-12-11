@@ -16,7 +16,7 @@ from esmporium.db import (
     SOURCE_PRECEDENCE,
     DataAccess,
     DataNode,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     File,
     ParentInfoSource,
     ParentSimulation,
@@ -157,7 +157,7 @@ class TestPlanningWhatToRead:
         with Session(engine) as session:
             version_ids = _cmip5_simulation(session, a_dataset_version)
             session.add(
-                DatasetVersionParent(
+                DatasetVersionParentInfo(
                     dataset_version_id=version_ids[0],
                     source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
@@ -185,7 +185,7 @@ class TestPlanningWhatToRead:
                 session, a_dataset_version, variables=("tas", "tos")
             )
             session.add(
-                DatasetVersionParent(
+                DatasetVersionParentInfo(
                     dataset_version_id=tas,
                     source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
@@ -219,7 +219,7 @@ class TestPlanningWhatToRead:
                 processing_id="Amon",
             )
             session.add(
-                DatasetVersionParent(
+                DatasetVersionParentInfo(
                     dataset_version_id=other,
                     source=ParentInfoSource.GLOBAL_ATTRIBUTES,
                     resolution="unresolved",
@@ -322,7 +322,7 @@ class TestTheProvider:
                 provider(session, version_ids)
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert len(requests) == 1
         assert len(rows) == 4
@@ -384,7 +384,7 @@ class TestTheProvider:
                 )
                 session.commit()
 
-            row = session.exec(select(DatasetVersionParent)).one()
+            row = session.exec(select(DatasetVersionParentInfo)).one()
 
         assert row.parent_experiment == "piControl"
         # The dead node was asked once, then the second file answered.
@@ -432,7 +432,7 @@ class TestTheProvider:
                 )
                 session.commit()
 
-            assert session.exec(select(DatasetVersionParent)).all() == []
+            assert session.exec(select(DatasetVersionParentInfo)).all() == []
 
         assert len(asked) == DEFAULT_MAX_FILE_CANDIDATES
 
@@ -457,7 +457,7 @@ class TestTheProvider:
                 )
                 session.commit()
 
-            row = session.exec(select(DatasetVersionParent)).one()
+            row = session.exec(select(DatasetVersionParentInfo)).one()
 
         assert row.parent_model == CMIP5_MODEL_AS_THE_INDEX_SPELLS_IT
         assert row.parent_project == "CMIP5"
@@ -564,7 +564,7 @@ class TestTheProvider:
                 )
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert [row.dataset_version_id for row in rows] == good
 
@@ -640,7 +640,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )(session, [version_id])
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert {row.source for row in rows} == {
             ParentInfoSource.GLOBAL_ATTRIBUTES,
@@ -665,7 +665,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )(session, [version_id])
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
             preferred = preferred_parent_info(rows)
 
         assert preferred is not None
@@ -698,7 +698,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )(session, [version_id])
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert [row.source for row in rows] == [ParentInfoSource.FIX]
         assert rows[0].parent_variant_label == "r1i1p1"
@@ -724,7 +724,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )(session, [version_id])
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert [row.source for row in rows] == [ParentInfoSource.GLOBAL_ATTRIBUTES]
 
@@ -741,7 +741,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
 
         assert [row.source for row in rows] == [ParentInfoSource.GLOBAL_ATTRIBUTES]
 
@@ -786,7 +786,7 @@ class TestApplyingAFixAlongsideAHeader:
                 )(session, [version_id])
                 session.commit()
 
-            rows = session.exec(select(DatasetVersionParent)).all()
+            rows = session.exec(select(DatasetVersionParentInfo)).all()
             preferred = preferred_parent_info(rows)
 
         assert preferred is not None
@@ -831,7 +831,7 @@ def test_a_fix_is_not_reapplied_to_a_version_that_already_has_one(
             provider(session, [version_id])
             session.commit()
 
-        rows = session.exec(select(DatasetVersionParent)).all()
+        rows = session.exec(select(DatasetVersionParentInfo)).all()
 
     assert after_first == 1
     # The second pass asked for nothing at all.

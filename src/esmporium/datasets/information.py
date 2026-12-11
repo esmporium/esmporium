@@ -205,6 +205,17 @@ class Assumption(str, Enum):
     data starts and ends.
     """
 
+    BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND = (
+        "branch_time_in_child_is_first_time_bound"
+    )
+    """
+    The child branched at its own first time bound
+
+    Usually an assumption made by the user.
+    See
+    [BranchTimeInChild.ASSUMED_FIRST_TIME_BOUND][esmporium.datasets.BranchTimeInChild.ASSUMED_FIRST_TIME_BOUND].
+    """
+
 
 class NoRangeReason(str, Enum):
     """

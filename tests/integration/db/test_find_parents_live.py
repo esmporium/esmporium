@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from esmporium.db import (
     DatasetParentLink,
-    DatasetVersionParent,
+    DatasetVersionParentInfo,
     NoParentFactsProviderError,
     ParentResolution,
     UnknownUntilExperimentError,
@@ -112,7 +112,7 @@ def test_gregory_children_reach_their_control_runs(migrated_engine):
         assert children, "ESGF published no CMIP7 abrupt-4xCO2 for these variables"
 
         # Reading the parent costs nothing: it arrived on the documents already fetched.
-        assertions = session.exec(select(DatasetVersionParent)).all()
+        assertions = session.exec(select(DatasetVersionParentInfo)).all()
         assert len(assertions) >= len(children)
         assert all(one.parent_experiment is not None for one in assertions)
         assert all(one.raw_doc_id is not None for one in assertions)
@@ -242,13 +242,13 @@ def test_a_control_run_fetched_for_one_variable_serves_another(migrated_engine):
         # for. `UNRESOLVED` there means exactly that, and it is why a third walk still
         # fires nothing.
         unresolved = session.exec(
-            select(DatasetVersionParent, Dataset)
+            select(DatasetVersionParentInfo, Dataset)
             .join(
                 DatasetVersion,
-                DatasetVersion.id == DatasetVersionParent.dataset_version_id,
+                DatasetVersion.id == DatasetVersionParentInfo.dataset_version_id,
             )
             .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
-            .where(DatasetVersionParent.resolution == ParentResolution.UNRESOLVED)
+            .where(DatasetVersionParentInfo.resolution == ParentResolution.UNRESOLVED)
         ).all()
         assert all(dataset.experiment in UNTIL_PICONTROL for _, dataset in unresolved)
 
@@ -302,7 +302,7 @@ def test_cmip6_still_publishes_no_parent_facts_in_either_index(migrated_engine):
         assert children, "ESGF published no CMIP6 abrupt-4xCO2 tas"
 
         # Nothing was read off the documents, because CMIP6 publishes nothing to read.
-        assert session.exec(select(DatasetVersionParent)).all() == []
+        assert session.exec(select(DatasetVersionParentInfo)).all() == []
 
         version_ids = _cmip6_version_ids(session)
         with pytest.raises(NoParentFactsProviderError) as caught:
