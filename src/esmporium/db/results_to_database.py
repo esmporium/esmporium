@@ -17,7 +17,9 @@ from sqlmodel import Session, col, select
 
 from esmporium.datasets import (
     DATASET_FACET_COLUMNS,
+    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     InformationSource,
+    TimeRangeStatus,
     UnknownProjectTimeAxisError,
     check_parent_info_source,
     has_no_time_axis,
@@ -26,7 +28,6 @@ from esmporium.db.dataset_uniqueness import facet_differences
 from esmporium.db.engine import is_sqlite_configured_for_concurrency
 from esmporium.db.schema import (
     DATASET_IDENTITY_INDEX,
-    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     DataAccess,
     DataNode,
     Dataset,
@@ -39,7 +40,6 @@ from esmporium.db.schema import (
     File,
     ParentResolution,
     RawDocVersionLink,
-    TimeRangeStatus,
 )
 from esmporium.enrich import (
     UnknownProjectClimatologyIntervalsError,
@@ -1107,7 +1107,7 @@ def save_search_record_time(  # noqa: PLR0913 - a fact, its provenance and its c
         Nothing is recorded for a record which carries neither value, or for a
         project whose reporting intervals we know nothing about. A reporting interval
         we do not know is recorded as
-        [UNREADABLE][esmporium.db.schema.TimeRangeStatus.UNREADABLE], so the search
+        [UNREADABLE][esmporium.datasets.TimeRangeStatus.UNREADABLE], so the search
         is never what fails.
     """
     built = _search_record_time_row(

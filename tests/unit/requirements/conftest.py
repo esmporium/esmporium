@@ -11,8 +11,8 @@ from esmporium.requirements import CatalogueEntry, asked_facets
 from esmporium.requirements.tree import effective_query, walk_leaves
 
 from .catalogues import (
-    InMemoryCatalogueWithTimeInfo,
     branched_at,
+    catalogue_with_time_info,
     recorded_range,
 )
 
@@ -165,7 +165,7 @@ def satisfying_catalogue(make_entry):
         # leaves 100 years of slack before the branch point and 750 after the child's
         # end, which is what keeps `CONTROL_COVERS`'s 20-year ideal padding met --
         # the whole promise of this fixture.
-        return InMemoryCatalogueWithTimeInfo(
+        return catalogue_with_time_info(
             entries=tuple(entries.values()),
             parents=parents,
             time_ranges={
