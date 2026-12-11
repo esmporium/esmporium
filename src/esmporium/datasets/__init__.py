@@ -17,12 +17,15 @@ from esmporium.datasets.data_access import (
 )
 from esmporium.datasets.facets import DATASET_FACET_COLUMNS
 from esmporium.datasets.information import (
+    PARENT_INFO_TRUST_ORDER,
     TIME_RANGE_TRUST_ORDER,
     Assumption,
     InformationSource,
     NoRangeReason,
+    NotAParentInfoSourceError,
     NotATimeRangeSourceError,
     SourcedTimeRange,
+    check_parent_info_source,
     time_range_trust_rank,
 )
 from esmporium.datasets.no_time_axis import (
@@ -69,6 +72,7 @@ __all__ = [
     "DATASET_FACET_COLUMNS",
     "MONTHS_PER_YEAR",
     "NO_TIME_AXIS_INTERVALS_BY_PROJECT",
+    "PARENT_INFO_TRUST_ORDER",
     "TIME_RANGE_TRUST_ORDER",
     "AccessService",
     "Assumption",
@@ -89,6 +93,7 @@ __all__ = [
     "NegativeLengthError",
     "NoEpochError",
     "NoRangeReason",
+    "NotAParentInfoSourceError",
     "NotAStepOnThisAxisError",
     "NotATimeRangeSourceError",
     "NotAWholeStepError",
@@ -105,6 +110,7 @@ __all__ = [
     "UnknownTimeUnitsError",
     "VersionTimeRange",
     "branch_time_in_child_convention",
+    "check_parent_info_source",
     "check_time_point_value",
     "convert_time_point",
     "convert_time_range",

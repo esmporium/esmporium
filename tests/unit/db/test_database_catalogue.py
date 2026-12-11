@@ -16,7 +16,11 @@ import warnings
 import pytest
 from sqlmodel import Session, col, select
 
-from esmporium.datasets import DATASET_FACET_COLUMNS
+from esmporium.datasets import (
+    DATASET_FACET_COLUMNS,
+    PARENT_INFO_TRUST_ORDER,
+    InformationSource,
+)
 from esmporium.db import (
     PARENT_STATUS_BY_RESOLUTION,
     DatabaseCatalogue,
@@ -37,7 +41,6 @@ from esmporium.db.schema import (
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
-    ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
     RawDocVersionLink,
@@ -1129,7 +1132,7 @@ def test_a_dataset_which_declares_no_parent_is_a_root(
 ):
     with Session(engine) as session:
         child = a_dataset_version(session, experiment="piControl")
-        save_parent_info(session, child, NO_PARENT, ParentInfoSource.SEARCH_METADATA)
+        save_parent_info(session, child, NO_PARENT, InformationSource.SEARCH_RECORD)
         session.commit()
 
     found = DatabaseCatalogue(engine).parent_of(entry_of(child))
@@ -1145,7 +1148,7 @@ def test_a_declared_parent_nothing_has_matched_yet(engine, a_dataset_version, en
     with Session(engine) as session:
         child = a_dataset_version(session)
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         session.commit()
 
@@ -1160,7 +1163,7 @@ def test_a_resolved_parent_comes_back_as_an_entry(engine, a_dataset_version, ent
         child = a_dataset_version(session)
         control = a_dataset_version(session, experiment="piControl")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         resolve_parent_links(session)
         session.commit()
@@ -1183,7 +1186,7 @@ def test_a_parent_which_does_not_publish_the_variable(
         # The simulation is there; this variable of it is not.
         a_dataset_version(session, experiment="piControl", variable="pr")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         session.commit()
 
@@ -1210,7 +1213,7 @@ def test_a_parent_the_archive_does_not_publish(engine, a_dataset_version, entry_
     with Session(engine) as session:
         child = a_dataset_version(session)
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         session.commit()
 
@@ -1238,7 +1241,7 @@ def test_a_parent_held_only_as_a_retracted_release(engine, a_dataset_version, en
         child = a_dataset_version(session)
         control = a_dataset_version(session, experiment="piControl")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         resolve_parent_links(session)
 
@@ -1274,7 +1277,7 @@ def test_a_fix_outranks_the_header_it_corrects(engine, a_dataset_version, entry_
             session,
             child,
             a_declared_parent(variant_label="r1i1p1f1"),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         resolve_parent_links(session)
 
@@ -1282,7 +1285,7 @@ def test_a_fix_outranks_the_header_it_corrects(engine, a_dataset_version, entry_
             session,
             child,
             a_declared_parent(variant_label="r2i1p1f1"),
-            ParentInfoSource.FIX,
+            InformationSource.FIX,
         )
         resolve_parent_links(session)
         session.commit()
@@ -1312,7 +1315,7 @@ def test_a_resolved_row_with_no_link_is_our_bug(engine, a_dataset_version, entry
         child = a_dataset_version(session)
         a_dataset_version(session, experiment="piControl")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         resolve_parent_links(session)
 
@@ -1332,7 +1335,7 @@ def test_a_parent_answers_for_what_was_asked_for(engine, a_dataset_version, entr
         child = a_dataset_version(session)
         a_dataset_version(session, experiment="piControl")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         resolve_parent_links(session)
         session.commit()
@@ -1361,7 +1364,7 @@ def test_every_parent_resolution_reads_as_a_status():
 
 def test_every_parent_source_has_a_phrase(engine, a_dataset_version, entry_of):
     """Each source reads as itself in an explanation, rather than as a bare value"""
-    for source in ParentInfoSource:
+    for source in PARENT_INFO_TRUST_ORDER:
         with Session(engine) as session:
             child = a_dataset_version(session, variant_label=f"r1i1p1f1-{source.value}")
             save_parent_info(session, child, NO_PARENT, source)
@@ -1401,7 +1404,7 @@ def test_a_decided_release_says_so(engine, a_dataset_version, entry_of):
             )
         )
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -1443,7 +1446,7 @@ def test_the_parent_is_the_release_the_link_records(
         existing.is_latest = False
         session.add(existing)
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -1470,7 +1473,7 @@ def test_parent_of_version_and_the_catalogue_agree(engine, a_dataset_version, en
         child = a_dataset_version(session)
         a_dataset_version(session, experiment="piControl")
         save_parent_info(
-            session, child, a_declared_parent(), ParentInfoSource.SEARCH_METADATA
+            session, child, a_declared_parent(), InformationSource.SEARCH_RECORD
         )
         resolve_parent_links(session)
         session.commit()
@@ -1500,13 +1503,13 @@ def test_a_walk_writes_links_a_solve_can_read(engine, a_dataset_version, entry_o
             session,
             scenario,
             a_declared_parent(experiment="historical"),
-            ParentInfoSource.SEARCH_METADATA,
+            InformationSource.SEARCH_RECORD,
         )
         save_parent_info(
             session,
             historical,
             a_declared_parent(experiment="piControl"),
-            ParentInfoSource.SEARCH_METADATA,
+            InformationSource.SEARCH_RECORD,
         )
         session.commit()
 

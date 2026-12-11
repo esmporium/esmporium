@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 from esmporium.datasets import (
     DATASET_FACET_COLUMNS,
     HeaderReadOutcome,
+    InformationSource,
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import (
@@ -23,7 +24,6 @@ from esmporium.db.schema import (
     DatasetVersionParentInfo,
     File,
     HeaderReadCallRecord,
-    ParentInfoSource,
     ParentResolution,
 )
 
@@ -168,7 +168,7 @@ def test_branch_times_round_trip_on_a_parent_assertion(migrated):
         session.add(
             DatasetVersionParentInfo(
                 dataset_version_id=version_id,
-                source=ParentInfoSource.GLOBAL_ATTRIBUTES,
+                source=InformationSource.GLOBAL_ATTRIBUTES,
                 resolution=ParentResolution.UNRESOLVED,
                 parent_project="CMIP6",
                 parent_model="TaiESM1",
@@ -203,7 +203,7 @@ def test_a_branch_time_of_zero_is_not_the_same_as_no_branch_time(migrated):
         session.add(
             DatasetVersionParentInfo(
                 dataset_version_id=version_id,
-                source=ParentInfoSource.GLOBAL_ATTRIBUTES,
+                source=InformationSource.GLOBAL_ATTRIBUTES,
                 resolution=ParentResolution.UNRESOLVED,
                 parent_experiment="piControl",
                 branch_time_in_parent=0.0,

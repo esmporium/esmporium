@@ -13,19 +13,23 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine, select
 
+from esmporium.datasets import InformationSource
 from esmporium.db import (
     METADATA,
     DataNode,
     Dataset,
     DatasetRawDoc,
     DatasetVersion,
+    DatasetVersionTimeRange,
     RawDocVersionLink,
+    TimeRangeStatus,
     UnconfiguredSQLiteEngineError,
     UnhandledDatasetClashError,
     build_result_processor,
     configure_sqlite_for_concurrency,
     ingest_parsed_documents,
     save_dataset,
+    save_search_record_time,
 )
 from esmporium.db.results_to_database import get_or_create
 from esmporium.search import (
@@ -38,6 +42,7 @@ from esmporium.search import (
     DatasetFacets,
     ESGFNGResultParser,
     ParsedDocument,
+    PublishedTimeValues,
     SearchAPIESGF1Solr,
     SearchAPIESGFNGSTAC,
     SearchAPIFacade,
@@ -595,3 +600,128 @@ def test_get_or_create_hands_an_unresolved_conflict_to_its_hook(engine):
             "earlier.example",
             "node.example",
         }
+
+
+@pytest.mark.parametrize(
+    ("parameters", "search_api_cls", "result_parser", "recording"),
+    (
+        pytest.param(
+            ESGF1_CMIP5_FACADE_PARAMETERS,
+            SearchAPIESGF1Solr,
+            SolrVariableBundleResultParser(),
+            "esgf1-solr-cmip5-search",
+            id="cmip5-solr",
+        ),
+        pytest.param(
+            ESGFNG_CMIP7_FACADE_PARAMETERS,
+            SearchAPIESGFNGSTAC,
+            ESGFNGResultParser(),
+            "esgf-ng-stac-cmip7-east-search",
+            id="cmip7-stac",
+        ),
+    ),
+)
+def test_ingest_records_each_versions_search_record_time(
+    engine, parameters, search_api_cls, result_parser, recording
+):
+    """Every version a record describes gets one search-record row, naming the record"""
+    facade = _facade(parameters, search_api_cls, result_parser)
+    documents = facade.parse_search_results(_load(recording))
+
+    with Session(engine) as session:
+        ingest_parsed_documents(session, documents)
+        session.commit()
+        rows = session.exec(select(DatasetVersionTimeRange)).all()
+        n_versions = len(session.exec(select(DatasetVersion)).all())
+
+    assert len(rows) == n_versions
+    assert {row.source for row in rows} == {InformationSource.SEARCH_RECORD}
+    assert all(row.raw_doc_id is not None for row in rows)
+    recorded = [row for row in rows if row.status == TimeRangeStatus.RECORDED]
+    assert recorded
+    assert all(row.units in {"months", "years"} for row in recorded)
+
+
+def _a_cmip6_version(session: Session, reporting_interval: str) -> int:
+    dataset = save_dataset(
+        session,
+        Dataset(
+            id_project_specific=f"CMIP6.CMIP.M.historical.r1i1p1f1.{reporting_interval}",
+            project="CMIP6",
+            model="M",
+            institution="I",
+            experiment="historical",
+            variant_label="r1i1p1f1",
+            variable="tas",
+            reporting_interval=reporting_interval,
+            grid_label="gn",
+            processing_id=reporting_interval,
+        ),
+    )
+    version = DatasetVersion(
+        dataset_id=dataset.id, version="v20200101", is_latest=True, retracted=False
+    )
+    session.add(version)
+    session.flush()
+    return version.id
+
+
+def test_a_newer_search_record_replaces_the_time_it_gave(engine):
+    """One row per version: what the newest record says is what is held"""
+    with Session(engine) as session:
+        version_id = _a_cmip6_version(session, "mon")
+        raw_doc = DatasetRawDoc(
+            esgf_doc_id="doc", raw_json="{}", raw_docs_format_tag=STAC_FORMAT_TAG
+        )
+        session.add(raw_doc)
+        session.flush()
+
+        save_search_record_time(
+            session,
+            version_id,
+            PublishedTimeValues("1850-01-16T12:00:00Z", "2014-12-16T12:00:00Z"),
+            project="CMIP6",
+            reporting_interval="mon",
+            raw_doc_id=raw_doc.id,
+        )
+        save_search_record_time(
+            session,
+            version_id,
+            PublishedTimeValues("1850-01-16T12:00:00Z", "2015-12-16T12:00:00Z"),
+            project="CMIP6",
+            reporting_interval="mon",
+            raw_doc_id=raw_doc.id,
+        )
+        session.commit()
+        rows = session.exec(select(DatasetVersionTimeRange)).all()
+
+    assert len(rows) == 1
+    assert rows[0].end_exclusive - rows[0].start == 12 * 166
+
+
+@pytest.mark.parametrize(
+    ("reporting_interval", "status"),
+    (
+        pytest.param("fx", TimeRangeStatus.NO_TIME_AXIS, id="fx"),
+        pytest.param("monC", TimeRangeStatus.CLIMATOLOGY, id="climatology"),
+        pytest.param("day", TimeRangeStatus.NEEDS_A_CALENDAR, id="daily"),
+        pytest.param("subhrPt", TimeRangeStatus.UNREADABLE, id="unknown-interval"),
+    ),
+)
+def test_a_search_record_with_no_range_records_why(engine, reporting_interval, status):
+    """No range is still a row, so the version is not looked at again"""
+    with Session(engine) as session:
+        version_id = _a_cmip6_version(session, reporting_interval)
+
+        row = save_search_record_time(
+            session,
+            version_id,
+            PublishedTimeValues("1850-01-16T12:00:00Z", "2014-12-16T12:00:00Z"),
+            project="CMIP6",
+            reporting_interval=reporting_interval,
+            raw_doc_id=None,
+        )
+
+    assert row is not None
+    assert row.status == status
+    assert row.start is None

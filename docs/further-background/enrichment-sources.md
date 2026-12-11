@@ -157,7 +157,8 @@ because they are a different part of the file and a different kind of fact.
   CF does say a missing calendar means `standard`,
   but that is a rule about how to read a file, not evidence about what the model ran,
   and a silent default is exactly how a day count comes out wrong unnoticed.
-  A fix can supply it.
+  A fix could supply it, though fixing a calendar is not built until a case is met
+  (see [part three](enrichment-storage.md#fixes-and-the-check-that-makes-them-safe)).
 
 ### Variable values
 
@@ -217,6 +218,9 @@ A row we write ourselves, with a mandatory reason and evidence,
 which outranks every published source.
 Not only for CMIP5 branch times:
 anything above can be wrong and has a fix as its remedy.
+Only parent information, branch times included, can be fixed so far;
+a fix for anything else is built when a case of it is met
+(see [part three](enrichment-storage.md#fixes-and-the-check-that-makes-them-safe)).
 
 ## Using the source as a diagnostic
 

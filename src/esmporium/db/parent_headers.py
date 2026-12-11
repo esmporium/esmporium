@@ -5,40 +5,41 @@ Getting a dataset's parent facts out of its files' headers
 from __future__ import annotations
 
 import logging
-import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlmodel import Session, col, select
 
-from esmporium.db.downloads_to_database import routes_for_file
+from esmporium.datasets import InformationSource
 from esmporium.db.file_access_to_database import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_LIMIT,
     build_result_processor_with_file_access,
 )
-from esmporium.db.header_health import write_header_read_calls
+from esmporium.db.file_headers_to_database import (
+    DEFAULT_MAX_FILE_CANDIDATES,
+    FileCandidate,
+    HeaderRead,
+    file_candidates,
+    read_first_headers,
+    record_file_header,
+)
 from esmporium.db.parents_to_database import ParentSimulation
 from esmporium.db.results_to_database import flushed_id, save_parent_info
 from esmporium.db.schema import (
     Dataset,
     DatasetVersion,
     DatasetVersionParentInfo,
-    File,
-    ParentInfoSource,
+    ParentResolution,
 )
-from esmporium.downloads import DEFAULT_DATA_NODE_SELECTOR, prepare_routes
+from esmporium.downloads import DEFAULT_DATA_NODE_SELECTOR
 from esmporium.enrich.global_attributes import (
     GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
-    parse_global_attributes,
 )
 from esmporium.headers import (
     DEFAULT_BLOCK_BYTES,
     DEFAULT_MAX_BYTES,
     DEFAULT_PER_DATA_NODE,
-    HeaderRequest,
-    fan_out,
-    read_headers,
 )
 from esmporium.search import (
     ParentInfo,
@@ -57,69 +58,16 @@ if TYPE_CHECKING:
         ParentSearcher,
         ParentSearchPlanItem,
     )
-    from esmporium.downloads import DataNodeSelector, Route
+    from esmporium.downloads import DataNodeSelector
     from esmporium.enrich.global_attributes import GlobalAttributesParser
     from esmporium.fixes import ParentFixes
     from esmporium.headers import (
-        FileHeader,
-        HeaderReadCall,
         HeaderReadCallObserver,
     )
     from esmporium.search import SearchAPICallObserver
     from esmporium.search.search_api_facade.selectors import SearchAPIFacadeSelector
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class FileCandidate:
-    """
-    One file whose header could be read, and the routes it could be read over
-    """
-
-    file_id: int
-    """Which [File][esmporium.db.schema.File] this is"""
-
-    filename: str
-    """The file's name, for log lines"""
-
-    published_size: int | None
-    """How big the search index says it is, as a fallback for the node's figure"""
-
-    routes: tuple[Route, ...]
-    """Every fetchable route to it, for the selector to choose between"""
-
-    def to_header_request(self) -> HeaderRequest:
-        """
-        Build the request that reads this file's header
-
-        Returns
-        -------
-        :
-            The request
-        """
-        return HeaderRequest(
-            routes=self.routes,
-            file_id=self.file_id,
-            filename=self.filename,
-            published_size=self.published_size,
-        )
-
-
-DEFAULT_MAX_FILE_CANDIDATES = 3
-"""
-How many of a simulation's files to try before giving up on it
-
-Every file of a simulation carries the same parent, so any one of them answers the
-question. A file whose data nodes do not answer is therefore bad luck rather than a
-dead end -- the next file is tried instead, and the simulation is only given up on
-once this many have failed.
-
-One would be too few: a simulation whose other files are perfectly readable would be
-lost to a single unlucky pick. Every file would be too many, because each unanswered
-one costs a timeout, and that time is taken from the simulations still waiting. Three
-files of about two routes each is at most six attempts.
-"""
 
 
 @dataclass(frozen=True)
@@ -293,8 +241,8 @@ def _stored_assertion_for(
         An assertion to copy, or `None` if none is stored
 
         Only a
-        [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES]
-        one. A `SEARCH_METADATA` row is not copied, because a project whose index
+        [GLOBAL_ATTRIBUTES][esmporium.datasets.InformationSource.GLOBAL_ATTRIBUTES]
+        one. A `SEARCH_RECORD` row is not copied, because a project whose index
         publishes parents does not need this path at all; a `FIX` is not copied, because
         a fix is aimed at the version it names and spreading it silently is not a fix's
         job.
@@ -308,7 +256,7 @@ def _stored_assertion_for(
         .join(Dataset, col(DatasetVersion.dataset_id) == col(Dataset.id))
         .where(
             col(DatasetVersionParentInfo.source)
-            == ParentInfoSource.GLOBAL_ATTRIBUTES.value
+            == InformationSource.GLOBAL_ATTRIBUTES.value
         )
         .where(col(Dataset.project) == simulation.project)
         .where(col(Dataset.model) == simulation.model)
@@ -316,100 +264,6 @@ def _stored_assertion_for(
         .where(col(Dataset.variant_label) == simulation.variant_label)
         .order_by(col(DatasetVersionParentInfo.id))
     ).first()
-
-
-def _file_candidates(
-    session: Session,
-    dataset_version_ids: Collection[int],
-    *,
-    most: int = DEFAULT_MAX_FILE_CANDIDATES,
-) -> tuple[FileCandidate, ...]:
-    """
-    Pick the few files of a simulation worth trying, smallest first
-
-    Parameters
-    ----------
-    session
-        The session to read with
-
-    dataset_version_ids
-        Every version of the simulation that needs facts
-
-    most
-        The most candidates to return. See
-        [DEFAULT_MAX_FILE_CANDIDATES][(m).DEFAULT_MAX_FILE_CANDIDATES].
-
-    Returns
-    -------
-    :
-        The files to try, best first, and empty if none can be read at all
-
-        Empty when the simulation has no files recorded, or none of them has a route
-        that is bytes over HTTPS.
-    """
-    wanted = tuple(dataset_version_ids)
-    if not wanted:
-        return ()
-
-    files = session.exec(
-        select(File)
-        .where(col(File.dataset_version_id).in_(wanted))
-        # Smallest first, then by name so the choice is deterministic rather than
-        # whatever order the database happened to return. A file with no recorded
-        # size sorts last: it might be enormous.
-        .order_by(
-            col(File.size).is_(None),
-            col(File.size),
-            col(File.filename),
-        )
-    ).all()
-
-    candidates: list[FileCandidate] = []
-    seen_nodes: set[str] = set()
-    for each in files:
-        if len(candidates) >= most:
-            break
-
-        routes = prepare_routes(routes_for_file(session, flushed_id(each)))
-        if not routes:
-            continue
-
-        # Prefer a file on a data node we have not already lined up. A second file on
-        # the same node adds nothing a route fallback would not already have tried,
-        # and the point of a second candidate is to reach a *different* node.
-        nodes = {route.data_node for route in routes}
-        if candidates and nodes <= seen_nodes:
-            continue
-
-        seen_nodes |= nodes
-        candidates.append(
-            FileCandidate(
-                file_id=flushed_id(each),
-                filename=each.filename,
-                published_size=each.size,
-                routes=routes,
-            )
-        )
-
-    if candidates:
-        return tuple(candidates)
-
-    # Nothing reached a new node, which happens when every file is on one node. Fall
-    # back to the smallest readable file rather than reporting the simulation
-    # unreadable: one node is still a node.
-    for each in files:
-        routes = prepare_routes(routes_for_file(session, flushed_id(each)))
-        if routes:
-            return (
-                FileCandidate(
-                    file_id=flushed_id(each),
-                    filename=each.filename,
-                    published_size=each.size,
-                    routes=routes,
-                ),
-            )
-
-    return ()
 
 
 def plan_header_reads(
@@ -464,7 +318,7 @@ def plan_header_reads(
                 reusable[version_id] = flushed_id(stored)
             continue
 
-        candidates = _file_candidates(session, version_ids, most=most_candidates)
+        candidates = file_candidates(session, version_ids, most=most_candidates)
         if not candidates:
             unreadable.append(simulation)
             continue
@@ -487,15 +341,17 @@ def plan_header_reads(
 def record_header_parent_facts(
     session: Session,
     item: HeaderReadPlanItem,
-    header: FileHeader,
+    read: HeaderRead,
     *,
     parsers: Mapping[
         str, GlobalAttributesParser
     ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
-    file_id: int | None = None,
 ) -> tuple[DatasetVersionParentInfo, ...]:
     """
     Write what one header said, against every dataset version it answers for
+
+    Everything the header said is recorded, not only the parent: see
+    [record_file_header][esmporium.db.record_file_header].
 
     Parameters
     ----------
@@ -505,64 +361,51 @@ def record_header_parent_facts(
     item
         The planned read this header came from
 
-    header
-        What the file said
+    read
+        What the file said, and which file it was
 
     parsers
         Which parser to use per project. See
         [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][esmporium.enrich.GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
 
-    file_id
-        The file whose header this is, or `None` for the item's first candidate
-
-        Worth passing whenever a later candidate answered, so that the provenance
-        names the file the bytes really came from rather than the one we tried first.
-
     Returns
     -------
     :
-        The rows written or reused, one per version
+        The parent rows written or reused, one per version
 
     Raises
     ------
     UnknownProjectGlobalAttributesParserError
         The simulation's project has no parser registered.
     """
-    info = parse_global_attributes(
-        header.global_attributes,
+    recorded = record_file_header(
+        session,
+        read,
+        dataset_version_ids=item.dataset_version_ids,
         project=item.simulation.project,
         model=item.simulation.model,
         parsers=parsers,
     )
-    read_from = file_id if file_id is not None else item.file_id
+    route = read.header.route
 
     logger.debug(
-        "read the parent of %s out of %s",
+        "read the parent of %s out of file %s",
         item.simulation,
-        item.filename,
+        read.file_id,
         extra={
             "simulation": str(item.simulation),
-            "file_name": item.filename,
-            "file_id": read_from,
-            "data_node": None if header.route is None else header.route.data_node,
-            "declares_a_parent": info.declares_a_parent,
+            "file_id": read.file_id,
+            "data_node": None if route is None else route.data_node,
+            "local_path": None if read.local_path is None else str(read.local_path),
+            "declares_a_parent": any(
+                row.resolution != ParentResolution.NO_PARENT_DECLARED
+                for row in recorded.parent_info
+            ),
             "n_versions_answered": len(item.dataset_version_ids),
         },
     )
 
-    return tuple(
-        save_parent_info(
-            session,
-            version_id,
-            info,
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
-            # Every row points at the file the bytes really came from, including the
-            # sibling datasets whose own files were never touched. That is the honest
-            # record: the fact came from this file.
-            file_id=read_from,
-        )
-        for version_id in item.dataset_version_ids
-    )
+    return recorded.parent_info
 
 
 def copy_parent_facts(
@@ -612,7 +455,7 @@ def copy_parent_facts(
             session,
             version_id,
             info,
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
             # The file the bytes originally came from, carried across. The fact is
             # still traceable to the bytes it was read out of, which is the whole
             # reason this column exists.
@@ -627,6 +470,7 @@ def _read_and_record(  # noqa: PLR0913 - one argument per injection seam
     items: Sequence[HeaderReadPlanItem],
     *,
     parsers: Mapping[str, GlobalAttributesParser],
+    prefer_local: bool,
     client: httpx.Client | None,
     selector: DataNodeSelector,
     observer: HeaderReadCallObserver | None,
@@ -639,123 +483,35 @@ def _read_and_record(  # noqa: PLR0913 - one argument per injection seam
     """
     Read each simulation's header and record what it said, trying its files in turn
 
-    **One pass per candidate file, not one request per candidate.** The first pass asks
-    every simulation's best file at once; only the simulations that pass could not
-    answer come back for their second. So a run where everything works costs exactly
-    one request per simulation -- which is the whole saving -- and a simulation whose
-    best file happens to live on a dead node costs a bounded handful rather than being
-    given up on.
-
-    Parameters
-    ----------
-    session
-        The session to write through. Does not commit.
-
-    items
-        The simulations to read, each with its candidate files
-
-    parsers
-        Which parser turns each project's attributes into a parent
-
-    client
-        The client to request with, or `None` to build one per pass
-
-    selector
-        Which route to try next for each file
-
-    observer
-        Told about each attempt, as well as the health recorder
-
-    record_health
-        Whether to record the attempts into the database
-
-    block_bytes
-        The least to fetch per request
-
-    max_bytes
-        The most to fetch from one file before giving up on it
-
-    max_workers
-        How many headers to read at once
-
-    per_data_node
-        How many reads may be in flight against one data node
+    See [read_first_headers][esmporium.db.read_first_headers] for how the files are
+    tried.
 
     Returns
     -------
     :
         The simulations no file answered for
     """
-    # Buffered rather than written as they happen. A `Session` must not be shared
-    # between threads, and writing through a second connection would block on this
-    # one's write lock -- so the attempts are collected here and written through the
-    # caller's session once reading is finished and single-threaded again.
-    collected: list[HeaderReadCall] = []
-    guard = threading.Lock()
+    by_simulation = {item.simulation: item for item in items}
+    reads = read_first_headers(
+        session,
+        {item.simulation: item.candidates for item in items},
+        prefer_local=prefer_local,
+        client=client,
+        selector=selector,
+        observer=observer,
+        record_health=record_health,
+        block_bytes=block_bytes,
+        max_bytes=max_bytes,
+        max_workers=max_workers,
+        per_data_node=per_data_node,
+    )
 
-    def collect(call: HeaderReadCall) -> None:
-        with guard:
-            collected.append(call)
+    for simulation, read in reads.items():
+        record_header_parent_facts(
+            session, by_simulation[simulation], read, parsers=parsers
+        )
 
-    watching: list[HeaderReadCallObserver] = []
-    if record_health:
-        watching.append(collect)
-    if observer is not None:
-        watching.append(observer)
-
-    # Keyed by simulation, which is unique by construction -- `plan_header_reads`
-    # groups the versions into one item per simulation. An answered simulation is
-    # removed, so what is left at the end is exactly what nothing served.
-    pending = {item.simulation: item for item in items}
-    try:
-        for attempt in range(max(len(item.candidates) for item in items)):
-            asking = [
-                item for item in pending.values() if attempt < len(item.candidates)
-            ]
-            if not asking:
-                break
-
-            if attempt:
-                logger.info(
-                    "trying another file for %d simulation(s) whose first did not "
-                    "answer",
-                    len(asking),
-                    extra={
-                        "n_simulations": len(asking),
-                        "candidate_number": attempt + 1,
-                    },
-                )
-
-            results = read_headers(
-                [item.candidates[attempt].to_header_request() for item in asking],
-                client=client,
-                selector=selector,
-                observer=fan_out(*watching) if watching else None,
-                block_bytes=block_bytes,
-                max_bytes=max_bytes,
-                max_workers=max_workers,
-                per_data_node=per_data_node,
-            )
-
-            for item, result in zip(asking, results):
-                if result.header is None:
-                    continue
-
-                record_header_parent_facts(
-                    session,
-                    item,
-                    result.header,
-                    parsers=parsers,
-                    file_id=item.candidates[attempt].file_id,
-                )
-                del pending[item.simulation]
-    finally:
-        # In a `finally` so that a read which raises still leaves behind what the data
-        # nodes did, which is the evidence needed to work out why.
-        if collected:
-            write_header_read_calls(session, collected)
-
-    return tuple(pending.values())
+    return tuple(item for item in items if item.simulation not in reads)
 
 
 def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection seam
@@ -766,6 +522,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
         str, GlobalAttributesParser
     ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
     fixes: ParentFixes | None = None,
+    prefer_local: bool = True,
     observer: HeaderReadCallObserver | None = None,
     record_health: bool = True,
     block_bytes: int = DEFAULT_BLOCK_BYTES,
@@ -801,14 +558,18 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
         ones we have evidence for. Applied **as well as** reading the header, never
         instead of it: both rows are kept, which is the whole point of holding one per
         source, and
-        [SOURCE_PRECEDENCE][esmporium.db.SOURCE_PRECEDENCE] makes the reader believe
-        the fix. So what a file said stays visible beside the correction to it, and a
-        fix can be reviewed later against metadata that may since have been
-        republished.
+        [PARENT_INFO_TRUST_ORDER][esmporium.datasets.PARENT_INFO_TRUST_ORDER] makes
+        the reader believe the fix. So what a file said stays visible beside the
+        correction to it, and a fix can be reviewed later against metadata that may
+        since have been republished.
 
         A fix is applied to a simulation whether or not its header could be read, since
         a simulation nothing serves a header for is exactly one a fix may be the only
         answer for.
+
+    prefer_local
+        Whether to read a downloaded copy of a file, where there is one, before asking
+        any data node
 
     observer
         Told about each HTTP attempt, *in addition to* the health recorder
@@ -893,6 +654,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
             session,
             plan.to_read,
             parsers=parsers,
+            prefer_local=prefer_local,
             client=client,
             selector=selector,
             observer=observer,
@@ -944,7 +706,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
             if fix is None:
                 continue
 
-            save_parent_info(session, version_id, fix.info, ParentInfoSource.FIX)
+            save_parent_info(session, version_id, fix.info, InformationSource.FIX)
             applied += 1
 
             logger.info(

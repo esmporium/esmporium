@@ -157,6 +157,61 @@ def time_range_trust_rank(source: InformationSource) -> int:
         raise NotATimeRangeSourceError(source) from error
 
 
+PARENT_INFO_TRUST_ORDER: tuple[InformationSource, ...] = (
+    InformationSource.FIX,
+    InformationSource.GLOBAL_ATTRIBUTES,
+    InformationSource.SEARCH_RECORD,
+)
+"""
+The sources which can say what a version's parent is, most trusted first
+
+A version can carry one answer per source, and they can disagree. A fix wins, because it
+exists only when someone decided the published value is wrong. A file's global
+attributes beat the search index, because they are what the data itself says. The
+index is the fallback, and is all CMIP7 publishes about a parent in it.
+"""
+
+
+class NotAParentInfoSourceError(ValueError):
+    """
+    Raised when a parent is recorded from a source which says nothing about one
+    """
+
+    def __init__(self, source: InformationSource) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        source
+            The source the parent was recorded as coming from
+        """
+        self.source = source
+        allowed = ", ".join(each.value for each in PARENT_INFO_TRUST_ORDER)
+        super().__init__(
+            f"{source.value!r} does not say what a version's parent is. The sources "
+            f"which do are, most trusted first: {allowed}."
+        )
+
+
+def check_parent_info_source(source: InformationSource) -> None:
+    """
+    Check that a source can say what a version's parent is
+
+    Parameters
+    ----------
+    source
+        The source
+
+    Raises
+    ------
+    NotAParentInfoSourceError
+        `source` is not in [PARENT_INFO_TRUST_ORDER][(m).PARENT_INFO_TRUST_ORDER]
+    """
+    if source not in PARENT_INFO_TRUST_ORDER:
+        raise NotAParentInfoSourceError(source)
+
+
 class Assumption(str, Enum):
     """
     A guess a value rests on, named so that every answer built on it can say so

@@ -110,7 +110,7 @@ interpreted.
 | 11 | `Ancestors` lineage in requirements | 2 | 10 | done · [#67](https://github.com/esmporium/esmporium/pull/67) |
 | **12a** | The `Constraint` protocol, nothing shipped | 3 | 11 | done · [#69](https://github.com/esmporium/esmporium/pull/69) |
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | shipped, unfinished · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73) |
-| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · C4 next |
+| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · D next |
 | 13 | `any_of`, `optional` | 3 | — | ready |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
 | 15 | `Aux` | 3 | — | ready |
@@ -152,8 +152,8 @@ the constraint at once.
 | [#81](https://github.com/esmporium/esmporium/pull/81) | **PR C1** — readers: one `ByteSource` (`RangeSource`, `LocalFileSource`, `HeldBytesSource`) fetching only what a reader asks for, within a byte and request budget; the classic parser walks the whole header and reads record values; `h5netcdf` for netCDF-4; `read_file_header`, `read_variable_attributes`, `read_first_and_last_time_bounds`; `RANGES_NOT_HONOURED` | 12c, 10 | done |
 | [#82](https://github.com/esmporium/esmporium/pull/82) | **PR C2** — parsers, pure, one per source: `parse_search_record_time`, `parse_filename`, `parse_global_attributes`, `parse_variable_attributes`, `parse_variable_values`, each returning a `SourcedTimeRange` or a `NoRangeReason`; `compare_time_ranges` and `compare_branch_time_in_child`; the readers follow `climatology` bounds; parent parsing moved into `esmporium.enrich`; search records' time values on `ParsedDocument.time_values` | 12c | done |
 | [#83](https://github.com/esmporium/esmporium/pull/83) | **PR C3** — storage: `FileMetadataDoc`, `FileTimeRange`, `DatasetVersionTimeAxis`, `DatasetVersionTimeRange` (with a `TimeRangeStatus`) and `DatasetVersionBranchPoint`, each with conversions to and from its value type; `DatasetVersionParent` renamed `DatasetVersionParentInfo`, its rows kept; `Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND` | 12c | done |
-| **C4** | `enrich_datasets`, serial: plan, retrieve, parse, record (search records' time values included), fixes | 12c | **next** |
-| **D** | the catalogue serves it, and the integration tests that were the point | 12c, 12b | after C4 — **this is what finishes 12b** |
+| [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_datasets`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
+| **D** | the catalogue serves it, and the integration tests that were the point | 12c, 12b | **next** — **this is what finishes 12b** |
 | **P** | parallel enrichment: an executor per kind of retrieval | 12c | after D |
 | **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
 
@@ -218,8 +218,9 @@ branch point, and R3 made a catalogue entry one version, chosen once. The reader
 have landed too, so a file's variable attributes and first and last time bounds can be
 read from a data node or a local file, and so have the parsers (C2), which turn every
 source into a range with its source and assumption named, and so has the storage
-(C3), the tables those ranges are recorded in. The enrich step comes next, then the
-integration tests that finish 12b; `download_by_id` can start beside the enrich step. Steps 13, 14, 15 and 18 are ready
+(C3), the tables those ranges are recorded in, and so has the enrich step (C4), which
+fills them. The catalogue reading them, and the integration tests that finish 12b,
+come next; `download_by_id` can start beside it. Steps 13, 14, 15 and 18 are ready
 whenever we want them; 16 is waiting on 15. **Phase 4 has not started**, and step 17 (data loading)
 wants a design pass of its own before it is picked up.
 
@@ -1219,7 +1220,7 @@ work, and where we are up to.
   included. Fixed pools, configurable; adaptation only if a measurement asks for it,
   which is step 8's lesson applied again.
 
-### What R1 to C3 leave for the rest of the ladder
+### What R1 to C4 leave for the rest of the ladder
 
 What the later rungs build on, as it now is in code:
 
@@ -1293,8 +1294,9 @@ What the later rungs build on, as it now is in code:
 - **Search records' time values are read at search time** (C2): each API reads its own
   fields onto `ParsedDocument.time_values` (`datetime_stop` on ESGF-1's Solr,
   `datetime_end` on the bridge, `start_datetime`/`end_datetime` on STAC), and
-  `parse_search_record_time` turns them into a range. Nothing stores them yet; that is
-  C4's.
+  `parse_search_record_time` turns them into a range. Since C4 they are recorded when
+  a search is saved (`save_search_record_time`): one `SEARCH_RECORD` row per version,
+  the newest record read replacing an earlier one.
 - **Parent parsing lives in `esmporium.enrich`** (C2): `parse_global_attributes`, with
   `GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT` for CMIP5, CMIP6 and CMIP7 (CMIP6's parser).
   `db/parent_headers.py` parses through it. `ParentInfoSource.FILE_HEADER` is now
@@ -1304,9 +1306,13 @@ What the later rungs build on, as it now is in code:
   time variable itself (`axis = "T"`, then `standard_name = "time"`, then the name
   `time`); `parse_variable_values` refuses values and attributes from different
   variables.
-- **For C4 to settle**: CMIP6 publishes a `month` frequency which has no step width in
-  `DELTA_BY_REPORTING_INTERVAL`, and whether CMIP7's `tclm`/`tclmdc` temporal labels
-  (the start of `processing_id`) should count as climatology labels.
+- **Settled in C4**: CMIP6's `month` frequency is one month in
+  `DELTA_BY_REPORTING_INTERVAL`. **Still open**: whether CMIP7's `tclm`/`tclmdc`
+  temporal labels (the start of `processing_id`) count as climatology labels. Only the
+  facet listing has been seen, so a `tclm` and a `tclmdc` file have to be read first
+  (filename, `climatology` attribute, bound contiguity, `cell_methods`); the evidence
+  so far is in the TODO in `enrich/reporting_intervals.py`. Until then a CMIP7
+  climatology's filename and search record give it a range.
 - **Every enriched value has a table** (C3). Per file: `FileMetadataDoc` (one per
   file; the global and variable attributes as JSON, the layout, the cost, and where
   the bytes came from: `data_node_id`, `data_access_id` and `url`, or `local_path`)
@@ -1315,7 +1321,8 @@ What the later rungs build on, as it now is in code:
   `DatasetVersionTimeRange` (one per source and units, so a natural and a dated range
   sit side by side; a `TimeRangeStatus` says when there is none, and a unique index on
   `coalesce(units, '')` stops a second empty row) and `DatasetVersionBranchPoint` (one
-  per `DatasetVersionParentInfo` row, both ends on the two versions' axes).
+  per `DatasetVersionParentInfo` row and pair of axes since C4, both ends on the two
+  versions' axes).
 - **Each table converts to and from its value type** (C3): `from_sourced` /
   `to_sourced`, `from_time_axis` / `to_time_axis`, `from_branch_point` /
   `to_branch_point`, `from_file_header`. C4 writes through them and D reads through
@@ -1328,6 +1335,42 @@ What the later rungs build on, as it now is in code:
   source, and `n_files` shows when a file has been added since.
 - **Disagreements between sources are not stored** (C3). Every source's row is kept,
   so `compare_time_ranges` can recompute one at any time; C4 logs them.
+- **`enrich_datasets` fills the tables** (C4), in `db/enrichment_to_database.py`. It
+  takes version ids or `SolveResult.enrichment_inputs` unmodified; with no `sources`,
+  each `MissingTimeFact` picks its cheapest source (`TIME_RANGE` the filenames, with no
+  request; `CALENDAR` a header; `BRANCH_POINT` both, for the child and its resolved
+  parent), and time bounds are read only when `VARIABLE_VALUES` is named.
+  `plan_enrichment` skips what is recorded, so a run that stopped picks up where it
+  stopped; it commits per batch, and returns an `EnrichmentReport` (rows written, what
+  could not be enriched and why, disagreements between sources).
+- **One read of a header, for parents and time alike** (C4).
+  `db/file_headers_to_database.py` reads a downloaded copy first (`prefer_local`,
+  `local_copy_for_file`) and a data node otherwise, and `record_file_header` keeps
+  everything a header says: the `FileMetadataDoc`, the parent and the time axis.
+  `find_parents`' header provider goes through it too, and a header already read is
+  parsed again from its `FileMetadataDoc` rather than fetched. One file's axis is
+  recorded for every version of its simulation; a version's own file replaces the copy,
+  and a difference is logged.
+- **One vocabulary for where a fact came from** (C4). `ParentInfoSource` is gone, and
+  `DatasetVersionParentInfo.source` is an `InformationSource` (`search_metadata` became
+  `search_record`). Parents and ranges keep their own trust orders,
+  `PARENT_INFO_TRUST_ORDER` and `TIME_RANGE_TRUST_ORDER`.
+- **A branch point per pair of axes** (C4). `derive_branch_points` places the
+  published branch times on every axis both runs' ranges are recorded on: one row for
+  the natural axes, and one for the dated axes once both runs' bounds are read. **D
+  picks the row whose units match the range it chose.** CMIP5 leaves `in_child` unset
+  and names `BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND`, and has no branch point at all
+  until a `ParentFix` supplies the units. A branch point is derived again whenever a
+  batch writes a row for either run.
+- **Only parent information is fixed** (C4). A branch-time fix is a `ParentFix`, and
+  one placing the branch outside the parent's recorded data is refused
+  (`BranchPointOutsideParentRangeError`). Fixing a time axis or a range is not built,
+  because no case has been met; a file with no calendar is logged and gets no axis
+  row, and a wrong range shows up as a disagreement, so either is the case to build
+  one from.
+- **Not done in C4**: a version whose files grew since its range was combined is not
+  planned again (`n_files` shows it; there is no refresh flag), and a local read
+  records no `HeaderReadCall`, only a DEBUG log (P's).
 - **The first and last bounds cost 2 requests on the CMIP5 and CMIP7 files recorded,
   and 6 on the CMIP6 one** (C1), whose time values sit 128 MB and 216 MB into the
   file. The default budget is 8 requests and 1 MiB per file. The recordings are in
@@ -1351,8 +1394,8 @@ a step of this plan: a step is a goal, a rung is a unit of work, and the whole r
 this step grew fifteen of them is that the goal is one and the work is not.
 
 Ordering, stated once: R1 before R2, because `Covers` uses R1's types; both have
-landed, and so has R3, which C3 is keyed on. C1 before C2 before C4; C1, C2 and C3 have
-landed, and C4 is next. D needs C4. **P comes
+landed, and so has R3, which C3 is keyed on. C1 before C2 before C4; C1 to C4 have
+landed, and D is next. **P comes
 after D**, so that it changes how retrievals are run rather than what they return. **E
 is independent** and can land any time.
 
@@ -1706,12 +1749,6 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
-- **Two vocabularies for where a fact came from.** `ParentInfoSource`
-  (`SEARCH_METADATA`, `GLOBAL_ATTRIBUTES`, `FIX`), on `DatasetVersionParentInfo`, and
-  `InformationSource` (`SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`,
-  `VARIABLE_ATTRIBUTES`, `VARIABLE_VALUES`, `FIX`), on C3's tables, overlap, and name
-  the search index differently. Left apart in C3 to keep it to storage; folding the
-  first into the second is a rename of stored values, so step 22 is the natural time.
 
 ## Out of scope, named as follow-ups
 

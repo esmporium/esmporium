@@ -16,15 +16,18 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, col, select
 
-from esmporium.datasets import DATASET_FACET_COLUMNS
-from esmporium.db.parents_to_database import SOURCE_PRECEDENCE, preferred_parent_info
+from esmporium.datasets import (
+    DATASET_FACET_COLUMNS,
+    PARENT_INFO_TRUST_ORDER,
+    InformationSource,
+)
+from esmporium.db.parents_to_database import preferred_parent_info
 from esmporium.db.schema import (
     Dataset,
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
     DatasetVersionParentInfo,
-    ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
     RawDocVersionLink,
@@ -804,10 +807,10 @@ the first is the absence of a row and so has nothing to map from, and the second
 about the lookup's version filter rather than about what was recorded.
 """
 
-_SOURCE_PHRASES: Mapping[ParentInfoSource, str] = {
-    ParentInfoSource.SEARCH_METADATA: "parent published in the search index",
-    ParentInfoSource.GLOBAL_ATTRIBUTES: "parent read from a file header",
-    ParentInfoSource.FIX: "parent supplied by a fix of ours",
+_SOURCE_PHRASES: Mapping[InformationSource, str] = {
+    InformationSource.SEARCH_RECORD: "parent published in the search index",
+    InformationSource.GLOBAL_ATTRIBUTES: "parent read from a file header",
+    InformationSource.FIX: "parent supplied by a fix of ours",
 }
 """
 How to describe where a parent fact came from, for a person reading an explanation
@@ -962,7 +965,7 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
             )
         )
     )
-    preferred = preferred_parent_info(rows, SOURCE_PRECEDENCE)
+    preferred = preferred_parent_info(rows, PARENT_INFO_TRUST_ORDER)
     if preferred is None:
         return ParentLookup(ParentStatus.NOT_LOOKED_FOR)
 
