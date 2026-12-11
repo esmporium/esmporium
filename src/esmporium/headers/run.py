@@ -333,6 +333,16 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
             if error.outcome.stops_this_data_node:
                 abandoned_nodes.add(route.data_node)
 
+            # TODO PR P: an outcome in `_PERMANENT_OUTCOMES` which is a fact about the
+            # *file* (`TRUNCATED_HEADER`, `UNSUPPORTED_FORMAT`) is the same on every
+            # mirror, as `HeaderReadOutcome.TRUNCATED_HEADER` says, so trying the next
+            # route cannot succeed. This loop tries it anyway. Measured 2026-12-11,
+            # live: one ACCESS-CM2 `piControl` file over its budget went on to a second
+            # CEDA route (the same budget failure again), then a 404, a 30 s connect
+            # timeout and four 502s before giving up. Stopping here for those two
+            # outcomes is a small change; it is left for PR P with the budget itself
+            # (see `DEFAULT_MAX_REQUESTS`), so that both are measured together.
+
             logger.debug(
                 "%s failed for %s (%s), trying the next route",
                 route.data_node,

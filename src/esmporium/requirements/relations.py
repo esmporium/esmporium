@@ -15,6 +15,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from esmporium.datasets import BranchPoint
 from esmporium.query import QueryCanonical
 from esmporium.requirements.catalogue import (
     CatalogueEntry,
@@ -155,6 +156,69 @@ class Lineage:
     """
     Role the last member is filed under, i.e. the relation's own `role`
     """
+
+    branch_points: tuple[tuple[BranchPoint, ...], ...] | None = None
+    """
+    Where each member branched from the next, one tuple per hop, closest first
+
+    `branch_points[i]` is where `members[i]` branched from `members[i + 1]`, once per
+    pair of axes it was placed on (see
+    [ParentLookup.branch_points][esmporium.requirements.ParentLookup.branch_points]).
+    A branch point belongs to the link between two versions rather than to either, so
+    it is carried here, on the chain, rather than on an entry.
+
+    `None` when the lineage was resolved without loading them, i.e. no check on time
+    asked for them.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Check there is one set of branch points per hop, when there are any
+
+        Raises
+        ------
+        ValueError
+            `branch_points` is given and is not one shorter than `members`
+        """
+        if self.branch_points is not None and len(self.branch_points) != (
+            len(self.members) - 1
+        ):
+            msg = (
+                f"A lineage of {len(self.members)} members has "
+                f"{len(self.members) - 1} hops, so it needs that many sets of branch "
+                f"points, and was given {len(self.branch_points)}."
+            )
+            raise ValueError(msg)
+
+    def branch_points_of(self, index: int) -> tuple[BranchPoint, ...]:
+        """
+        Get where one member branched from the next one up
+
+        Parameters
+        ----------
+        index
+            Position of the child in [members][(c).members]
+
+        Returns
+        -------
+        :
+            Every branch point recorded for that hop, which may be none
+
+        Raises
+        ------
+        ValueError
+            The branch points were not loaded with this lineage
+        """
+        if self.branch_points is None:
+            msg = (
+                "This lineage was resolved without its branch points. A solve loads "
+                "them whenever a constraint reads time (see "
+                "`esmporium.requirements.reads_time_info`); a lineage built by hand "
+                "has to be given them."
+            )
+            raise ValueError(msg)
+
+        return self.branch_points[index]
 
     def index_of(self, role: str) -> int:
         """

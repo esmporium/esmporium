@@ -8,12 +8,12 @@ requirement and works out which datasets satisfy it, and which are missing.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Protocol
 
-from esmporium.datasets import DATASET_FACET_COLUMNS
+from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint, TimeRangeRecord
 from esmporium.query import (
     CANONICAL_FACETS,
     ClashingFacetsError,
@@ -119,6 +119,30 @@ class UnloadedFacetError(ValueError):
         )
 
 
+class UnloadedTimeInfoError(ValueError):
+    """
+    Raised when an entry was built without reading what is recorded about its time
+    """
+
+    def __init__(self, entry_id: int) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        entry_id
+            ID of the entry which was asked
+        """
+        self.entry_id = entry_id
+        super().__init__(
+            f"Entry {entry_id} was built without reading what is recorded about its "
+            "time, so it cannot say what its data spans. Ask the catalogue again with "
+            "`needs_time_info=True`; from a solve, this is a bug in the solver, which "
+            "asks for it whenever a constraint reads time (see "
+            "`esmporium.requirements.reads_time_info`)."
+        )
+
+
 class DuplicateEntryIDError(ValueError):
     """
     Two or more of a catalogue's entries share an ID
@@ -199,9 +223,17 @@ class CatalogueEntry:
     version. [Catalogue.find][(m).Catalogue.find] chooses the version, with the
     requirement's [VersionFilter][(m).VersionFilter], so everything downstream of it
     answers for that version and has no version left to choose.
-    `project_facets`, `other_terms` and `facets_loaded` are on that second footing:
-    they come from the version's stored search documents, or record which of them were
-    read, and no column  in our dataset model holds them.
+
+    The fields on that second footing are of two kinds, and no column of `Dataset`
+    holds either, so do not try to re-align them with it:
+
+    - facts from the version's stored search documents, and the record of which were
+      read: `project_facets`, `other_terms` and `facets_loaded`;
+    - facts recorded about the version itself, by enriching it: `time_ranges`.
+
+    Where a version branched from its parent is not here, because it is a fact about
+    the link between two versions rather than about either: see
+    [ParentLookup.branch_points][(m).ParentLookup.branch_points].
 
     [DatasetFacets][esmporium.search.DatasetFacets] is the mirror image of this
     class on the write side: parsers produce those, and this is what reading a
@@ -324,6 +356,41 @@ class CatalogueEntry:
     [DATASET_FACET_COLUMNS][esmporium.datasets.DATASET_FACET_COLUMNS], because those
     are columns of the row and arrive with it whether or not anybody asked for them.
     """
+
+    time_ranges: tuple[TimeRangeRecord, ...] | None = None
+    """
+    Everything recorded about what this version's data spans, one record per source
+    and units
+
+    Including records which say why a source gave no range, because "looked, and
+    found none" and "nobody has looked" call for different things.
+    [preferred_time_range][esmporium.datasets.preferred_time_range] says which record
+    answers.
+
+    `None` means this was not loaded: a lookup is told to load it with
+    `needs_time_info`, and reading it through
+    [recorded_time_ranges][(m).CatalogueEntry.recorded_time_ranges] then raises rather
+    than reading as "nothing recorded". An empty tuple is "nothing recorded".
+    """
+
+    def recorded_time_ranges(self) -> tuple[TimeRangeRecord, ...]:
+        """
+        Get everything recorded about what this version's data spans
+
+        Returns
+        -------
+        :
+            The records, which may be none
+
+        Raises
+        ------
+        UnloadedTimeInfoError
+            This entry was built without reading them
+        """
+        if self.time_ranges is None:
+            raise UnloadedTimeInfoError(self.id)
+
+        return self.time_ranges
 
     def _check_facet_was_loaded(self, name: str) -> None:
         """
@@ -1011,6 +1078,19 @@ class ParentLookup:
     How the catalogue came to this answer, as a phrase for a person to read
     """
 
+    branch_points: tuple[BranchPoint, ...] | None = None
+    """
+    Where the child branched from this parent, once per pair of axes it was placed on
+
+    A fact about the link rather than about either version (settled decision 14 of
+    the enrichment notes), so it is carried with the answer that found the link.
+    [branch_point_on][esmporium.datasets.branch_point_on] picks the one on the axes a
+    check compares.
+
+    `None` when it was not loaded (see `needs_time_info`) or when no parent was found,
+    and empty when it was loaded and nothing is recorded.
+    """
+
     def __post_init__(self) -> None:
         """
         Check that a parent is given exactly when one was found
@@ -1047,6 +1127,7 @@ class Catalogue(Protocol):
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> tuple[CatalogueEntry, ...]:
         """
         Find every dataset which matches a query, as one version of each
@@ -1087,6 +1168,12 @@ class Catalogue(Protocol):
             rather than answering `None` and being mistaken for a dataset which records
             no value.
 
+        needs_time_info
+            Whether the caller will ask the entries what their data spans
+
+            Off by default, because only a check on time needs it. When on, each entry
+            carries [time_ranges][(m).CatalogueEntry.time_ranges].
+
         Returns
         -------
         :
@@ -1101,6 +1188,7 @@ class Catalogue(Protocol):
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> ParentLookup:
         """
         Get the dataset version a dataset version branched from
@@ -1117,6 +1205,14 @@ class Catalogue(Protocol):
 
         needs_facets
             The facets the caller will ask the parent about
+
+        needs_time_info
+            Whether the caller will ask the parent what its data spans, and where
+            `entry` branched from it
+
+            When on, a found parent carries
+            [time_ranges][(m).CatalogueEntry.time_ranges] and the answer carries
+            [branch_points][(m).ParentLookup.branch_points].
 
         Returns
         -------
@@ -1216,6 +1312,23 @@ class InMemoryCatalogue:
     checked when it is built.
     """
 
+    time_ranges: Mapping[int, Sequence[TimeRangeRecord]] = field(default_factory=dict)
+    """
+    Entry ID -> everything recorded about what its data spans
+
+    An entry absent from here has nothing recorded, which is what "nobody has
+    enriched this yet" is. Filled into an entry when a lookup asks for
+    `needs_time_info`.
+    """
+
+    branch_points: Mapping[int, Sequence[BranchPoint]] = field(default_factory=dict)
+    """
+    Entry ID -> where it branched from the parent `parents` records, once per pair of
+    axes
+
+    Absent, or empty, when nothing has recorded it.
+    """
+
     def __post_init__(self) -> None:
         """
         Check that no two entries share an ID and that every relation resolves
@@ -1226,7 +1339,8 @@ class InMemoryCatalogue:
             Two or more entries have the same `id`
 
         UnknownReferenceError
-            `parents` names a dataset this catalogue does not hold
+            `parents`, `time_ranges` or `branch_points` names a dataset this catalogue
+            does not hold
         """
         # `Counter` rather than counting each ID against the whole list, which rescans
         # it once per entry. This class stands in for a real catalogue, so it should
@@ -1249,12 +1363,34 @@ class InMemoryCatalogue:
         if unknown:
             raise UnknownReferenceError("parents", unknown)
 
+        for field_name in ("time_ranges", "branch_points"):
+            unknown = set(getattr(self, field_name)) - known
+            if unknown:
+                raise UnknownReferenceError(field_name, unknown)
+
+    def with_time_info(self, entry: CatalogueEntry) -> CatalogueEntry:
+        """
+        Get an entry as a lookup asked for `needs_time_info` would have built it
+
+        Parameters
+        ----------
+        entry
+            Entry to fill in
+
+        Returns
+        -------
+        :
+            A copy carrying what [time_ranges][(c).time_ranges] records for it
+        """
+        return replace(entry, time_ranges=tuple(self.time_ranges.get(entry.id, ())))
+
     def find(
         self,
         query: QueryProtocol,
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> tuple[CatalogueEntry, ...]:
         """
         Find every entry which matches a query and whose version counts
@@ -1276,6 +1412,10 @@ class InMemoryCatalogue:
 
             Matching happens first, against the entries as they are held, so a query
             naming a facet outside `needs_facets` still matches on it.
+
+        needs_time_info
+            Whether to fill each entry's time ranges in, from
+            [time_ranges][(c).time_ranges]
 
         Returns
         -------
@@ -1300,6 +1440,9 @@ class InMemoryCatalogue:
             if passes_version_filter(entry, versions) and matches_facets(asked, entry)
         )
 
+        if needs_time_info:
+            found = tuple(self.with_time_info(entry) for entry in found)
+
         if needs_facets is None:
             return found
 
@@ -1311,6 +1454,7 @@ class InMemoryCatalogue:
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> ParentLookup:
         """
         Get the version a version branched from, as `parents` records it
@@ -1329,6 +1473,11 @@ class InMemoryCatalogue:
         needs_facets
             Honoured, so that a parent from here answers for exactly what a parent
             from [esmporium.db.DatabaseCatalogue][] would.
+
+        needs_time_info
+            Whether to fill the parent's time ranges in, and give where `entry`
+            branched from it, from [time_ranges][(c).time_ranges] and
+            [branch_points][(c).branch_points]
 
         Returns
         -------
@@ -1360,4 +1509,11 @@ class InMemoryCatalogue:
         if needs_facets is not None:
             parent = _narrowed(parent, needs_facets)
 
-        return ParentLookup(ParentStatus.FOUND, parent)
+        if not needs_time_info:
+            return ParentLookup(ParentStatus.FOUND, parent)
+
+        return ParentLookup(
+            ParentStatus.FOUND,
+            self.with_time_info(parent),
+            branch_points=tuple(self.branch_points.get(entry.id, ())),
+        )

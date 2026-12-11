@@ -445,6 +445,16 @@ class TimeAxis:
         >>> monthly.is_comparable_with(noleap)
         False
         """
+        # TODO future: the epoch is compared as the text published, so one date spelled
+        # two ways is two axes. Measured 2026-12-11: ACCESS-CM2's time variable says
+        # `days since 950-01-01`, and its child's `parent_time_units` say
+        # `days since 0950-01-01`; `1850-01-01` and `1850-01-01 00:00:00` would split
+        # the same way. Nothing wrong comes of it today: natural axes have no epoch,
+        # and they are what `Covers` reads, and placing a branch time converts through
+        # `cftime` whatever the spelling. What it can do is make a dated comparison
+        # refuse, or log a difference between axis rows that is not one. Comparing
+        # parsed epochs would fix it, once a dated path matters (sub-monthly
+        # requirements).
         if self.units != other.units:
             return False
 

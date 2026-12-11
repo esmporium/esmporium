@@ -31,7 +31,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from esmporium.datasets import DATASET_FACET_COLUMNS
+from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint
 from esmporium.formatting import readable_list
 from esmporium.query import QueryProtocol, project_specific_facet_names
 from esmporium.requirements.catalogue import (
@@ -53,6 +53,7 @@ from esmporium.requirements.constraints import (
     MissingFeature,
     NeedsEnrichment,
     Pass,
+    reads_time_info,
 )
 from esmporium.requirements.relations import Ancestors, Lineage, Relation
 from esmporium.requirements.roles import ROLE_SEPARATOR
@@ -808,6 +809,13 @@ class _Context:
 
     Held rather than recomputed because every hop of every lineage has to pass it on.
     """
+    needs_time_info: bool
+    """
+    Whether a constraint in this solve reads time, i.e.
+    [time_info_read][(m).time_info_read]
+
+    Held for the same reason as `needs_facets`.
+    """
     group: dict[str, str | None]
 
 
@@ -1169,6 +1177,13 @@ class _Hop:
     [ParentLookup.provenance][esmporium.requirements.ParentLookup.provenance].
     """
 
+    branch_points: tuple[BranchPoint, ...] | None = None
+    """
+    Where the dataset below branched from this one, when the solve loaded it
+
+    See [ParentLookup.branch_points][esmporium.requirements.ParentLookup.branch_points].
+    """
+
 
 def _no_parent_message(
     current: CatalogueEntry, ancestors: Ancestors, status: ParentStatus
@@ -1328,6 +1343,7 @@ def _ancestor_lineage(
             current,
             versions=ctx.requirement.versions,
             needs_facets=ctx.needs_facets,
+            needs_time_info=ctx.needs_time_info,
         )
         if lookup.parent is None:
             if lookup.status in _NOT_YET_PARENT_STATUSES:
@@ -1350,7 +1366,7 @@ def _ancestor_lineage(
                 ),
             )
 
-        hops.append(_Hop(lookup.parent, lookup.provenance))
+        hops.append(_Hop(lookup.parent, lookup.provenance, lookup.branch_points))
 
         # Tested against the parent rather than against `current`, so a chain can pass
         # through a dataset of the kind it is looking for -- an abrupt-4xCO2 which
@@ -1517,6 +1533,11 @@ def _eval_lineage(
             Lineage(
                 members=(entry, *(hop.parent for hop in hops)),
                 end_role=lineage.role,
+                branch_points=(
+                    tuple(hop.branch_points or () for hop in hops)
+                    if ctx.needs_time_info
+                    else None
+                ),
             )
         )
         for member_path, hop in _lineage_paths(leaf, lineage, role_prefix, hops):
@@ -1987,6 +2008,34 @@ share an answer.
 """
 
 
+def time_info_read(requirement: Requirement) -> bool:
+    """
+    Determine whether a solve of this requirement reads what is recorded about time
+
+    Parameters
+    ----------
+    requirement
+        Requirement being solved
+
+    Returns
+    -------
+    :
+        `True` if any constraint on it or on one of its leaves
+        [reads_time_info][esmporium.requirements.reads_time_info], in which case every
+        lookup of the solve loads entries' time ranges and lineages' branch points
+    """
+    constraints = [
+        *requirement.constraints,
+        *(
+            constraint
+            for _, each_leaf in walk_leaves(requirement.tree)
+            for constraint in each_leaf.constraints
+        ),
+    ]
+
+    return any(reads_time_info(constraint) for constraint in constraints)
+
+
 def _candidates_by_role(
     requirement: Requirement, catalogue: Catalogue
 ) -> dict[str, tuple[CatalogueEntry, ...]]:
@@ -2019,6 +2068,7 @@ def _candidates_by_role(
         A leaf's effective query sets the same facet in more than one place
     """
     needs = facets_read(requirement)
+    needs_time_info = time_info_read(requirement)
 
     found: dict[str, tuple[CatalogueEntry, ...]] = {}
     answers: dict[_LookupKey, tuple[CatalogueEntry, ...]] = {}
@@ -2032,7 +2082,10 @@ def _candidates_by_role(
         )
         if key not in answers:
             answers[key] = catalogue.find(
-                query, versions=requirement.versions, needs_facets=needs
+                query,
+                versions=requirement.versions,
+                needs_facets=needs,
+                needs_time_info=needs_time_info,
             )
 
         found[f"{role_prefix}{each_leaf.role}"] = answers[key]
@@ -2254,6 +2307,7 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
             catalogue=catalogue,
             found=found,
             needs_facets=needs,
+            needs_time_info=time_info_read(requirement),
             group=group_dict,
         )
 

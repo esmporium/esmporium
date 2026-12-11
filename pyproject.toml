@@ -267,6 +267,7 @@ markers = [
     "hits_esgf_search_api: test which talks to the live ESGF search APIs",
     "downloads_data: test which downloads real files from the live ESGF data nodes",
     "reads_file_headers: test which reads real file headers from the live ESGF data nodes",
+    "end_to_end_live: test which runs search, find_parents, enrich and solve against the live ESGF search APIs and data nodes",
 ]
 
 [tool.ruff]

@@ -24,8 +24,11 @@ from esmporium.datasets.data_access import (
 from esmporium.datasets.information import (
     Assumption,
     InformationSource,
-    NoRangeReason,
     SourcedTimeRange,
+)
+from esmporium.datasets.recorded_time import (
+    TimeRangeRecord,
+    TimeRangeStatus,
 )
 from esmporium.datasets.time import (
     BranchPoint,
@@ -2724,98 +2727,6 @@ class DatasetVersionTimeAxis(EsmporiumBase, table=True):
         return _axis_from_columns(self.units, self.calendar)
 
 
-class TimeRangeStatus(str, Enum):
-    """
-    What happened when a version's time range was looked for
-
-    `str`-valued, for the same reason as every other enum stored here.
-    """
-
-    RECORDED = "recorded"
-    """
-    A range was found and is on the row
-
-    Says nothing about how far it can be believed: that is the row's `source`.
-    """
-
-    NO_TIME_AXIS = "no_time_axis"
-    """
-    The version's data has no time axis, e.g. `fx` data
-
-    Terminal. Recorded so that nothing is ever fetched for such a version twice.
-    """
-
-    NEEDS_A_CALENDAR = "needs_a_calendar"
-    """
-    The source gives dates, and a range in these units needs the calendar to place them
-
-    E.g. a daily filename, wanted as a count of days. Not terminal: a read of the time
-    variable's attributes is what moves it on.
-    """
-
-    CLIMATOLOGY = "climatology"
-    """
-    The data is labelled a multi-year climatology, so it has no time range to record
-
-    See [NoRangeReason.CLIMATOLOGY][esmporium.datasets.NoRangeReason.CLIMATOLOGY].
-    Terminal.
-    """
-
-    CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS = "climatology_bounds_not_contiguous"
-    """
-    The time variable has climatology bounds whose steps do not meet end to end
-
-    See
-    [NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS][esmporium.datasets.NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS].
-    Terminal.
-    """
-
-    CLIMATOLOGY_BOUNDS_NOT_CHECKED = "climatology_bounds_not_checked"
-    """
-    The time variable has climatology bounds, and whether they meet end to end could not
-    be checked
-
-    See
-    [NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED][esmporium.datasets.NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED].
-    """
-
-    NO_BOUNDS = "no_bounds"
-    """
-    The time variable has no bounds, so where its data starts and ends is not recorded
-
-    See [NoRangeReason.NO_BOUNDS][esmporium.datasets.NoRangeReason.NO_BOUNDS].
-    Terminal for the time values; the filename may still give a range.
-    """
-
-    UNREADABLE = "unreadable"
-    """
-    The source has a value where the range should be, and it is not one we read
-
-    Recorded so that it is not retried for ever; the source is worth a look by hand.
-    """
-
-
-TIME_RANGE_STATUS_BY_NO_RANGE_REASON: dict[NoRangeReason, TimeRangeStatus] = {
-    NoRangeReason.FINER_THAN_A_MONTH: TimeRangeStatus.NEEDS_A_CALENDAR,
-    NoRangeReason.CLIMATOLOGY: TimeRangeStatus.CLIMATOLOGY,
-    NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS: (
-        TimeRangeStatus.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS
-    ),
-    NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED: (
-        TimeRangeStatus.CLIMATOLOGY_BOUNDS_NOT_CHECKED
-    ),
-    NoRangeReason.NO_BOUNDS: TimeRangeStatus.NO_BOUNDS,
-    NoRangeReason.UNREADABLE: TimeRangeStatus.UNREADABLE,
-}
-"""
-The status recorded for a version when a source gives no range, by why it gave none
-
-A source written to the day or finer gives no range only because a calendar-free count
-cannot hold one, so it reads as
-[NEEDS_A_CALENDAR][(m).TimeRangeStatus.NEEDS_A_CALENDAR]: what unblocks it.
-"""
-
-
 VERSION_TIME_RANGE_IDENTITY_INDEX = "datasetversiontimerange_identity_idx"
 """
 Name of the unique index that enforces
@@ -2885,7 +2796,7 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
     """
     Whether a range was found, and if not why
 
-    See [TimeRangeStatus][esmporium.db.schema.TimeRangeStatus].
+    See [TimeRangeStatus][esmporium.datasets.TimeRangeStatus].
     """
 
     start: float | None = None
@@ -2893,7 +2804,7 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
     The first step in the data, on the axis `units` and `calendar` describe
 
     `None` unless [status][(c).status] is
-    [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED].
+    [RECORDED][esmporium.datasets.TimeRangeStatus.RECORDED].
     """
 
     end_exclusive: float | None = None
@@ -2966,7 +2877,7 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
         raw_doc_id: int | None = None,
     ) -> "DatasetVersionTimeRange":
         """
-        Initialise a [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED] row
+        Initialise a [RECORDED][esmporium.datasets.TimeRangeStatus.RECORDED] row
 
         Parameters
         ----------
@@ -3039,7 +2950,7 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
 
         status
             Why there is no range. Anything but
-            [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED].
+            [RECORDED][esmporium.datasets.TimeRangeStatus.RECORDED].
 
         raw_doc_id
             The search document that was looked at, for a search record
@@ -3052,7 +2963,7 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
         Raises
         ------
         ValueError
-            `status` is [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED]
+            `status` is [RECORDED][esmporium.datasets.TimeRangeStatus.RECORDED]
         """
         if status == TimeRangeStatus.RECORDED:
             msg = (
@@ -3087,6 +2998,28 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
             time_range,
             InformationSource(self.source),
             Assumption(self.assumption) if self.assumption is not None else None,
+        )
+
+    def to_record(self) -> TimeRangeRecord:
+        """
+        Get what this row records, as a solve reads it
+
+        Returns
+        -------
+        :
+            The row's source, status, range, contiguity, file count and assumption
+        """
+        return TimeRangeRecord(
+            source=InformationSource(self.source),
+            status=TimeRangeStatus(self.status),
+            range=_range_from_columns(
+                self.start, self.end_exclusive, self.units, self.calendar
+            ),
+            is_contiguous=self.is_contiguous,
+            n_files=self.n_files,
+            assumption=(
+                Assumption(self.assumption) if self.assumption is not None else None
+            ),
         )
 
 

@@ -32,11 +32,11 @@ from pathlib import Path
 
 from sqlmodel import Session, create_engine, select
 
+from esmporium.datasets import InformationSource
 from esmporium.db import (
     DatasetParentLink,
     DatasetVersionParentInfo,
     HeaderReadCallRecord,
-    ParentInfoSource,
     ParentVersionChoice,
     aggregate_header_read_health,
     build_header_facts_provider,
@@ -260,7 +260,7 @@ def report(engine, *, file_bytes: int) -> None:
         print(f"{len(rows)} parent assertion(s), {len(by_claim)} distinct:")
         for claim, count in sorted(by_claim.items(), key=lambda each: str(each[0])):
             source, model, experiment, variant, branch_time, resolution = claim
-            marker = " <-- a fix" if source == ParentInfoSource.FIX else ""
+            marker = " <-- a fix" if source == InformationSource.FIX else ""
             print(
                 f"  x{count:<4} [{source}] -> {model} {experiment} {variant}"
                 f"  branch_time={branch_time}  ({resolution}){marker}"
