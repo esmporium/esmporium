@@ -36,6 +36,7 @@ from esmporium.datasets.time import (
     total_months,
 )
 from esmporium.db import (
+    BRANCH_POINT_IDENTITY_INDEX,
     VERSION_TIME_RANGE_IDENTITY_INDEX,
     DataNode,
     Dataset,
@@ -48,7 +49,6 @@ from esmporium.db import (
     File,
     FileMetadataDoc,
     FileTimeRange,
-    ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
     TimeRangeStatus,
@@ -57,6 +57,7 @@ from esmporium.db import (
 from esmporium.db.migrate import get_alembic_config, upgrade_to_head
 
 REVISION_BEFORE_THE_RENAME = "1f924ceac048"
+REVISION_BEFORE_ONE_SOURCE_VOCABULARY = "0cb639d37c84"
 """The last revision with `datasetversionparent`, before it became `...parentinfo`"""
 
 MONTHLY = TimeAxis(TimeUnits(TimeStep.MONTHS))
@@ -159,7 +160,7 @@ def test_every_enrichment_table_round_trips(migrated):
         )
         info = DatasetVersionParentInfo(
             dataset_version_id=child,
-            source=ParentInfoSource.GLOBAL_ATTRIBUTES,
+            source=InformationSource.GLOBAL_ATTRIBUTES,
             resolution=ParentResolution.RESOLVED,
             parent_time_units="days since 1850-01-01",
             branch_time_in_parent=36500.0,
@@ -344,3 +345,73 @@ def test_parent_rows_survive_a_downgrade_and_upgrade(engine):
     upgrade_to_head(engine)
 
     _check_the_parent_survived(engine, child, info_id, link_id)
+
+
+def test_the_branch_point_identity_index_is_on_a_migrated_database(migrated):
+    """
+    One branch point per parent-info row per pair of axes, and a CMIP5 one, whose
+    child end is not placed, cannot be written twice
+    """
+    with migrated.connect() as connection:
+        indexes = set(
+            connection.execute(
+                text(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' "
+                    "AND tbl_name = 'datasetversionbranchpoint'"
+                )
+            ).scalars()
+        )
+    assert BRANCH_POINT_IDENTITY_INDEX in indexes
+
+    with Session(migrated) as session:
+        child = _a_version(session, "historical")
+        info = DatasetVersionParentInfo(
+            dataset_version_id=child,
+            source=InformationSource.GLOBAL_ATTRIBUTES,
+            resolution=ParentResolution.RESOLVED,
+        )
+        session.add(info)
+        session.flush()
+
+        def a_branch_point(in_parent: TimePoint) -> DatasetVersionBranchPoint:
+            return DatasetVersionBranchPoint.from_branch_point(
+                BranchPoint(in_parent=in_parent),
+                parent_info_id=flushed_id(info),
+                child_dataset_version_id=child,
+                assumption=Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND,
+            )
+
+        # Two axes, two rows.
+        session.add(a_branch_point(TimePoint(22189, MONTHLY)))
+        session.add(a_branch_point(TimePoint(0.0, NOLEAP)))
+        session.commit()
+
+        session.add(a_branch_point(TimePoint(22190, MONTHLY)))
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+
+def test_a_parent_from_the_search_index_is_renamed_search_record(engine):
+    """The one stored value the merged source vocabulary changes"""
+    _move_to(engine, REVISION_BEFORE_ONE_SOURCE_VOCABULARY)
+    with Session(engine) as session:
+        child = _a_version(session, "historical")
+        session.commit()
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO datasetversionparentinfo (id, dataset_version_id, source, "
+                "resolution, recorded_at) VALUES "
+                "(5, :child, 'search_metadata', 'no_parent_declared', "
+                "'2026-12-01 00:00:00')"
+            ),
+            {"child": child},
+        )
+
+    upgrade_to_head(engine)
+
+    with Session(engine) as session:
+        info = session.exec(select(DatasetVersionParentInfo)).one()
+
+    assert info.source == InformationSource.SEARCH_RECORD

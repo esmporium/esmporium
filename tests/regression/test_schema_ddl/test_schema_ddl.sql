@@ -388,6 +388,8 @@ CREATE TABLE datasetversionbranchpoint (
 	CONSTRAINT fk_datasetversionbranchpoint_child_range_id_datasetversiontimerange FOREIGN KEY(child_range_id) REFERENCES datasetversiontimerange (id)
 );
 
+CREATE UNIQUE INDEX datasetversionbranchpoint_identity_idx ON datasetversionbranchpoint (parent_info_id, in_parent_units, coalesce(in_child_units, ''));
+
 CREATE INDEX ix_datasetversionbranchpoint_child_axis_id ON datasetversionbranchpoint (child_axis_id);
 
 CREATE INDEX ix_datasetversionbranchpoint_child_dataset_version_id ON datasetversionbranchpoint (child_dataset_version_id);
@@ -396,7 +398,7 @@ CREATE INDEX ix_datasetversionbranchpoint_child_range_id ON datasetversionbranch
 
 CREATE INDEX ix_datasetversionbranchpoint_parent_axis_id ON datasetversionbranchpoint (parent_axis_id);
 
-CREATE UNIQUE INDEX ix_datasetversionbranchpoint_parent_info_id ON datasetversionbranchpoint (parent_info_id);
+CREATE INDEX ix_datasetversionbranchpoint_parent_info_id ON datasetversionbranchpoint (parent_info_id);
 
 CREATE INDEX ix_datasetversionbranchpoint_parent_range_id ON datasetversionbranchpoint (parent_range_id);
 

@@ -10,6 +10,7 @@ import warnings
 import pytest
 from sqlmodel import Session, col, select
 
+from esmporium.datasets import InformationSource
 from esmporium.db import (
     AmbiguousParent,
     AmbiguousParentVersion,
@@ -21,7 +22,6 @@ from esmporium.db import (
     IncompleteParentError,
     MatchOutcome,
     NoParentFactsProviderError,
-    ParentInfoSource,
     ParentNotAncestor,
     ParentResolution,
     ParentResolutionError,
@@ -105,7 +105,7 @@ NO_PARENT = ParentInfo(
 def store(session, a_dataset_version, experiment, *, parent, **facets) -> int:
     """Store one dataset version and what it declares about its parent."""
     version_id = a_dataset_version(session, experiment=experiment, **facets)
-    save_parent_info(session, version_id, parent, ParentInfoSource.SEARCH_METADATA)
+    save_parent_info(session, version_id, parent, InformationSource.SEARCH_RECORD)
 
     return version_id
 
@@ -204,7 +204,7 @@ def test_a_parent_missing_facets_is_refused(engine, a_dataset_version):
                 parent_variant_label=None,
                 parent_time_units=None,
             ),
-            ParentInfoSource.SEARCH_METADATA,
+            InformationSource.SEARCH_RECORD,
         )
         session.commit()
 
@@ -241,7 +241,7 @@ def test_a_parent_in_another_project_is_refused(engine, a_dataset_version):
                 parent_variant_label="r1i1p1f1",
                 parent_time_units="days since 1850-01-01",
             ),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         session.commit()
 
@@ -729,7 +729,7 @@ def build_facts_provider(chain: dict[str, str], project: str = "CMIP6"):
                     parent_variant_label=dataset.variant_label,
                     parent_time_units="days since 1850-01-01",
                 ),
-                ParentInfoSource.GLOBAL_ATTRIBUTES,
+                InformationSource.GLOBAL_ATTRIBUTES,
             )
 
     return provider
@@ -823,7 +823,7 @@ def test_cmip6_walks_a_whole_chain_once_facts_are_provided(engine, a_dataset_ver
         sources = {
             one.source for one in session.exec(select(DatasetVersionParentInfo)).all()
         }
-        assert sources == {ParentInfoSource.GLOBAL_ATTRIBUTES}
+        assert sources == {InformationSource.GLOBAL_ATTRIBUTES}
 
 
 def test_a_dataset_at_the_target_needs_no_facts(engine, a_dataset_version):
@@ -871,13 +871,13 @@ def test_a_header_fact_beats_what_the_index_published(engine, a_dataset_version)
                 parent_variant_label="r1i1p1f1",
                 parent_time_units=None,
             ),
-            ParentInfoSource.SEARCH_METADATA,
+            InformationSource.SEARCH_RECORD,
         )
         save_parent_info(
             session,
             child,
             header_facts("piControl"),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         a_cmip6_dataset(session, a_dataset_version, "piControl")
         session.commit()
@@ -904,16 +904,16 @@ def test_precedence_puts_a_fix_above_everything():
         )
         for index, source in enumerate(
             (
-                ParentInfoSource.SEARCH_METADATA,
-                ParentInfoSource.GLOBAL_ATTRIBUTES,
-                ParentInfoSource.FIX,
+                InformationSource.SEARCH_RECORD,
+                InformationSource.GLOBAL_ATTRIBUTES,
+                InformationSource.FIX,
             ),
             start=1,
         )
     ]
 
-    assert preferred_parent_info(rows).source == ParentInfoSource.FIX
-    assert preferred_parent_info(rows[:2]).source == ParentInfoSource.GLOBAL_ATTRIBUTES
+    assert preferred_parent_info(rows).source == InformationSource.FIX
+    assert preferred_parent_info(rows[:2]).source == InformationSource.GLOBAL_ATTRIBUTES
     assert preferred_parent_info([]) is None
 
 
@@ -927,7 +927,7 @@ def test_ambiguity_is_reported_and_left_unresolved(engine, a_dataset_version):
             session,
             child,
             header_facts("piControl"),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         # the same simulation published by two institutions, neither the child's
         for institution in ("UCSB", "LLNL"):
@@ -958,7 +958,7 @@ def test_an_injected_matcher_resolves_an_ambiguity(engine, a_dataset_version):
             session,
             child,
             header_facts("piControl"),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         for institution in ("UCSB", "LLNL"):
             a_cmip6_dataset(
@@ -1449,7 +1449,7 @@ def test_a_walk_reports_an_ambiguity_it_could_not_resolve(engine, a_dataset_vers
             session,
             child,
             header_facts("piControl"),
-            ParentInfoSource.GLOBAL_ATTRIBUTES,
+            InformationSource.GLOBAL_ATTRIBUTES,
         )
         for institution in ("UCSB", "LLNL"):
             a_cmip6_dataset(

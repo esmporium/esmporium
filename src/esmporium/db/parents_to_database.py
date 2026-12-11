@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Protocol
 import httpx
 from sqlmodel import Session, col, select
 
+from esmporium.datasets import PARENT_INFO_TRUST_ORDER, InformationSource
 from esmporium.db.parent_matching import (
     DEFAULT_PARENT_VERSION_CHOOSER,
     PARENT_MATCHERS_BY_PROJECT,
@@ -49,7 +50,6 @@ from esmporium.db.schema import (
     DatasetParentLink,
     DatasetVersion,
     DatasetVersionParentInfo,
-    ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
 )
@@ -1490,32 +1490,9 @@ class _Classified:
     """Versions which declare a parent that is not a target, so the walk goes on"""
 
 
-SOURCE_PRECEDENCE: tuple[ParentInfoSource, ...] = (
-    ParentInfoSource.FIX,
-    ParentInfoSource.GLOBAL_ATTRIBUTES,
-    ParentInfoSource.SEARCH_METADATA,
-)
-"""
-Which source to believe first, most trusted first
-
-A version can carry one row per source (see
-[DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo]), and they can
-disagree -- which is the point of holding them separately. This is the order a reader
-resolves that with:
-
-- a **fix** wins, because it exists only when someone decided the published value is
-  wrong, and an ingest that could overwrite it would make it pointless;
-- a **file header** beats the index, because the header is what the data itself says;
-- the **index** is the fallback, and is all CMIP7 has.
-
-If a project ever needs a different order, this is the thing to pass round rather
-than a new column.
-"""
-
-
 def preferred_parent_info(
     rows: Sequence[DatasetVersionParentInfo],
-    precedence: Sequence[ParentInfoSource] = SOURCE_PRECEDENCE,
+    precedence: Sequence[InformationSource] = PARENT_INFO_TRUST_ORDER,
 ) -> DatasetVersionParentInfo | None:
     """
     Pick the one answer to believe, out of a version's rows
@@ -1526,7 +1503,8 @@ def preferred_parent_info(
         The rows held for one dataset version, in any order
 
     precedence
-        Which source to believe first. See [SOURCE_PRECEDENCE][(m).SOURCE_PRECEDENCE].
+        Which source to believe first. See
+        [PARENT_INFO_TRUST_ORDER][esmporium.datasets.PARENT_INFO_TRUST_ORDER].
 
     Returns
     -------

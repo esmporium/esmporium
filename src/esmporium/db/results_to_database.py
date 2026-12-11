@@ -5,6 +5,7 @@ Writing search results into the database
 from __future__ import annotations
 
 import json
+import logging
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -14,11 +15,18 @@ from sqlalchemy import Engine, func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
-from esmporium.datasets import DATASET_FACET_COLUMNS
+from esmporium.datasets import (
+    DATASET_FACET_COLUMNS,
+    InformationSource,
+    UnknownProjectTimeAxisError,
+    check_parent_info_source,
+    has_no_time_axis,
+)
 from esmporium.db.dataset_uniqueness import facet_differences
 from esmporium.db.engine import is_sqlite_configured_for_concurrency
 from esmporium.db.schema import (
     DATASET_IDENTITY_INDEX,
+    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     DataAccess,
     DataNode,
     Dataset,
@@ -27,10 +35,16 @@ from esmporium.db.schema import (
     DatasetVersion,
     DatasetVersionDataNodeLink,
     DatasetVersionParentInfo,
+    DatasetVersionTimeRange,
     File,
-    ParentInfoSource,
     ParentResolution,
     RawDocVersionLink,
+    TimeRangeStatus,
+)
+from esmporium.enrich import (
+    UnknownProjectClimatologyIntervalsError,
+    UnknownReportingIntervalError,
+    parse_search_record_time,
 )
 from esmporium.search.result_normalisation import (
     DEFAULT_NORMALISERS,
@@ -52,7 +66,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from contextlib import AbstractContextManager
 
+    from esmporium.search import PublishedTimeValues
     from esmporium.search.search_api_facade import SearchAPIFacade
+
+logger = logging.getLogger(__name__)
 
 
 class UnhandledDatasetClashError(Exception):
@@ -562,7 +579,9 @@ def _ingest_document(
     parsed: ParsedDocument,
     normalisers: Mapping[str, NormaliseFunc],
 ) -> IngestedDocument:
-    """Write one document: its datasets, versions, nodes, raw doc, parent and links."""
+    """
+    Write one document: its datasets, versions, nodes, raw doc, time, parent and links
+    """
     datasets = [
         _get_or_create_dataset(session, facets, parsed, normalisers)
         for facets in parsed.datasets
@@ -571,7 +590,7 @@ def _ingest_document(
         _upsert_version(session, flushed_id(dataset), parsed) for dataset in datasets
     ]
 
-    nodes = [_get_or_create_node(session, node.data_node) for node in parsed.nodes]
+    nodes = [get_or_create_data_node(session, node.data_node) for node in parsed.nodes]
     for version in dataset_versions:
         for node in nodes:
             _get_or_create_version_node_link(
@@ -595,13 +614,24 @@ def _ingest_document(
     # its own document: a republication which corrects what it says about its parent is
     # recorded against the version that corrected it and changes nothing about the
     # others.
+    if parsed.time_values is not None:
+        for dataset, version in zip(datasets, dataset_versions, strict=True):
+            save_search_record_time(
+                session,
+                flushed_id(version),
+                parsed.time_values,
+                project=dataset.project,
+                reporting_interval=dataset.reporting_interval,
+                raw_doc_id=flushed_id(raw_doc),
+            )
+
     parent_info = (
         tuple(
             save_parent_info(
                 session,
                 flushed_id(version),
                 parsed.parent,
-                ParentInfoSource.SEARCH_METADATA,
+                InformationSource.SEARCH_RECORD,
                 raw_doc_id=flushed_id(raw_doc),
             )
             for version in dataset_versions
@@ -932,7 +962,7 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
     session: Session,
     dataset_version_id: int,
     info: ParentInfo,
-    source: ParentInfoSource,
+    source: InformationSource,
     raw_doc_id: int | None = None,
     file_id: int | None = None,
 ) -> DatasetVersionParentInfo:
@@ -955,8 +985,8 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
         [NO_PARENT_DECLARED][esmporium.db.schema.ParentResolution.NO_PARENT_DECLARED].
 
     source
-        Where the answer came from.
-        See [ParentInfoSource][esmporium.db.schema.ParentInfoSource].
+        Where the answer came from: one of
+        [PARENT_INFO_TRUST_ORDER][esmporium.datasets.PARENT_INFO_TRUST_ORDER].
 
     raw_doc_id
         The search document it was read out of, if it was read from one
@@ -968,7 +998,14 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
     -------
     :
         The row written or reused, flushed
+
+    Raises
+    ------
+    NotAParentInfoSourceError
+        `source` says nothing about a parent
     """
+    check_parent_info_source(source)
+
     declares = info.declares_a_parent
     stored = get_or_create(
         session,
@@ -1025,8 +1062,215 @@ def save_parent_info(  # noqa: PLR0913 - a fact, its provenance and where it cam
     return stored
 
 
+def save_search_record_time(  # noqa: PLR0913 - a fact, its provenance and its context
+    session: Session,
+    dataset_version_id: int,
+    time_values: PublishedTimeValues,
+    *,
+    project: str,
+    reporting_interval: str,
+    raw_doc_id: int,
+) -> DatasetVersionTimeRange | None:
+    """
+    Write what a version's search record says its data spans
+
+    One [SEARCH_RECORD][esmporium.datasets.InformationSource.SEARCH_RECORD] row per
+    version, whatever its units: the newest record read replaces what an earlier one
+    said, and a change is logged. A version is described by one record per index it is
+    published in, and those can disagree; the row names the one it was read off.
+
+    Parameters
+    ----------
+    session
+        Session to write with
+
+    dataset_version_id
+        The version
+
+    time_values
+        The first and last time value the record published
+
+    project
+        The project the dataset belongs to
+
+    reporting_interval
+        The dataset's reporting interval
+
+    raw_doc_id
+        The search document the values were read off
+
+    Returns
+    -------
+    :
+        The row written, flushed, or `None` when there is nothing to record
+
+        Nothing is recorded for a record which carries neither value, or for a
+        project whose reporting intervals we know nothing about. A reporting interval
+        we do not know is recorded as
+        [UNREADABLE][esmporium.db.schema.TimeRangeStatus.UNREADABLE], so the search
+        is never what fails.
+    """
+    built = _search_record_time_row(
+        dataset_version_id,
+        time_values,
+        project=project,
+        reporting_interval=reporting_interval,
+        raw_doc_id=raw_doc_id,
+    )
+    if built is None:
+        return None
+
+    stored = get_or_create(
+        session,
+        lambda: _find_search_record_time(session, dataset_version_id),
+        lambda: built,
+    )
+    if stored is not built:
+        changed = replace_time_range_values(stored, built)
+        if changed:
+            logger.info(
+                "The search record of dataset version %s now says %s, where an "
+                "earlier one said %s.",
+                dataset_version_id,
+                changed[1],
+                changed[0],
+                extra={"dataset_version_id": dataset_version_id},
+            )
+        session.add(stored)
+        session.flush()
+
+    return stored
+
+
+def _search_record_time_row(
+    dataset_version_id: int,
+    time_values: PublishedTimeValues,
+    *,
+    project: str,
+    reporting_interval: str,
+    raw_doc_id: int,
+) -> DatasetVersionTimeRange | None:
+    """Build the row a search record's time values give, or `None` for none."""
+    try:
+        if has_no_time_axis(project, reporting_interval):
+            return DatasetVersionTimeRange.without_range(
+                dataset_version_id=dataset_version_id,
+                source=InformationSource.SEARCH_RECORD,
+                status=TimeRangeStatus.NO_TIME_AXIS,
+                raw_doc_id=raw_doc_id,
+            )
+
+        parsed = parse_search_record_time(
+            time_values, project=project, reporting_interval=reporting_interval
+        )
+    except (UnknownProjectTimeAxisError, UnknownProjectClimatologyIntervalsError):
+        logger.debug(
+            "Not recording the search record's time values for project %r, whose "
+            "reporting intervals we know nothing about.",
+            project,
+        )
+        return None
+    except UnknownReportingIntervalError:
+        return DatasetVersionTimeRange.without_range(
+            dataset_version_id=dataset_version_id,
+            source=InformationSource.SEARCH_RECORD,
+            status=TimeRangeStatus.UNREADABLE,
+            raw_doc_id=raw_doc_id,
+        )
+
+    if parsed is None:
+        return None
+
+    if parsed.natural is None:
+        if parsed.no_range_because is None:  # pragma: no cover - the parser's promise
+            msg = "A parse with no range has to say why."
+            raise AssertionError(msg)
+
+        return DatasetVersionTimeRange.without_range(
+            dataset_version_id=dataset_version_id,
+            source=InformationSource.SEARCH_RECORD,
+            status=TIME_RANGE_STATUS_BY_NO_RANGE_REASON[parsed.no_range_because],
+            raw_doc_id=raw_doc_id,
+        )
+
+    return DatasetVersionTimeRange.from_sourced(
+        parsed.natural, dataset_version_id=dataset_version_id, raw_doc_id=raw_doc_id
+    )
+
+
+def _find_search_record_time(
+    session: Session, dataset_version_id: int
+) -> DatasetVersionTimeRange | None:
+    """Find the row a version's search record gave, if we hold one."""
+    return session.exec(
+        select(DatasetVersionTimeRange).where(
+            DatasetVersionTimeRange.dataset_version_id == dataset_version_id,
+            DatasetVersionTimeRange.source == InformationSource.SEARCH_RECORD,
+        )
+    ).one_or_none()
+
+
+TIME_RANGE_VALUE_COLUMNS: tuple[str, ...] = (
+    "status",
+    "start",
+    "end_exclusive",
+    "units",
+    "calendar",
+    "is_contiguous",
+    "n_files",
+    "assumption",
+    "raw_doc_id",
+)
+"""
+The columns of a [DatasetVersionTimeRange][esmporium.db.schema.DatasetVersionTimeRange]
+which say what was found, as opposed to which version and source it is for
+"""
+
+
+def replace_time_range_values(
+    stored: DatasetVersionTimeRange, found: DatasetVersionTimeRange
+) -> tuple[str, str] | None:
+    """
+    Overwrite what a stored time range row says with what a newer one found
+
+    Parameters
+    ----------
+    stored
+        The row held
+
+    found
+        A row built from what was just found, for the same version and source
+
+    Returns
+    -------
+    :
+        How the row read before and after, or `None` if nothing changed
+    """
+    before = _describe_time_range(stored)
+    changed = False
+    for column in TIME_RANGE_VALUE_COLUMNS:
+        value = getattr(found, column)
+        if getattr(stored, column) != value:
+            setattr(stored, column, value)
+            changed = True
+
+    if not changed:
+        return None
+
+    stored.recorded_at = found.recorded_at
+    return before, _describe_time_range(stored)
+
+
+def _describe_time_range(row: DatasetVersionTimeRange) -> str:
+    """Say what a time range row records, for a log message."""
+    if row.status != TimeRangeStatus.RECORDED:
+        return TimeRangeStatus(row.status).value
+
+    return f"[{row.start}, {row.end_exclusive}) {row.units}"
+
+
 def _find_parent_info(
-    session: Session, dataset_version_id: int, source: ParentInfoSource
+    session: Session, dataset_version_id: int, source: InformationSource
 ) -> DatasetVersionParentInfo | None:
     """Find this source's answer about this version's parent, if we hold one."""
     return session.exec(
@@ -1135,7 +1379,7 @@ def save_data_access_payload(
 
             file_id = flushed_id(stored_file)
 
-        node = _get_or_create_node(session, info.data_node)
+        node = get_or_create_data_node(session, info.data_node)
         accesses.append(
             _get_or_create_data_access(
                 session,
@@ -1394,7 +1638,7 @@ def _upsert_version(
     return version
 
 
-def _get_or_create_node(session: Session, data_node: str) -> DataNode:
+def get_or_create_data_node(session: Session, data_node: str) -> DataNode:
     """Reuse the row for this data node if we have one, else create it."""
     return get_or_create(
         session,

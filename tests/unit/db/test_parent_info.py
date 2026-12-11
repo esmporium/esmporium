@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, select
 
+from esmporium.datasets import InformationSource
 from esmporium.db import (
     PARENT_FACT_COLUMNS,
     DatasetVersionParentInfo,
     ParentFactsChangedWarning,
-    ParentInfoSource,
     ParentResolution,
     ingest_parsed_documents,
     parent_fact_differences,
@@ -159,7 +159,7 @@ def test_ingesting_a_cmip7_document_records_its_parent(engine):
         rows = session.exec(select(DatasetVersionParentInfo)).all()
         assert len(rows) == sum(len(one.versions) for one in ingested)
         for row in rows:
-            assert row.source == ParentInfoSource.SEARCH_METADATA
+            assert row.source == InformationSource.SEARCH_RECORD
             assert row.resolution == ParentResolution.UNRESOLVED
             assert row.parent_experiment == "esm-hist"
             # Provenance: which document said so, not merely which version it is about.
@@ -207,9 +207,7 @@ def test_a_silent_source_does_not_erase_what_we_hold(engine, a_dataset_version):
     """
     with Session(engine) as session:
         version_id = a_dataset_version(session)
-        save_parent_info(
-            session, version_id, A_PARENT, ParentInfoSource.SEARCH_METADATA
-        )
+        save_parent_info(session, version_id, A_PARENT, InformationSource.SEARCH_RECORD)
         session.commit()
 
         partial = ParentInfo(
@@ -223,7 +221,7 @@ def test_a_silent_source_does_not_erase_what_we_hold(engine, a_dataset_version):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             stored = save_parent_info(
-                session, version_id, partial, ParentInfoSource.SEARCH_METADATA
+                session, version_id, partial, InformationSource.SEARCH_RECORD
             )
         session.commit()
 
@@ -237,9 +235,7 @@ def test_a_disagreeing_source_warns_and_keeps_the_newer_value(
     """A real change of parent is kept, and said out loud."""
     with Session(engine) as session:
         version_id = a_dataset_version(session)
-        save_parent_info(
-            session, version_id, A_PARENT, ParentInfoSource.SEARCH_METADATA
-        )
+        save_parent_info(session, version_id, A_PARENT, InformationSource.SEARCH_RECORD)
         session.commit()
 
         moved = ParentInfo(
@@ -252,7 +248,7 @@ def test_a_disagreeing_source_warns_and_keeps_the_newer_value(
         )
         with pytest.warns(ParentFactsChangedWarning, match="esm-piControl"):
             stored = save_parent_info(
-                session, version_id, moved, ParentInfoSource.SEARCH_METADATA
+                session, version_id, moved, InformationSource.SEARCH_RECORD
             )
         session.commit()
 
@@ -268,9 +264,7 @@ def test_two_sources_each_get_their_own_row(engine, a_dataset_version):
     """
     with Session(engine) as session:
         version_id = a_dataset_version(session)
-        save_parent_info(
-            session, version_id, A_PARENT, ParentInfoSource.SEARCH_METADATA
-        )
+        save_parent_info(session, version_id, A_PARENT, InformationSource.SEARCH_RECORD)
         corrected = ParentInfo(
             parent_project="CMIP7",
             parent_activity="CMIP",
@@ -279,15 +273,15 @@ def test_two_sources_each_get_their_own_row(engine, a_dataset_version):
             parent_variant_label="r9i1p1f1",
             parent_time_units="days since 1850-01-01",
         )
-        save_parent_info(session, version_id, corrected, ParentInfoSource.FIX)
+        save_parent_info(session, version_id, corrected, InformationSource.FIX)
         session.commit()
 
         rows = session.exec(
             select(DatasetVersionParentInfo).order_by(DatasetVersionParentInfo.source)
         ).all()
         assert [row.source for row in rows] == [
-            ParentInfoSource.FIX,
-            ParentInfoSource.SEARCH_METADATA,
+            InformationSource.FIX,
+            InformationSource.SEARCH_RECORD,
         ]
         assert {row.parent_variant_label for row in rows} == {"r1i1p1f1", "r9i1p1f1"}
 
@@ -302,7 +296,7 @@ def test_a_record_declaring_no_parent_is_recorded_as_a_root(engine, a_dataset_ve
     with Session(engine) as session:
         version_id = a_dataset_version(session)
         stored = save_parent_info(
-            session, version_id, NO_PARENT, ParentInfoSource.SEARCH_METADATA
+            session, version_id, NO_PARENT, InformationSource.SEARCH_RECORD
         )
         session.commit()
 
@@ -314,7 +308,7 @@ def test_parent_fact_differences_ignores_silence():
     """Only a real disagreement counts, which is what the merge rule rests on."""
     held = DatasetVersionParentInfo(
         dataset_version_id=1,
-        source=ParentInfoSource.SEARCH_METADATA,
+        source=InformationSource.SEARCH_RECORD,
         resolution=ParentResolution.UNRESOLVED,
         **{column: getattr(A_PARENT, column) for column in PARENT_FACT_COLUMNS},
     )

@@ -397,6 +397,37 @@ def _already_done(
     return _looks_present(Path(row.path) if row.path else dest, expected_size)
 
 
+def local_copy_for_file(session: Session, file_id: int) -> Path | None:
+    """
+    Find the downloaded copy of a file, if there is one still on disk
+
+    Parameters
+    ----------
+    session
+        The session to read from
+
+    file_id
+        The [File][esmporium.db.schema.File] to look for
+
+    Returns
+    -------
+    :
+        Where the copy is, or `None` if the file has not been downloaded, or its copy
+        has gone or is not the size the search index published
+    """
+    row = session.exec(select(Download).where(col(Download.file_id) == file_id)).first()
+    if row is None or row.status != DownloadStatus.DONE or row.path is None:
+        return None
+
+    file = session.get(File, file_id)
+    expected_size = file.size if file is not None else None
+    path = Path(row.path)
+    if not _looks_present(path, expected_size):
+        return None
+
+    return path
+
+
 def queue_downloads(
     session: Session, items: Iterable[DownloadPlanItem]
 ) -> tuple[Download, ...]:

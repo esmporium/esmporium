@@ -9,12 +9,11 @@ import warnings
 import pytest
 from sqlmodel import Session, select
 
-from esmporium.datasets import HeaderReadOutcome
+from esmporium.datasets import HeaderReadOutcome, InformationSource
 from esmporium.db import (
     DatasetParentLink,
     DatasetVersionParentInfo,
     HeaderReadCallRecord,
-    ParentInfoSource,
     ParentResolution,
     ParentVersionChoice,
     build_header_facts_provider,
@@ -162,7 +161,7 @@ def test_a_cmip6_chain_is_walked_from_a_header(migrated_engine):
 
         facts = session.exec(select(DatasetVersionParentInfo)).all()
         header_facts = [
-            row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
+            row for row in facts if row.source == InformationSource.GLOBAL_ATTRIBUTES
         ]
         assert header_facts, "no fact came from a header"
 
@@ -258,7 +257,7 @@ def test_a_cmip5_chain_is_walked_from_a_header(migrated_engine):
 
         facts = session.exec(select(DatasetVersionParentInfo)).all()
         header_facts = [
-            row for row in facts if row.source == ParentInfoSource.GLOBAL_ATTRIBUTES
+            row for row in facts if row.source == InformationSource.GLOBAL_ATTRIBUTES
         ]
         assert header_facts
 

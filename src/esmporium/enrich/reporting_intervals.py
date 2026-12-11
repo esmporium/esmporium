@@ -23,6 +23,9 @@ DELTA_BY_REPORTING_INTERVAL: Mapping[str, TimeDelta] = {
     "yr": TimeDelta(1, TimeStep.YEARS),
     "yrPt": TimeDelta(1, TimeStep.YEARS),
     "mon": TimeDelta(1, TimeStep.MONTHS),
+    # Not in the CMIP6 vocabulary, and published for CMIP6 datasets all the same
+    # (34 on the ESGF 1.5 bridge, recorded 2026-11).
+    "month": TimeDelta(1, TimeStep.MONTHS),
     "monC": TimeDelta(1, TimeStep.MONTHS),
     "monClim": TimeDelta(1, TimeStep.MONTHS),
     "monPt": TimeDelta(1, TimeStep.MONTHS),
@@ -70,6 +73,14 @@ CLIMATOLOGY_INTERVALS_BY_PROJECT: Mapping[str, frozenset[str]] = {
     # Checked and CMIP7 doesn't have a climatology frequency, but the 'statistical
     # climatology' as per CF (contiguous) could be caught in processing_id.
     # Decision to make about if we include here or not.
+    # What we hold so far (2026-12-11) is the facet listing only, in
+    # tests/test-data/search/esgf-ng-stac-cmip7-*-facets.json: temporal labels `tclm`
+    # (ch4, co2, n2o, o3, o3ref, pfull, phalf) and `tclmdc` (rlut, rlutcs, rsdt, rsut,
+    # rsutcs), the label being the first `-` token of `processing_id`. The variables
+    # match CMIP6's climatology tables by name, but no `tclm` or `tclmdc` file has been
+    # opened: not its filename, its `climatology` attribute, whether its bounds meet
+    # end to end, nor its `cell_methods`. Read one of each before keying on the label.
+    # Until then the filename and search record give such a dataset a range.
     "CMIP7": frozenset(),
 }
 """

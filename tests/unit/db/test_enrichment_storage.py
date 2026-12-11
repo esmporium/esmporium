@@ -43,7 +43,6 @@ from esmporium.db import (
     File,
     FileMetadataDoc,
     FileTimeRange,
-    ParentInfoSource,
     ParentResolution,
     TimeRangeStatus,
     flushed_id,
@@ -75,7 +74,7 @@ def _a_file(session: Session, version_id: int, filename: str = "tas.nc") -> int:
 def _a_parent_info(session: Session, version_id: int) -> int:
     info = DatasetVersionParentInfo(
         dataset_version_id=version_id,
-        source=ParentInfoSource.GLOBAL_ATTRIBUTES,
+        source=InformationSource.GLOBAL_ATTRIBUTES,
         resolution=ParentResolution.UNRESOLVED,
         parent_experiment="piControl",
         parent_time_units="days since 1850-01-01",

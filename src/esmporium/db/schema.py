@@ -24,6 +24,7 @@ from esmporium.datasets.data_access import (
 from esmporium.datasets.information import (
     Assumption,
     InformationSource,
+    NoRangeReason,
     SourcedTimeRange,
 )
 from esmporium.datasets.time import (
@@ -1761,56 +1762,6 @@ class Download(EsmporiumBase, table=True):
     """
 
 
-class ParentInfoSource(str, Enum):
-    """
-    Where a recorded parent fact came from
-
-    This is the discriminator which lets several answers to the same question coexist.
-    It matters because the sources are not equally trustworthy, and which one to
-    believe differs by project: CMIP6 headers are usually right, CMIP5 headers are
-    known to be unreliable, and a correction we have made by hand should survive a
-    re-ingest that would otherwise overwrite it. Holding one row per source leaves
-    that choice to whoever reads, rather than baking it into whoever wrote.
-    """
-
-    SEARCH_METADATA = "search_metadata"
-    """
-    The search index published it as part of the dataset's own record
-
-    What CMIP7 does, on both APIs. Free: the facts arrive on documents a search was
-    fetching anyway, so recording them costs no extra request.
-    """
-
-    GLOBAL_ATTRIBUTES = "global_attributes"
-    """
-    It was read out of a data file's global attributes
-
-    The only source for CMIP5 and CMIP6, neither of which publishes parent facts in
-    any index. Written by
-    [build_header_facts_provider][esmporium.db.build_header_facts_provider], which
-    fetches a few kilobytes of a file and reads its global attributes, and which
-    records the file it read on
-    [DatasetVersionParentInfo.file_id][esmporium.db.schema.DatasetVersionParentInfo.file_id].
-
-    One row per *simulation's worth* of datasets, in effect: a parent belongs to the
-    run rather than to the variable, so one header read is written against every
-    version it answers for.
-    """
-
-    FIX = "fix"
-    """
-    We supplied it ourselves, because what was published is wrong
-
-    It is the reason this column exists at all: a correction has to be able to outlive
-    every re-ingest of the record it corrects, and every re-read of the header it
-    corrects, which it cannot do if there is only one row to hold both.
-
-    CMIP5 supplies the first customers. `inmcm4` publishes no parent variant label at
-    all and `CMCC-CM` publishes the string `"N/A"` for one, so neither can name the
-    run it branched from however carefully its header is read.
-    """
-
-
 class ParentResolution(str, Enum):
     """
     How far a declared parent has got towards being a dataset we hold
@@ -1942,11 +1893,29 @@ class DatasetVersionParentInfo(EsmporiumBase, table=True):
     version.
     """
 
-    source: ParentInfoSource = Field(sa_type=AutoString)
+    source: InformationSource = Field(sa_type=AutoString)
     """
     Where this answer came from
 
-    See [ParentInfoSource][esmporium.db.schema.ParentInfoSource].
+    One of [PARENT_INFO_TRUST_ORDER][esmporium.datasets.PARENT_INFO_TRUST_ORDER]:
+
+    - [SEARCH_RECORD][esmporium.datasets.InformationSource.SEARCH_RECORD], the
+      dataset's own record in the search index. What CMIP7 publishes, on both APIs, and
+      free: the facts arrive on documents a search was fetching anyway.
+    - [GLOBAL_ATTRIBUTES][esmporium.datasets.InformationSource.GLOBAL_ATTRIBUTES], a
+      data file's global attributes. The only source for CMIP5 and CMIP6, neither of
+      which publishes parent facts in any index. One read answers for a whole
+      simulation, because a parent belongs to the run rather than to the variable, so
+      it is written against every version of that simulation, and
+      [file_id][(c).file_id] names the file that was read.
+    - [FIX][esmporium.datasets.InformationSource.FIX], a correction we supplied because
+      what was published is wrong. CMIP5 supplies the first customers: `inmcm4`
+      publishes no parent variant label at all and `CMCC-CM` publishes the string
+      `"N/A"` for one.
+
+    Holding one row per source is what lets several answers coexist, so that a
+    correction outlives every re-ingest and every re-read of what it corrects, and which
+    one to believe is left to whoever reads.
     """
 
     resolution: ParentResolution = Field(sa_type=AutoString, index=True)
@@ -2045,8 +2014,8 @@ class DatasetVersionParentInfo(EsmporiumBase, table=True):
     ESGF-NG STAC item carries the parent's identity and its time units but neither
     branch time. A value here
     came from a
-    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] or a
-    [FIX][esmporium.db.schema.ParentInfoSource.FIX].
+    [GLOBAL_ATTRIBUTES][esmporium.datasets.InformationSource.GLOBAL_ATTRIBUTES] or a
+    [FIX][esmporium.datasets.InformationSource.FIX].
 
     **Stored exactly as published and never interpreted**, which matters most for
     CMIP5. A CMIP5 header calls this plain `branch_time`, publishes no
@@ -2060,7 +2029,7 @@ class DatasetVersionParentInfo(EsmporiumBase, table=True):
 
     So this column is a record of what a file said, not a usable time. Turning a
     CMIP5 value into one needs per-model knowledge, which is a
-    [FIX][esmporium.db.schema.ParentInfoSource.FIX]'s job rather than a parser's.
+    [FIX][esmporium.datasets.InformationSource.FIX]'s job rather than a parser's.
 
     `None` for a record which declared no parent, and for every row read from a search
     document.
@@ -2093,8 +2062,8 @@ class DatasetVersionParentInfo(EsmporiumBase, table=True):
     answer can be traced back.
 
     `None` when this did not come from a search document, i.e. for a
-    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] or a
-    [FIX][esmporium.db.schema.ParentInfoSource.FIX].
+    [GLOBAL_ATTRIBUTES][esmporium.datasets.InformationSource.GLOBAL_ATTRIBUTES] or a
+    [FIX][esmporium.datasets.InformationSource.FIX].
     """
 
     file_id: int | None = Field(default=None, foreign_key="file.id", index=True)
@@ -2102,7 +2071,7 @@ class DatasetVersionParentInfo(EsmporiumBase, table=True):
     The file whose header this was read out of, when it was read from one
 
     See [File][esmporium.db.schema.File]. Set on every
-    [GLOBAL_ATTRIBUTES][esmporium.db.schema.ParentInfoSource.GLOBAL_ATTRIBUTES] row and
+    [GLOBAL_ATTRIBUTES][esmporium.datasets.InformationSource.GLOBAL_ATTRIBUTES] row and
     `None` on every other source, since a search document is not a file.
 
     **Including on the sibling datasets whose own files were never read.** One header
@@ -2583,6 +2552,41 @@ class FileTimeRange(EsmporiumBase, table=True):
             assumption=sourced.assumption,
         )
 
+    @classmethod
+    def raw_only(
+        cls,
+        *,
+        file_id: int,
+        source: InformationSource,
+        start_raw: str,
+        end_raw: str,
+    ) -> "FileTimeRange":
+        """
+        Initialise from raw values which give no range on any axis
+
+        E.g. a daily filename's stamps, or a `-clim` filename's.
+
+        Parameters
+        ----------
+        file_id
+            The file
+
+        source
+            What was looked at
+
+        start_raw
+            Where the file starts, as published
+
+        end_raw
+            Where the file ends, as published
+
+        Returns
+        -------
+        :
+            Initialised object
+        """
+        return cls(file_id=file_id, source=source, start_raw=start_raw, end_raw=end_raw)
+
     def to_sourced(self) -> SourcedTimeRange | None:
         """
         Get the range this row records, with its source and assumption
@@ -2749,12 +2753,67 @@ class TimeRangeStatus(str, Enum):
     variable's attributes is what moves it on.
     """
 
+    CLIMATOLOGY = "climatology"
+    """
+    The data is labelled a multi-year climatology, so it has no time range to record
+
+    See [NoRangeReason.CLIMATOLOGY][esmporium.datasets.NoRangeReason.CLIMATOLOGY].
+    Terminal.
+    """
+
+    CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS = "climatology_bounds_not_contiguous"
+    """
+    The time variable has climatology bounds whose steps do not meet end to end
+
+    See
+    [NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS][esmporium.datasets.NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS].
+    Terminal.
+    """
+
+    CLIMATOLOGY_BOUNDS_NOT_CHECKED = "climatology_bounds_not_checked"
+    """
+    The time variable has climatology bounds, and whether they meet end to end could not
+    be checked
+
+    See
+    [NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED][esmporium.datasets.NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED].
+    """
+
+    NO_BOUNDS = "no_bounds"
+    """
+    The time variable has no bounds, so where its data starts and ends is not recorded
+
+    See [NoRangeReason.NO_BOUNDS][esmporium.datasets.NoRangeReason.NO_BOUNDS].
+    Terminal for the time values; the filename may still give a range.
+    """
+
     UNREADABLE = "unreadable"
     """
     The source has a value where the range should be, and it is not one we read
 
     Recorded so that it is not retried for ever; the source is worth a look by hand.
     """
+
+
+TIME_RANGE_STATUS_BY_NO_RANGE_REASON: dict[NoRangeReason, TimeRangeStatus] = {
+    NoRangeReason.FINER_THAN_A_MONTH: TimeRangeStatus.NEEDS_A_CALENDAR,
+    NoRangeReason.CLIMATOLOGY: TimeRangeStatus.CLIMATOLOGY,
+    NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS: (
+        TimeRangeStatus.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS
+    ),
+    NoRangeReason.CLIMATOLOGY_BOUNDS_NOT_CHECKED: (
+        TimeRangeStatus.CLIMATOLOGY_BOUNDS_NOT_CHECKED
+    ),
+    NoRangeReason.NO_BOUNDS: TimeRangeStatus.NO_BOUNDS,
+    NoRangeReason.UNREADABLE: TimeRangeStatus.UNREADABLE,
+}
+"""
+The status recorded for a version when a source gives no range, by why it gave none
+
+A source written to the day or finer gives no range only because a calendar-free count
+cannot hold one, so it reads as
+[NEEDS_A_CALENDAR][(m).TimeRangeStatus.NEEDS_A_CALENDAR]: what unblocks it.
+"""
 
 
 VERSION_TIME_RANGE_IDENTITY_INDEX = "datasetversiontimerange_identity_idx"
@@ -2958,6 +3017,57 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
             raw_doc_id=raw_doc_id,
         )
 
+    @classmethod
+    def without_range(
+        cls,
+        *,
+        dataset_version_id: int,
+        source: InformationSource,
+        status: TimeRangeStatus,
+        raw_doc_id: int | None = None,
+    ) -> "DatasetVersionTimeRange":
+        """
+        Initialise a row which records why a source gave no range
+
+        Parameters
+        ----------
+        dataset_version_id
+            The version
+
+        source
+            What was looked at
+
+        status
+            Why there is no range. Anything but
+            [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED].
+
+        raw_doc_id
+            The search document that was looked at, for a search record
+
+        Returns
+        -------
+        :
+            Initialised object
+
+        Raises
+        ------
+        ValueError
+            `status` is [RECORDED][esmporium.db.schema.TimeRangeStatus.RECORDED]
+        """
+        if status == TimeRangeStatus.RECORDED:
+            msg = (
+                "A row without a range cannot be RECORDED; use `from_sourced` for a "
+                "range."
+            )
+            raise ValueError(msg)
+
+        return cls(
+            dataset_version_id=dataset_version_id,
+            source=source,
+            status=status,
+            raw_doc_id=raw_doc_id,
+        )
+
     def to_sourced(self) -> SourcedTimeRange | None:
         """
         Get the range this row records, with its source and assumption
@@ -2978,6 +3088,17 @@ class DatasetVersionTimeRange(EsmporiumBase, table=True):
             InformationSource(self.source),
             Assumption(self.assumption) if self.assumption is not None else None,
         )
+
+
+BRANCH_POINT_IDENTITY_INDEX = "datasetversionbranchpoint_identity_idx"
+"""
+Name of the unique index that enforces
+[DatasetVersionBranchPoint][esmporium.db.schema.DatasetVersionBranchPoint] identity
+
+Chosen by hand, as
+[VERSION_TIME_RANGE_IDENTITY_INDEX][esmporium.db.schema.VERSION_TIME_RANGE_IDENTITY_INDEX]
+is, because the index holds an expression.
+"""
 
 
 class DatasetVersionBranchPoint(EsmporiumBase, table=True):
@@ -3003,22 +3124,37 @@ class DatasetVersionBranchPoint(EsmporiumBase, table=True):
     The axis and range rows each end was placed with are recorded, so that when a more
     trusted one is written the branch points it makes stale can be found and derived
     again.
+
+    One row per published branch point per pair of axes, because a version's range can
+    be recorded on more than one axis (a count of months, and the dates its time bounds
+    give), and [Covers][esmporium.requirements.Covers] needs each end on the axis of the
+    range it is comparing with.
     """
 
     # See the note on `Dataset.model_config`.
     model_config = {"validate_assignment": True}
 
+    # `in_child_units` is NULL when the child's end is not placed (CMIP5), and SQLite
+    # treats NULLs as distinct in a plain UNIQUE. Hence `coalesce`, as
+    # `DatasetVersionTimeRange`'s identity index does, and hence an index.
+    __table_args__ = (
+        Index(
+            BRANCH_POINT_IDENTITY_INDEX,
+            "parent_info_id",
+            "in_parent_units",
+            text("coalesce(in_child_units, '')"),
+            unique=True,
+        ),
+    )
+
     id: int | None = Field(default=None, primary_key=True)
     """Surrogate key; assigned by the database"""
 
-    parent_info_id: int = Field(
-        foreign_key="datasetversionparentinfo.id", unique=True, index=True
-    )
+    parent_info_id: int = Field(foreign_key="datasetversionparentinfo.id", index=True)
     """
     The published branch point this was derived from
 
     See [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo].
-    Unique in this table: one published branch point, one derived one.
     """
 
     child_dataset_version_id: int = Field(foreign_key="datasetversion.id", index=True)
