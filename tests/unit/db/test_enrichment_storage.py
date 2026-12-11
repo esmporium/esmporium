@@ -1,7 +1,7 @@
 """
 The tables enrichment records what it finds in
 
-Nothing writes these yet, so what is tested is the shape: which rows count as the same
+What is tested here is the shape: which rows count as the same
 row, which columns may be empty, and that a value type survives being written and read
 back.
 """

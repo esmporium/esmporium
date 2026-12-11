@@ -2271,9 +2271,8 @@ class FileMetadataDoc(EsmporiumBase, table=True):
     """
     Everything one read of a file's header found
 
-    One row per [File][esmporium.db.schema.File] whose bytes we have read. Kept whole,
-    for the reason [DatasetRawDoc][esmporium.db.schema.DatasetRawDoc] keeps whole search
-    records: getting the bytes is the expensive part, so nothing they said is lost to
+    One row per [File][esmporium.db.schema.File] whose bytes we have read. Kept whole
+    because getting the bytes is the expensive part, so nothing they said is lost to
     our column choices, and a parser we get wrong can be run again without a data node.
 
     Mirrors [FileHeader][esmporium.headers.FileHeader], except for its time bounds,
