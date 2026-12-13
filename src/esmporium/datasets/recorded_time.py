@@ -15,7 +15,7 @@ Here rather than beside the tables because
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -25,7 +25,14 @@ from esmporium.datasets.information import (
     NoRangeReason,
     time_range_trust_rank,
 )
-from esmporium.datasets.time import BranchPoint, TimeAxis, TimeRange
+from esmporium.datasets.time import (
+    MONTHS_PER_YEAR,
+    BranchPoint,
+    TimeAxis,
+    TimeDelta,
+    TimeRange,
+    TimeStep,
+)
 
 
 class TimeRangeStatus(str, Enum):
@@ -218,33 +225,101 @@ class TimeRangeRecord:
                 self.status, has_range=self.range is not None
             )
 
-    @property
-    def can_answer(self) -> bool:
+    def can_answer(self, wanted: Collection[TimeDelta]) -> bool:
         """
-        Whether a coverage check can be judged on this record
+        Whether a coverage check asking for these lengths can be judged on this record
+
+        Parameters
+        ----------
+        wanted
+            The lengths the check will place on the record's axis, i.e. its overlap
+            and its padding
 
         Returns
         -------
         :
-            `True` if it holds a range and knows whether the files fill it
+            `True` if it holds a range, knows whether the files fill it, and its axis
+            [fits][(m).fits_on] every length in `wanted`
 
             A record which cannot see files (a search record) cannot say there is no
             gap, and treating an unknown gap as no gap is how a missing decade is
             reported as covered.
         """
-        return self.range is not None and self.is_contiguous is not None
+        if self.range is None or self.is_contiguous is None:
+            return False
+
+        axis = self.range.axis
+        return all(fits_on(length, axis) for length in wanted)
 
 
-def preferred_time_range(records: Iterable[TimeRangeRecord]) -> TimeRangeRecord | None:
+def fits_on(length: TimeDelta, axis: TimeAxis) -> bool:
+    """
+    Determine whether an axis has a position a length away from any of its positions
+
+    Parameters
+    ----------
+    length
+        The length, e.g. a coverage check's padding
+
+    axis
+        The axis to place it on
+
+    Returns
+    -------
+    :
+        `True` if it fits as the axis stands
+
+        A dated axis fits any length, given its calendar. A natural axis fits a whole
+        number of its own steps: a count of months fits months and years, a count of
+        years fits years and any number of months which makes whole years, and
+        nothing finer than a month fits either.
+
+    Examples
+    --------
+    >>> from esmporium.datasets import TimeUnits
+    >>> yearly = TimeAxis(TimeUnits(TimeStep.YEARS))
+    >>> fits_on(TimeDelta(24, TimeStep.MONTHS), yearly)
+    True
+    >>> fits_on(TimeDelta(6, TimeStep.MONTHS), yearly)
+    False
+    >>> monthly = TimeAxis(TimeUnits(TimeStep.MONTHS))
+    >>> fits_on(TimeDelta(6, TimeStep.MONTHS), monthly)
+    True
+    >>> fits_on(TimeDelta(15, TimeStep.DAYS), monthly)
+    False
+    """
+    if not axis.units.is_natural:
+        return True
+
+    if not length.step.is_calendar_free:
+        return False
+
+    if axis.units.step is TimeStep.MONTHS:
+        return True
+
+    if axis.units.step is TimeStep.YEARS:
+        months = (
+            length.count * MONTHS_PER_YEAR
+            if length.step is TimeStep.YEARS
+            else length.count
+        )
+        return months % MONTHS_PER_YEAR == 0
+
+    return False
+
+
+def preferred_time_range(
+    records: Iterable[TimeRangeRecord], *, wanted: Collection[TimeDelta]
+) -> TimeRangeRecord | None:
     """
     Choose which of a version's records answers a coverage check
 
-    1. Only records which [can answer][(m).TimeRangeRecord.can_answer]: a range, and
-       whether the files fill it. A search record never can.
+    1. Only records which [can answer][(m).TimeRangeRecord.can_answer] the lengths
+       `wanted`: a range, whether the files fill it, and an axis every length fits
+       on. A search record never can, and a count of years cannot answer six months.
     2. A range on a natural axis (a count of months or years) before one on a dated
-       axis. A coverage requirement is stated in years or months, which a natural axis
-       answers with no calendar arithmetic, and branch points are always derived on
-       the natural axes wherever both runs have one.
+       axis, because a natural axis answers with no calendar arithmetic, and branch
+       points are always derived on the natural axes wherever both runs have one.
     3. Then the most trusted source, by
        [TIME_RANGE_TRUST_ORDER][esmporium.datasets.TIME_RANGE_TRUST_ORDER]: a fix,
        then the time bounds, then the filenames.
@@ -254,6 +329,12 @@ def preferred_time_range(records: Iterable[TimeRangeRecord]) -> TimeRangeRecord 
     records
         Everything recorded about one version's range
 
+    wanted
+        The lengths the check will place, i.e. its overlap and padding
+
+        Always given, empty included: which record answers depends on what is asked
+        of it.
+
     Returns
     -------
     :
@@ -262,20 +343,19 @@ def preferred_time_range(records: Iterable[TimeRangeRecord]) -> TimeRangeRecord 
     usable = [
         (record, record.range)
         for record in records
-        if record.can_answer and record.range is not None
+        if record.can_answer(wanted) and record.range is not None
     ]
     if not usable:
         return None
 
     # TODO future: coverage requirements are stated in years or months only
-    # (`Covers._unsupported_spans` refuses anything finer as a `MissingFeature`), and a
-    # natural axis answers those without a calendar, so a natural row is always chosen
-    # when one exists. The data itself may be daily or sub-daily: it is judged on the
-    # natural, whole-month range widened from its time bounds. Stating a requirement in
-    # days or hours is a future option, and is where the dated rows (and the dated
-    # branch points derived beside them) start to matter: they are already stored, and
-    # choosing between them needs to know what the requirement asks for, i.e. a
-    # `wanted` step passed in here.
+    # (`Covers._unsupported_spans` refuses anything finer as a `MissingFeature`). The
+    # data itself may be daily or sub-daily: it is judged on the natural, whole-month
+    # range widened from its time bounds, or on its dated range where a length does
+    # not fit the natural one. Stating a requirement in days is a future option; a
+    # length in days fits no natural axis, so `wanted` already sends it to the dated
+    # rows, and what is left is lifting that refusal (and the calendar decision noted
+    # on `covers._lengths_cross`).
     chosen, _ = min(
         usable,
         key=lambda pair: (

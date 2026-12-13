@@ -11,6 +11,7 @@ from esmporium.datasets import (
     InformationSource,
     NoRangeOnARecordedRowError,
     TimeAxis,
+    TimeDelta,
     TimePoint,
     TimeRange,
     TimeRangeRecord,
@@ -22,6 +23,8 @@ from esmporium.datasets import (
 )
 
 MONTHS = TimeAxis(TimeUnits(TimeStep.MONTHS))
+YEARS = TimeAxis(TimeUnits(TimeStep.YEARS))
+SIX_MONTHS = TimeDelta(6, TimeStep.MONTHS)
 NOLEAP_1850 = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "noleap")
 
 
@@ -45,7 +48,7 @@ def test_the_most_trusted_source_answers():
     filename = recorded(InformationSource.FILENAME)
     values = recorded(InformationSource.VARIABLE_VALUES)
 
-    assert preferred_time_range([filename, values]) == values
+    assert preferred_time_range([filename, values], wanted=()) == values
 
 
 def test_a_natural_range_answers_before_a_more_trusted_dated_one():
@@ -54,20 +57,20 @@ def test_a_natural_range_answers_before_a_more_trusted_dated_one():
     dated = recorded(InformationSource.VARIABLE_VALUES, NOLEAP_1850)
     natural = recorded(InformationSource.FILENAME)
 
-    assert preferred_time_range([dated, natural]) == natural
+    assert preferred_time_range([dated, natural], wanted=()) == natural
 
 
 def test_a_dated_range_answers_when_it_is_all_there_is():
     dated = recorded(InformationSource.VARIABLE_VALUES, NOLEAP_1850)
 
-    assert preferred_time_range([dated]) == dated
+    assert preferred_time_range([dated], wanted=()) == dated
 
 
 def test_a_search_record_never_answers():
     # It cannot see the files, so it cannot say there is no gap between them.
     assert (
         preferred_time_range(
-            [recorded(InformationSource.SEARCH_RECORD, contiguous=None)]
+            [recorded(InformationSource.SEARCH_RECORD, contiguous=None)], wanted=()
         )
         is None
     )
@@ -78,7 +81,37 @@ def test_a_record_of_no_range_never_answers():
         source=InformationSource.FILENAME, status=TimeRangeStatus.NEEDS_A_CALENDAR
     )
 
-    assert preferred_time_range([nothing]) is None
+    assert preferred_time_range([nothing], wanted=()) is None
+
+
+def test_a_count_of_years_cannot_answer_six_months():
+    """
+    Which row answers depends on what is asked of it
+
+    The yearly case which used to go round in a circle: six months is not a position
+    on a count of years, so the dated range off the time bounds answers instead.
+    """
+    yearly = recorded(InformationSource.VARIABLE_VALUES, YEARS)
+    dated = recorded(InformationSource.VARIABLE_VALUES, NOLEAP_1850)
+
+    assert preferred_time_range([yearly, dated], wanted=[SIX_MONTHS]) == dated
+    assert preferred_time_range([yearly], wanted=[SIX_MONTHS]) is None
+
+
+def test_a_count_of_years_answers_whole_years_of_months():
+    yearly = recorded(InformationSource.FILENAME, YEARS)
+
+    assert (
+        preferred_time_range([yearly], wanted=[TimeDelta(24, TimeStep.MONTHS)])
+        == yearly
+    )
+
+
+def test_a_count_of_months_answers_years_and_months():
+    monthly = recorded(InformationSource.FILENAME)
+    wanted = [SIX_MONTHS, TimeDelta(20, TimeStep.YEARS)]
+
+    assert preferred_time_range([monthly], wanted=wanted) == monthly
 
 
 @pytest.mark.parametrize(

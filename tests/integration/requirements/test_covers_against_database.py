@@ -35,18 +35,25 @@ from esmporium.datasets import (
     AccessService,
     ContainerFormat,
     InformationSource,
+    TimeAxis,
     TimeDelta,
     TimeStep,
+    TimeUnits,
 )
 from esmporium.db import (
     DataAccess,
     DatabaseCatalogue,
     DataNode,
     Dataset,
+    DatasetParentLink,
     DatasetVersion,
+    DatasetVersionParentInfo,
+    DatasetVersionTimeAxis,
     Download,
     DownloadStatus,
     File,
+    ParentResolution,
+    ParentVersionChoice,
     build_header_facts_provider,
     enrich_datasets,
     find_parents,
@@ -404,3 +411,118 @@ def test_the_database_and_the_in_memory_catalogue_agree(stored, control_file):
     assert [each.notes for each in from_memory.satisfied.values()] == [
         each.notes for each in from_the_database.satisfied.values()
     ]
+
+
+def store_yearly(session: Session, experiment: str, filename: str) -> int:
+    """
+    Store a yearly version with one file, and the time axis a header read records
+
+    The axis is stored as a header read would have recorded it, which is what the
+    loop this guards against turned on: the solve asked for the calendar, got it, and
+    could still place nothing.
+    """
+    dataset = Dataset(
+        id_project_specific=f"CMIP6.AS-RCEC.TaiESM1.{experiment}.r1i1p1f1.Eyr.cVeg.gn",
+        experiment=experiment,
+        **{
+            **FACETS,
+            "variable": "cVeg",
+            "reporting_interval": "yr",
+            "processing_id": "Eyr",
+        },
+    )
+    session.add(dataset)
+    session.flush()
+    version = DatasetVersion(
+        dataset_id=flushed_id(dataset),
+        version="20200310",
+        is_latest=True,
+        retracted=False,
+    )
+    session.add(version)
+    session.flush()
+    session.add(File(dataset_version_id=flushed_id(version), filename=filename, size=1))
+    session.add(
+        DatasetVersionTimeAxis.from_time_axis(
+            TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "noleap"),
+            dataset_version_id=flushed_id(version),
+            source=InformationSource.VARIABLE_ATTRIBUTES,
+        )
+    )
+    session.flush()
+
+    return flushed_id(version)
+
+
+def test_months_of_padding_on_yearly_data_asks_for_something_new_each_time(migrated):
+    """
+    The solve and the enricher cannot go round in a circle on yearly data
+
+    Six months does not fit on a count of years. Before `wanted`, the solve asked for
+    the calendar, which was recorded already, so the enricher planned nothing and the
+    next solve asked for it again, for ever. Now the second solve asks for the time
+    bounds, which give a dated range, and the enricher has them to read.
+    """
+    with Session(migrated) as session:
+        child = store_yearly(
+            session, "1pctCO2", "cVeg_Eyr_TaiESM1_1pctCO2_r1i1p1f1_gn_1850-1999.nc"
+        )
+        control = store_yearly(
+            session, "piControl", "cVeg_Eyr_TaiESM1_piControl_r1i1p1f1_gn_1850-2349.nc"
+        )
+        info = DatasetVersionParentInfo(
+            dataset_version_id=child,
+            source=InformationSource.GLOBAL_ATTRIBUTES,
+            resolution=ParentResolution.RESOLVED,
+            parent_time_units="days since 1850-01-01",
+            branch_time_in_parent=36500.0,
+            branch_time_in_child=0.0,
+        )
+        session.add(info)
+        session.flush()
+        session.add(
+            DatasetParentLink(
+                parent_info_id=flushed_id(info),
+                child_dataset_version_id=child,
+                parent_dataset_id=session.get(DatasetVersion, control).dataset_id,
+                parent_dataset_version_id=control,
+                version_choice=ParentVersionChoice.ONLY_VERSION,
+            )
+        )
+        session.commit()
+
+    six_months_before = requirement(
+        name="yearly-six-months",
+        tree=leaf(Query(experiment="1pctCO2", variable="cVeg"), "veg")
+        .with_lineage(Ancestors(until=Query(experiment="piControl"), role="control"))
+        .with_constraints(
+            Covers(
+                role="control",
+                mode="containment",
+                pad=(TimeDelta(6, TimeStep.MONTHS), TimeDelta(0, TimeStep.YEARS)),
+            )
+        ),
+        group_by=("model", "variant_label"),
+    )
+    catalogue = DatabaseCatalogue(migrated)
+
+    first = solve(six_months_before, catalogue)
+    with Session(migrated) as session:
+        enrich_datasets(
+            session, first.enrichment_inputs, client=refusing(), record_health=False
+        )
+    second = solve(six_months_before, catalogue)
+
+    assert {each.missing for each in first.enrichment_inputs} == {
+        MissingTimeFact.TIME_RANGE
+    }
+    assert set(second.enrichment_inputs) == {
+        EnrichmentInput(child, MissingTimeFact.TIME_BOUNDS),
+        EnrichmentInput(control, MissingTimeFact.TIME_BOUNDS),
+    }
+    with Session(migrated) as session:
+        planned = plan_enrichment(session, sources_for(second.enrichment_inputs, None))
+    assert planned == {
+        child: frozenset({InformationSource.VARIABLE_VALUES}),
+        control: frozenset({InformationSource.VARIABLE_VALUES}),
+    }

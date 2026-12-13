@@ -526,18 +526,92 @@ def test_a_requirement_in_years_against_a_monthly_axis(dataset):
     assert isinstance(containment(pad=years(21)).evaluate(view, catalogue), Fail)
 
 
-def test_months_of_padding_against_a_yearly_axis_needs_a_finer_axis(worked_example):
-    # Six months is not a position on a yearly axis, and it is not a limit of the
-    # requirement either: a header read puts the data on a dated axis, where it is.
-    view, catalogue = worked_example
+SIX_MONTHS_BEFORE = (TimeDelta(6, TimeStep.MONTHS), TimeDelta(0, YEARS))
+"""Padding which does not fit on a count of years"""
 
-    outcome = containment(
-        pad=(TimeDelta(6, TimeStep.MONTHS), TimeDelta(0, YEARS))
-    ).evaluate(view, catalogue)
+DAYS_PER_NOLEAP_YEAR = 365
+
+
+def yearly_pair(dataset, *, with_dates: bool):
+    """
+    Get a yearly child and control, read off filenames, and their dated ranges too
+
+    The child runs 150 years and branched 100 years into a 300-year control. With
+    `with_dates`, both also carry the dated range their time bounds would give, on a
+    `noleap` axis, and the branch point is placed on those axes as well.
+    """
+    child = dataset(1, reporting_interval="yr")
+    control = dataset(2, experiment="piControl", reporting_interval="yr")
+    by_years = {
+        1: recorded_range(0, 150, YEARLY_AXIS, source=InformationSource.FILENAME),
+        2: recorded_range(0, 300, YEARLY_AXIS, source=InformationSource.FILENAME),
+    }
+    points = [branched_at(100, YEARLY_AXIS)]
+    by_days = {}
+    if with_dates:
+        by_days = {
+            1: recorded_range(0, 150 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+            2: recorded_range(0, 300 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+        }
+        points.append(
+            BranchPoint(
+                in_parent=TimePoint(100 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+                in_child=TimePoint(0, NOLEAP_SINCE_1850),
+            )
+        )
+
+    catalogue = InMemoryCatalogue(
+        entries=(child, control),
+        parents={1: 2, 2: None},
+        time_ranges={
+            entry_id: (by_years[entry_id], *([by_days[entry_id]] if by_days else []))
+            for entry_id in (1, 2)
+        },
+        branch_points={1: tuple(points)},
+    )
+
+    return lineage_view(catalogue, child, control), catalogue
+
+
+def test_months_of_padding_on_yearly_data_asks_for_the_time_bounds(dataset):
+    """
+    Six months is not a position on a count of years, so the dated ranges answer
+
+    This used to ask for the calendar, which a header read records without giving a
+    range on any axis it fits, so the solve asked again for ever. A dated range comes
+    off the time bounds, so that is what is asked for, for both runs: the whole chain
+    is judged on one kind of axis.
+    """
+    view, catalogue = yearly_pair(dataset, with_dates=False)
+
+    outcome = containment(pad=SIX_MONTHS_BEFORE).evaluate(view, catalogue)
 
     assert isinstance(outcome, NeedsEnrichment)
     assert outcome.inputs == (
-        EnrichmentInput(dataset_version_id=2, missing=MissingTimeFact.CALENDAR),
+        EnrichmentInput(1, MissingTimeFact.TIME_BOUNDS),
+        EnrichmentInput(2, MissingTimeFact.TIME_BOUNDS),
+    )
+    assert "6 months does not fit on the count of steps #1 and #2" in outcome.message
+
+
+@pytest.mark.usefixtures("needs_cftime")
+def test_months_of_padding_on_yearly_data_is_judged_on_the_dated_axes(dataset):
+    view, catalogue = yearly_pair(dataset, with_dates=True)
+
+    assert containment(pad=SIX_MONTHS_BEFORE).evaluate(view, catalogue) == Pass()
+
+
+def test_whole_years_on_yearly_data_are_judged_on_the_count_of_years(dataset):
+    # No dated range is needed, so none is asked for: the common case is unchanged.
+    view, catalogue = yearly_pair(dataset, with_dates=False)
+
+    assert containment(pad=(TimeDelta(1, YEARS), TimeDelta(0, YEARS))).evaluate(
+        view, catalogue
+    ) == Pass(
+        "tas: The ranges of #1 and #2 come from filenames only, which assume each "
+        "file's last step is one reporting interval long; enrich them with "
+        "`sources={InformationSource.VARIABLE_VALUES}` to check against the time "
+        "bounds."
     )
 
 
@@ -789,7 +863,29 @@ def test_a_branch_point_on_a_different_axis_to_its_parent_fails(dataset):
     assert "have to be the same axis" in outcome.message
 
 
-def test_a_child_and_parent_at_different_frequencies_is_not_supported_yet(dataset):
+def test_a_child_and_parent_at_different_frequencies_need_their_dated_ranges(dataset):
+    # A count of months and a count of years cannot be lined up, so both runs are
+    # judged on the dates their time bounds give.
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 1800, MONTHLY_AXIS, source=InformationSource.FILENAME),
+        control=recorded_range(0, 250, YEARLY_AXIS, source=InformationSource.FILENAME),
+        branch=100,
+        child_axis=MONTHLY_AXIS,
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, NeedsEnrichment)
+    assert {each.missing for each in outcome.inputs} == {MissingTimeFact.TIME_BOUNDS}
+    assert "the datasets count time in different steps" in outcome.message
+
+
+def test_a_dated_range_missing_after_the_bounds_were_read_is_a_missing_feature(
+    dataset,
+):
+    # Reading the bounds always gives a dated range beside the natural one, so a
+    # version whose bounds were read and which has none is not one to read again.
     child, control, catalogue = child_and_control(
         dataset,
         child=recorded_range(0, 1800, MONTHLY_AXIS),
@@ -801,7 +897,9 @@ def test_a_child_and_parent_at_different_frequencies_is_not_supported_yet(datase
     outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, MissingFeature)
-    assert "github.com/esmporium/esmporium/issues" in outcome.message
+    assert "#1 and #2 have no dated range although the time bounds were read" in (
+        outcome.message
+    )
 
 
 @pytest.mark.parametrize("gapped", ["child", "control"])
@@ -1271,16 +1369,17 @@ def test_a_child_and_parent_in_different_calendars_is_not_supported_yet(dataset)
     assert "is in calendar 'noleap' and #2 in '360_day'" in outcome.message
 
 
-def test_a_natural_child_and_a_dated_parent_is_not_supported_yet(dataset):
+def test_a_chain_with_a_member_counted_from_a_date_is_judged_on_dates(dataset):
     """
-    Both count months, one as a plain ordinal and one from a date
+    A count of months is never lined up with a date
 
-    The message says that, rather than that one of them has no calendar.
+    The control has only a dated range, so the child is asked for its dated range
+    too, and the message says why.
     """
     dated_months = TimeAxis(TimeUnits(TimeStep.MONTHS, "1850-01-01"), "noleap")
     child, control, catalogue = branched_pair(
         dataset,
-        child=recorded_range(0, 1200, MONTHLY_AXIS),
+        child=recorded_range(0, 1200, MONTHLY_AXIS, source=InformationSource.FILENAME),
         control=recorded_range(0, 12_000, dated_months),
         point=BranchPoint(
             in_parent=TimePoint(1200, dated_months),
@@ -1290,9 +1389,9 @@ def test_a_natural_child_and_a_dated_parent_is_not_supported_yet(dataset):
 
     outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
-    assert isinstance(outcome, MissingFeature)
-    assert "#1 counts months as a plain ordinal" in outcome.message
-    assert "calendar None" not in outcome.message
+    assert isinstance(outcome, NeedsEnrichment)
+    assert outcome.inputs == (EnrichmentInput(1, MissingTimeFact.TIME_BOUNDS),)
+    assert "#2 has no range counted in months or years" in outcome.message
 
 
 # ------------------------------------------------------------------- along a chain

@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from esmporium.datasets import (
-    MONTHS_PER_YEAR,
     NO_SPAN_STATUSES,
     Assumption,
     BranchTimeInChild,
@@ -48,6 +47,7 @@ from esmporium.datasets import (
     UnknownProjectTimeAxisError,
     branch_point_on,
     branch_time_in_child_convention,
+    fits_on,
     has_no_time_axis,
     preferred_time_range,
     projects_with_a_known_time_axis_vocabulary,
@@ -660,11 +660,10 @@ class Covers(BaseModel):
         """
         Get the range which answers for every dataset involved, or say why one does not
 
-        Which recorded range answers is
-        [preferred_time_range][esmporium.datasets.preferred_time_range]'s choice: a
-        range on a natural axis first, and the most trusted source among those. Where
-        none answers, *why* decides what to say, because asking the enricher for what
-        it has already recorded would go round in a circle:
+        Two passes. The first asks whether each dataset has any range a check could be
+        judged on at all, and where one has none, *why* decides what to say, because
+        asking the enricher for what it has already recorded would go round in a
+        circle:
 
         - a status saying the data has no span (`fx`, a climatology): `Fail`;
         - its time bounds were read and gave nothing usable: `MissingFeature`;
@@ -672,6 +671,16 @@ class Covers(BaseModel):
           `NeedsEnrichment` for [TIME_BOUNDS][esmporium.requirements.MissingTimeFact];
         - nothing, or only its search record, was read:
           `NeedsEnrichment` for [TIME_RANGE][esmporium.requirements.MissingTimeFact].
+
+        The second chooses **one kind of axis for the whole chain**, because a count of
+        months cannot be lined up with a date. Natural axes when every dataset has a
+        natural range which every length this check states
+        [fits on][esmporium.datasets.fits_on], all counting in the same step, which is
+        the usual case and needs no calendar arithmetic. Otherwise dated axes, for
+        every dataset: six months on yearly data, say, or a monthly run against a
+        yearly control. A dated range comes only from the time bounds, so a dataset
+        without one is `NeedsEnrichment` for `TIME_BOUNDS`, or `MissingFeature` if its
+        bounds were read and gave none.
 
         Parameters
         ----------
@@ -685,25 +694,18 @@ class Covers(BaseModel):
         Returns
         -------
         :
-            One range per dataset, in the order they were given, or the worst of the
-            outcomes above, naming every dataset it applies to
+            One range per dataset, in the order they were given and all on the same
+            kind of axis, or the worst of the outcomes above, naming every dataset it
+            applies to
         """
-        held: list[_Held] = []
+        records_of = [entry.recorded_time_ranges() for entry in involved]
         no_span: list[tuple[CatalogueEntry, str]] = []
         bounds_gave_nothing: list[tuple[CatalogueEntry, str]] = []
         needs_bounds: list[CatalogueEntry] = []
         unrecorded: list[CatalogueEntry] = []
-        for entry in involved:
-            records = entry.recorded_time_ranges()
-            chosen = preferred_time_range(records)
-            if chosen is not None and chosen.range is not None:
-                held.append(
-                    _Held(
-                        range=chosen.range,
-                        is_contiguous=bool(chosen.is_contiguous),
-                        record=chosen,
-                    )
-                )
+        for entry, records in zip(involved, records_of, strict=True):
+            # With no lengths, any range which could be judged at all.
+            if preferred_time_range(records, wanted=()) is not None:
                 continue
 
             terminal = sorted(
@@ -793,7 +795,92 @@ class Covers(BaseModel):
                 inputs=tuple(each for outcome in needed for each in outcome.inputs),
             )
 
-        return tuple(held)
+        return self._on_one_kind_of_axis(involved, records_of, subject)
+
+    def _on_one_kind_of_axis(
+        self,
+        involved: Sequence[CatalogueEntry],
+        records_of: Sequence[Sequence[TimeRangeRecord]],
+        subject: str,
+    ) -> tuple[_Held, ...] | MissingFeature | NeedsEnrichment:
+        """
+        Choose every dataset's range on natural axes if they answer, dated ones if not
+
+        See [_ranges][(c).Covers._ranges] for the rule. Called once every dataset has
+        some range a check could be judged on.
+
+        Parameters
+        ----------
+        involved
+            The datasets this check reads
+
+        records_of
+            Everything recorded about each one's range, in the same order
+
+        subject
+            Role path being judged, used in the message
+
+        Returns
+        -------
+        :
+            One range per dataset, all natural or all dated, or why the dated ones
+            cannot be had
+        """
+        wanted = self._thresholds()
+        natural = [
+            preferred_time_range(
+                [each for each in records if _is_natural(each)], wanted=wanted
+            )
+            for records in records_of
+        ]
+        chosen_natural = [each for each in natural if each is not None]
+        steps = {
+            each.range.axis.units.step
+            for each in chosen_natural
+            if each.range is not None
+        }
+        if len(chosen_natural) == len(involved) and len(steps) == 1:
+            return tuple(_held(each) for each in chosen_natural)
+
+        dated = [
+            preferred_time_range(
+                [each for each in records if not _is_natural(each)], wanted=wanted
+            )
+            for records in records_of
+        ]
+        if all(each is not None for each in dated):
+            return tuple(_held(each) for each in dated if each is not None)
+
+        why = _why_dated(involved, records_of, natural, wanted)
+        missing = [
+            (entry, records)
+            for entry, records, each in zip(involved, records_of, dated, strict=True)
+            if each is None
+        ]
+        read = sorted(
+            (entry for entry, records in missing if _bounds_were_read(records)),
+            key=lambda entry: entry.id,
+        )
+        if read:
+            listed = readable_list([f"#{entry.id}" for entry in read], quote=False)
+            return MissingFeature(
+                f"{subject}: this has to be judged on dated axes, because {why}, and "
+                f"{listed} {'has' if len(read) == 1 else 'have'} no dated range "
+                "although the time bounds were read. Please say you wanted it at "
+                f"{ISSUE_TRACKER_URL}, quoting the datasets."
+            )
+
+        unread = sorted((entry for entry, _ in missing), key=lambda entry: entry.id)
+        listed = readable_list([f"#{entry.id}" for entry in unread], quote=False)
+        return _needs(
+            subject,
+            f"this has to be judged on dated axes, because {why}, and nothing has "
+            f"recorded {listed} on one",
+            "the first and last time bounds of each file give a dated range, for a "
+            "few requests per file",
+            unread,
+            MissingTimeFact.TIME_BOUNDS,
+        )
 
     def _align(
         self,
@@ -1143,6 +1230,102 @@ class Covers(BaseModel):
             )
 
         return f"{subject}: {'; and '.join(parts)}"
+
+
+def _why_dated(
+    involved: Sequence[CatalogueEntry],
+    records_of: Sequence[Sequence[TimeRangeRecord]],
+    natural: Sequence[TimeRangeRecord | None],
+    wanted: Sequence[TimeDelta],
+) -> str:
+    """
+    Say why a chain could not be judged on natural axes
+
+    Parameters
+    ----------
+    involved
+        The datasets the check reads
+
+    records_of
+        Everything recorded about each one's range
+
+    natural
+        The natural range chosen for each, `None` where none fits `wanted`
+
+    wanted
+        The lengths the check states
+
+    Returns
+    -------
+    :
+        The reason, as a clause, naming the datasets it is about
+    """
+    no_natural = [
+        f"#{entry.id}"
+        for entry, records in zip(involved, records_of, strict=True)
+        if not any(_is_natural(each) and each.can_answer(()) for each in records)
+    ]
+    if no_natural:
+        one = len(no_natural) == 1
+        return (
+            f"{readable_list(no_natural, quote=False)} "
+            f"{'has' if one else 'have'} no range counted in months or years"
+        )
+
+    unfit: list[str] = []
+    lengths: dict[str, None] = {}
+    for entry, records, chosen in zip(involved, records_of, natural, strict=True):
+        if chosen is not None:
+            continue
+
+        unfit.append(f"#{entry.id}")
+        counted = preferred_time_range(
+            [each for each in records if _is_natural(each)], wanted=()
+        )
+        if counted is not None and counted.range is not None:
+            axis = counted.range.axis
+            lengths.update(
+                dict.fromkeys(str(each) for each in wanted if not fits_on(each, axis))
+            )
+
+    if unfit:
+        one = len(unfit) == 1
+        return (
+            f"{readable_list(list(lengths), quote=False)} "
+            f"{'does' if len(lengths) == 1 else 'do'} not fit on the count of steps "
+            f"{readable_list(unfit, quote=False)} {'is' if one else 'are'} recorded on"
+        )
+
+    return "the datasets count time in different steps"
+
+
+def _is_natural(record: TimeRangeRecord) -> bool:
+    """Determine whether a record's range is on a natural axis"""
+    return record.range is not None and record.range.axis.units.is_natural
+
+
+def _bounds_were_read(records: Iterable[TimeRangeRecord]) -> bool:
+    """Determine whether any of a version's records came off its time bounds or a fix"""
+    return any(
+        each.source in (InformationSource.VARIABLE_VALUES, InformationSource.FIX)
+        for each in records
+    )
+
+
+def _held(record: TimeRangeRecord) -> _Held:
+    """
+    Get what one dataset holds, from the record which answers for it
+
+    Raises
+    ------
+    ValueError
+        The record cannot answer at all, which the choosing rules out, so this is a bug
+    """
+    if record.range is None or record.is_contiguous is None:
+        msg = f"{record} was chosen to answer and holds no range to answer with."
+        raise ValueError(msg)
+
+    return _Held(range=record.range, is_contiguous=record.is_contiguous, record=record)
 
 
 @dataclass(frozen=True)
@@ -1818,8 +2001,8 @@ def _covers(
     -------
     :
         The window which was needed and whether it is covered, or
-        [NeedsEnrichment][esmporium.requirements.NeedsEnrichment] if a threshold
-        cannot be placed on `have`'s axis as it stands, or
+        [NeedsEnrichment][esmporium.requirements.NeedsEnrichment] if `have`'s dated
+        axis does not know its calendar or epoch, or
         [_InAnotherCalendar][(m)._InAnotherCalendar] if a threshold is years or
         months stated in a calendar other than `have`'s
 
@@ -1828,6 +2011,15 @@ def _covers(
     MismatchedTimeAxisError
         `aligned` is not on `have`'s axis, which the mapping rules out, so this is a
         bug
+
+    ValueError
+        A threshold does not fit on `have`'s axis, which choosing the range with the
+        thresholds as `wanted` rules out, so this is a bug too
+
+    MissingCalendarsExtraError
+        A threshold has to be walked along a dated axis, which needs `cftime`, and it
+        is not installed. An environment problem rather than a fact about the data,
+        so it is raised rather than reported.
 
     Notes
     -----
@@ -1841,20 +2033,18 @@ def _covers(
 
     anchor, covered_end = aligned.anchor, aligned.covered_end
 
-    finer = [
+    unfit = [
         span
         for span in (min_overlap, *pad)
-        if span is not None and _too_fine(span, have.axis)
+        if span is not None and not fits_on(span, have.axis)
     ]
-    if finer:
-        one = len(finer) == 1
-
-        return NeedsEnrichment(
-            f"{readable_list([str(span) for span in finer], quote=False)} "
-            f"{'is' if one else 'are'} not a whole number of steps on a "
-            f"{have.axis.units} axis, so {'it does' if one else 'they do'} not name "
-            f"{'a position' if one else 'positions'} on it to compare against"
+    if unfit:
+        msg = (
+            f"{readable_list([str(span) for span in unfit], quote=False)} cannot be "
+            f"placed on a {have.axis.units} axis, and the range was chosen as one "
+            "they fit on."
         )
+        raise ValueError(msg)
 
     try:
         needed_end = (
@@ -1994,44 +2184,6 @@ def _in_another_calendar(
         "`.in_any_calendar()`; for the same number of days, where its calendar fixes "
         "them, with `.in_steps(TimeStep.DAYS)`"
     )
-
-
-def _too_fine(span: TimeDelta, axis: TimeAxis) -> bool:
-    """
-    Determine whether a span cannot be placed on an axis as it stands
-
-    Parameters
-    ----------
-    span
-        The length wanted, which is years or months -- anything finer is refused
-        before this as a missing feature
-
-    axis
-        The axis to place it on
-
-    Returns
-    -------
-    :
-        `True` if the axis has no position `span` away from a given one
-
-        A dated axis can place any length, given its calendar, so this is only ever
-        true of a natural one: six months is not a position on a yearly axis, and a
-        natural sub-monthly axis has no calendar-free ordinal at all.
-    """
-    if not axis.units.is_natural:
-        return False
-
-    if axis.units.step is TimeStep.MONTHS:
-        return False
-
-    if axis.units.step is TimeStep.YEARS:
-        months = (
-            span.count * MONTHS_PER_YEAR if span.step is TimeStep.YEARS else span.count
-        )
-
-        return months % MONTHS_PER_YEAR != 0
-
-    return True
 
 
 def _described_pad(pad: tuple[TimeDelta, TimeDelta]) -> str:

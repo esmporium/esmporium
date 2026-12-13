@@ -41,6 +41,7 @@ from esmporium.datasets.recorded_time import (
     TimeRangeRecord,
     TimeRangeStatus,
     branch_point_on,
+    fits_on,
     preferred_time_range,
 )
 from esmporium.datasets.time import (
@@ -129,6 +130,7 @@ __all__ = [
     "check_time_point_value",
     "convert_time_point",
     "convert_time_range",
+    "fits_on",
     "has_no_time_axis",
     "preferred_time_range",
     "projects_with_a_known_time_axis_vocabulary",

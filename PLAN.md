@@ -153,7 +153,7 @@ the constraint at once.
 | [#82](https://github.com/esmporium/esmporium/pull/82) | **PR C2** — parsers, pure, one per source: `parse_search_record_time`, `parse_filename`, `parse_global_attributes`, `parse_variable_attributes`, `parse_variable_values`, each returning a `SourcedTimeRange` or a `NoRangeReason`; `compare_time_ranges` and `compare_branch_time_in_child`; the readers follow `climatology` bounds; parent parsing moved into `esmporium.enrich`; search records' time values on `ParsedDocument.time_values` | 12c | done |
 | [#83](https://github.com/esmporium/esmporium/pull/83) | **PR C3** — storage: `FileMetadataDoc`, `FileTimeRange`, `DatasetVersionTimeAxis`, `DatasetVersionTimeRange` (with a `TimeRangeStatus`) and `DatasetVersionBranchPoint`, each with conversions to and from its value type; `DatasetVersionParent` renamed `DatasetVersionParentInfo`, its rows kept; `Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND` | 12c | done |
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_datasets`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
-| **D** | the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range` and `branch_point_on` in `esmporium.datasets`; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | built, PR to open — **this finishes 12b** |
+| **D** | the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | built, PR to open — **this finishes 12b** |
 | **P** | parallel enrichment: an executor per kind of retrieval; and the two things D's live run found, both `TODO PR P` in `esmporium.headers`: the 8-request budget is too small for some files' last time bounds, and a budget failure is retried on every mirror | 12c | after D |
 | **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
 
@@ -1386,9 +1386,11 @@ What the later rungs build on, as it now is in code:
   version's range rows and the lineage its branch points; why a version has no range
   decides what `Covers` asks for, so the solve and enrich loop always moves on
   (`TIME_RANGE`, then `TIME_BOUNDS`, never the same thing twice); a search record
-  alone never answers, because it cannot see a gap; and a natural range answers
-  before a dated one, with sub-monthly requirements (and a `wanted` step) still to
-  come.
+  alone never answers, because it cannot see a gap; and the check's lengths
+  (`wanted`) decide which row answers, natural before dated, with the whole chain on
+  one kind of axis. That fixed a loop found while building it: six months of padding
+  on yearly data asked for the calendar for ever. Requirements finer than a month are
+  still refused; `wanted` already sends such a length to the dated rows.
 
 ### The PR ladder
 

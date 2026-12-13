@@ -341,25 +341,41 @@ which is what lets a `Fail` resting on filenames say
 `CatalogueWithTimeInfo.get_time_range` gains the `wanted` step in PR D:
 `Covers` knows it, because `pad` and `min_overlap` are `TimeDelta`s.
 
-> *Revised in PR D.* Built without `wanted`, and in `esmporium.datasets` as
-> `preferred_time_range(records)`, which takes every `TimeRangeRecord` of a version and
-> returns the one that answers:
+> *Revised in PR D.* Built in `esmporium.datasets` as
+> `preferred_time_range(records, *, wanted)`, which takes every `TimeRangeRecord` of a
+> version and returns the one that answers. **`wanted` is the lengths the check states**
+> (`min_overlap`, `pad` and the two ideals), not a step, because whether a row answers
+> depends on the lengths: a count of years fits 24 months and not 6. `fits_on(length,
+> axis)` says whether one fits: a dated axis fits anything, a natural one a whole number
+> of its own steps.
 >
-> 1. only a record with a range **and** a contiguity flag, so a `SEARCH_RECORD` row
->    never answers. Rule 3 above is overturned: an unknown gap is not no gap, the
->    filenames cost nothing, and `Covers` asks for them (`NEEDS_ENRICHMENT` /
->    `TIME_RANGE`) instead;
-> 2. a natural row before a dated one, because a requirement is stated in years or
->    months only (rule 4 cannot arise yet), and branch points are always derived on the
->    natural axes. A dated row answers only where a version has no natural row, which
->    enrichment never leaves it with;
+> 1. only a record with a range, a contiguity flag, and an axis every length in
+>    `wanted` fits on, so a `SEARCH_RECORD` row never answers. Rule 3 above is
+>    overturned: an unknown gap is not no gap, the filenames cost nothing, and `Covers`
+>    asks for them (`NEEDS_ENRICHMENT` / `TIME_RANGE`) instead;
+> 2. a natural row before a dated one, because a natural axis needs no calendar
+>    arithmetic and branch points are always derived on the natural axes;
 > 3. then the most trusted source, as rules 1 and 2 say.
 >
-> `wanted` comes back with sub-monthly requirements; the `TODO` on
-> `preferred_time_range` says so. `branch_point_on` picks the branch point on the two
-> chosen ranges' axes. A disagreement is not recomputed at solve time: the message says
-> which ranges rest on filenames and how to check them, and `EnrichmentReport` lists
-> disagreements when they are recorded.
+> `Covers` then chooses **one kind of axis for the whole chain**, since a count of steps
+> cannot be lined up with a date: natural when every run has a natural row that fits
+> `wanted` and they count in the same step, dated for every run otherwise (six months on
+> yearly data; a monthly run against a yearly control). A run with no dated row is asked
+> for `TIME_BOUNDS`, since only the bounds give one. Rule 4 cannot arise yet, because
+> a length finer than a month is refused; when one is allowed it fits no natural axis,
+> so `wanted` sends it to the dated rows already.
+>
+> Found while building it: without `wanted`, six months of padding on yearly data asked
+> for `CALENDAR`, which a header read records without giving any range it fits on, so
+> the enricher planned nothing and the solve asked again for ever. Walking the dated
+> path needs `cftime` at solve time, and `MissingCalendarsExtraError` is raised rather
+> than reported: an uninstalled extra is the environment, not the data. Monthly data
+> with years or months, the usual case, still needs nothing installed.
+>
+> `branch_point_on` picks the branch point on the two chosen ranges' axes. A
+> disagreement is not recomputed at solve time: the message says which ranges rest on
+> filenames and how to check them, and `EnrichmentReport` lists disagreements when
+> they are recorded.
 
 ### Consistency between sources
 
@@ -666,6 +682,9 @@ As built:
 - **`CatalogueWithTimeInfo` is deleted** rather than vacated: with the facts on the
   entry and the edge there was nothing left on it. The generic `Constraint[CatalogueT]`
   stays, with no shipped example.
+- **The check's lengths decide which row answers** (`wanted`, see "Choosing which row
+  answers"), and the whole chain is judged on one kind of axis, falling back to the
+  dated ranges when a length does not fit the natural ones.
 - **Why there is no range decides what `Covers` asks for**, so the loop cannot ask for
   what is already recorded: nothing or only a search record is `TIME_RANGE`
   (filenames); filenames read and no usable range (daily data) is the new
