@@ -33,6 +33,9 @@ OPT_IN_MARKERS: dict[str, str] = {
     "hits_esgf_search_api": "the live ESGF search APIs",
     "downloads_data": "the live ESGF data nodes, and really downloads files",
     "reads_file_headers": "the live ESGF data nodes, reading the first bytes of files",
+    "end_to_end_live": (
+        "the live ESGF search APIs and data nodes, from search through to solve"
+    ),
 }
 """
 Markers whose tests only run when they are explicitly asked for
@@ -52,6 +55,12 @@ kept apart, because what they cost and how they fail differ enough to want to ru
 without the other: a download writes whole files to disk, where a header read fetches
 about 64 KiB and writes nothing. When a data node is flaky, which of the two is red
 says which part of the problem it is.
+
+`end_to_end_live` is for a test which runs the whole pipeline -- search, find
+parents, enrich, solve -- and so talks to the search APIs and the data nodes both. It
+is its own marker rather than the two above together, for the reason the next
+paragraph gives, and because when it is red the question is which step of the
+pipeline broke, which the step-by-step markers' own tests answer.
 
 Give a test exactly one of these, the most specific one which applies.
 Two would mean it only runs when both flags are given,
@@ -206,10 +215,17 @@ def reads_everything():
             self.catalogue = catalogue
 
         def find(
-            self, query, *, versions=VersionFilter.NOT_RETRACTED, needs_facets=None
+            self,
+            query,
+            *,
+            versions=VersionFilter.NOT_RETRACTED,
+            needs_facets=None,
+            needs_time_info=False,
         ):
             """Find every dataset which matches a query, reading every document"""
-            return self.catalogue.find(query, versions=versions)
+            return self.catalogue.find(
+                query, versions=versions, needs_time_info=needs_time_info
+            )
 
     return ReadsEverything
 

@@ -598,6 +598,13 @@ promise that matters:
 That keeps the invariant that earns its keep — *"a facet added to `Dataset` and not to
 the entry means requirements silently cannot select on it"* — exactly as strong.
 
+> *As built in PR D.* The field is `time_ranges`, plural: every range row of the
+> version, one per source and units, those recording why there is no range included,
+> and `preferred_time_range` chooses which answers. It is on the allowlist, and the
+> docstring names the two kinds of second-footing field, search-document facts and
+> facts recorded by enriching. The branch point is on the edge, as cost 2 above says:
+> `ParentLookup.branch_points` and `Lineage.branch_points`.
+
 ### Where `cftime` can live
 
 Settled decision 20 takes `cftime` as an optional extra. It has one architectural

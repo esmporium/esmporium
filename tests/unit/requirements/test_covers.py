@@ -14,10 +14,14 @@ from pydantic import ValidationError
 
 from esmporium.datasets import (
     BranchPoint,
+    InformationSource,
     NegativeLengthError,
     TimeAxis,
     TimeDelta,
     TimePoint,
+    TimeRange,
+    TimeRangeRecord,
+    TimeRangeStatus,
     TimeStep,
     TimeUnits,
 )
@@ -39,6 +43,7 @@ from esmporium.requirements import (
     MissingTimeFact,
     NeedsEnrichment,
     Pass,
+    UnloadedTimeInfoError,
     leaf,
     requirement,
     solve,
@@ -47,8 +52,8 @@ from esmporium.requirements import (
 from .catalogues import (
     MONTHLY_AXIS,
     YEARLY_AXIS,
-    InMemoryCatalogueWithTimeInfo,
     branched_at,
+    catalogue_with_time_info,
     recorded_range,
 )
 
@@ -121,12 +126,28 @@ def dataset(make_entry):
     return factory
 
 
-def lineage_view(*members: CatalogueEntry, end_role: str = "control") -> ConstraintView:
-    """Get what a constraint on a `tas` leaf sees, when its lineage is `members`"""
+def lineage_view(
+    catalogue: InMemoryCatalogue, *members: CatalogueEntry, end_role: str = "control"
+) -> ConstraintView:
+    """
+    Get what a constraint on a `tas` leaf sees, when its lineage is `members`
+
+    The members carry what `catalogue` records about their time, and the lineage the
+    branch points between them, as a solve which reads time would load them.
+    """
+    loaded = tuple(catalogue.with_time_info(member) for member in members)
+    branch_points = tuple(
+        tuple(catalogue.branch_points.get(member.id, ())) for member in members[:-1]
+    )
+
     return ConstraintView(
         prefix="",
         roles={},
-        lineages={"tas": (Lineage(members=members, end_role=end_role),)},
+        lineages={
+            "tas": (
+                Lineage(members=loaded, end_role=end_role, branch_points=branch_points),
+            )
+        },
     )
 
 
@@ -149,7 +170,7 @@ def child_and_control(  # noqa: PLR0913 - one argument per fact a test can leave
     """
     child_entry = dataset(1)
     control_entry = dataset(2, experiment="piControl")
-    catalogue = InMemoryCatalogueWithTimeInfo(
+    catalogue = catalogue_with_time_info(
         entries=(child_entry, control_entry),
         parents={1: 2, 2: None},
         time_ranges={
@@ -184,7 +205,7 @@ def worked_example(dataset):
         branch=100,
     )
 
-    return lineage_view(child, control), catalogue
+    return lineage_view(catalogue, child, control), catalogue
 
 
 @pytest.mark.parametrize(
@@ -220,7 +241,7 @@ def test_the_window_is_anchored_at_the_branch_point(dataset):
     )
 
     outcome = overlap(90, pad=years(10)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert isinstance(outcome, Fail)
@@ -238,7 +259,7 @@ def test_overlap_mode_also_needs_the_covered_run_to_be_long_enough(dataset):
         branch=100,
     )
 
-    outcome = overlap(100).evaluate(lineage_view(child, control), catalogue)
+    outcome = overlap(100).evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     # The message names the run which fell short, and not the one which did not.
@@ -256,7 +277,7 @@ def test_when_both_runs_fall_short_both_are_named(dataset):
         branch=100,
     )
 
-    outcome = overlap(100).evaluate(lineage_view(child, control), catalogue)
+    outcome = overlap(100).evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "#2 covers [0, 150) and needs [100, 200)" in outcome.message
@@ -270,19 +291,19 @@ def test_containment_is_the_covered_runs_own_extent(worked_example):
     view, catalogue = worked_example
 
     assert isinstance(containment().evaluate(view, catalogue), Fail)
+    reaching = InMemoryCatalogue(
+        entries=catalogue.entries,
+        parents=catalogue.parents,
+        time_ranges={
+            **catalogue.time_ranges,
+            2: (recorded_range(0, 250, YEARLY_AXIS),),
+        },
+        branch_points=catalogue.branch_points,
+    )
+    child, control = catalogue.entries
+
     assert (
-        containment().evaluate(
-            view,
-            InMemoryCatalogueWithTimeInfo(
-                entries=catalogue.entries,
-                parents=catalogue.parents,
-                time_ranges={
-                    1: recorded_range(0, 150, YEARLY_AXIS),
-                    2: recorded_range(0, 250, YEARLY_AXIS),
-                },
-                branch_points=catalogue.branch_points,
-            ),
-        )
+        containment().evaluate(lineage_view(reaching, child, control), reaching)
         == Pass()
     )
 
@@ -319,7 +340,7 @@ def test_nothing_is_defaulted():
 def test_covers_needs_a_lineage():
     outcome = containment().evaluate(
         ConstraintView(prefix="", roles={}, lineages={}),
-        InMemoryCatalogueWithTimeInfo(entries=()),
+        catalogue_with_time_info(entries=()),
     )
 
     assert outcome == Fail("Covers needs a lineage, but none was resolved")
@@ -339,14 +360,16 @@ def test_covers_branch_needs_ancestor(dataset):
             target="control",
             mode="containment",
             pad=NO_PAD,
-        ).evaluate(lineage_view(child, control), catalogue)
+        ).evaluate(lineage_view(catalogue, child, control), catalogue)
 
     with pytest.raises(ValueError, match=r"'chain\.0' is not in this lineage"):
-        containment(role="chain.0").evaluate(lineage_view(child, control), catalogue)
+        containment(role="chain.0").evaluate(
+            lineage_view(catalogue, child, control), catalogue
+        )
 
     with pytest.raises(ValueError, match="use 'self', 'historical'"):
         containment().evaluate(
-            lineage_view(child, control, end_role="historical"), catalogue
+            lineage_view(catalogue, child, control, end_role="historical"), catalogue
         )
 
 
@@ -357,7 +380,7 @@ def test_end_and_the_lineage_role_name_mean_the_same_thing(dataset):
         control=recorded_range(0, 5, YEARLY_AXIS),
         branch=0,
     )
-    view = lineage_view(child, control)
+    view = lineage_view(catalogue, child, control)
 
     by_end = containment(role="end").evaluate(view, catalogue)
     by_name = containment(role="control").evaluate(view, catalogue)
@@ -378,7 +401,7 @@ def test_an_ideal_overlap_the_covered_run_cannot_supply_says_so(dataset):
     )
     check = overlap(100, ideal_min_overlap=TimeDelta(150, YEARS))
 
-    outcome = check.evaluate(lineage_view(child, control), catalogue)
+    outcome = check.evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Degraded)
     assert outcome.message == (
@@ -397,7 +420,7 @@ def test_ideal_padding_not_met_is_degraded(dataset):
     )
 
     outcome = containment(ideal_pad=years(20)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert outcome == Degraded(
@@ -494,7 +517,7 @@ def test_a_requirement_in_years_against_a_monthly_axis(dataset):
         branch=1200,
         axis=MONTHLY_AXIS,
     )
-    view = lineage_view(child, control)
+    view = lineage_view(catalogue, child, control)
 
     # Needs [1200, 3000); 20 years either side is [960, 3240), which is exactly what
     # the control holds.
@@ -503,18 +526,92 @@ def test_a_requirement_in_years_against_a_monthly_axis(dataset):
     assert isinstance(containment(pad=years(21)).evaluate(view, catalogue), Fail)
 
 
-def test_months_of_padding_against_a_yearly_axis_needs_a_finer_axis(worked_example):
-    # Six months is not a position on a yearly axis, and it is not a limit of the
-    # requirement either: a header read puts the data on a dated axis, where it is.
-    view, catalogue = worked_example
+SIX_MONTHS_BEFORE = (TimeDelta(6, TimeStep.MONTHS), TimeDelta(0, YEARS))
+"""Padding which does not fit on a count of years"""
 
-    outcome = containment(
-        pad=(TimeDelta(6, TimeStep.MONTHS), TimeDelta(0, YEARS))
-    ).evaluate(view, catalogue)
+DAYS_PER_NOLEAP_YEAR = 365
+
+
+def yearly_pair(dataset, *, with_dates: bool):
+    """
+    Get a yearly child and control, read off filenames, and their dated ranges too
+
+    The child runs 150 years and branched 100 years into a 300-year control. With
+    `with_dates`, both also carry the dated range their time bounds would give, on a
+    `noleap` axis, and the branch point is placed on those axes as well.
+    """
+    child = dataset(1, reporting_interval="yr")
+    control = dataset(2, experiment="piControl", reporting_interval="yr")
+    by_years = {
+        1: recorded_range(0, 150, YEARLY_AXIS, source=InformationSource.FILENAME),
+        2: recorded_range(0, 300, YEARLY_AXIS, source=InformationSource.FILENAME),
+    }
+    points = [branched_at(100, YEARLY_AXIS)]
+    by_days = {}
+    if with_dates:
+        by_days = {
+            1: recorded_range(0, 150 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+            2: recorded_range(0, 300 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+        }
+        points.append(
+            BranchPoint(
+                in_parent=TimePoint(100 * DAYS_PER_NOLEAP_YEAR, NOLEAP_SINCE_1850),
+                in_child=TimePoint(0, NOLEAP_SINCE_1850),
+            )
+        )
+
+    catalogue = InMemoryCatalogue(
+        entries=(child, control),
+        parents={1: 2, 2: None},
+        time_ranges={
+            entry_id: (by_years[entry_id], *([by_days[entry_id]] if by_days else []))
+            for entry_id in (1, 2)
+        },
+        branch_points={1: tuple(points)},
+    )
+
+    return lineage_view(catalogue, child, control), catalogue
+
+
+def test_months_of_padding_on_yearly_data_asks_for_the_time_bounds(dataset):
+    """
+    Six months is not a position on a count of years, so the dated ranges answer
+
+    This used to ask for the calendar, which a header read records without giving a
+    range on any axis it fits, so the solve asked again for ever. A dated range comes
+    off the time bounds, so that is what is asked for, for both runs: the whole chain
+    is judged on one kind of axis.
+    """
+    view, catalogue = yearly_pair(dataset, with_dates=False)
+
+    outcome = containment(pad=SIX_MONTHS_BEFORE).evaluate(view, catalogue)
 
     assert isinstance(outcome, NeedsEnrichment)
     assert outcome.inputs == (
-        EnrichmentInput(dataset_version_id=2, missing=MissingTimeFact.CALENDAR),
+        EnrichmentInput(1, MissingTimeFact.TIME_BOUNDS),
+        EnrichmentInput(2, MissingTimeFact.TIME_BOUNDS),
+    )
+    assert "6 months does not fit on the count of steps #1 and #2" in outcome.message
+
+
+@pytest.mark.usefixtures("needs_cftime")
+def test_months_of_padding_on_yearly_data_is_judged_on_the_dated_axes(dataset):
+    view, catalogue = yearly_pair(dataset, with_dates=True)
+
+    assert containment(pad=SIX_MONTHS_BEFORE).evaluate(view, catalogue) == Pass()
+
+
+def test_whole_years_on_yearly_data_are_judged_on_the_count_of_years(dataset):
+    # No dated range is needed, so none is asked for: the common case is unchanged.
+    view, catalogue = yearly_pair(dataset, with_dates=False)
+
+    assert containment(pad=(TimeDelta(1, YEARS), TimeDelta(0, YEARS))).evaluate(
+        view, catalogue
+    ) == Pass(
+        "tas: The ranges of #1 and #2 come from filenames only, which assume each "
+        "file's last step is one reporting interval long; enrich them with "
+        "`sources={InformationSource.VARIABLE_VALUES}` to check against the time "
+        "bounds."
     )
 
 
@@ -547,13 +644,188 @@ def test_an_unenriched_range_needs_enrichment(dataset, missing, expected):
         branch=100,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, NeedsEnrichment)
     assert outcome.inputs == tuple(
         EnrichmentInput(dataset_version_id=entry_id, missing=MissingTimeFact.TIME_RANGE)
         for entry_id in expected
     )
+
+
+def with_records(catalogue, records_by_id) -> InMemoryCatalogue:
+    """Get `catalogue` with some entries' time records replaced"""
+    return InMemoryCatalogue(
+        entries=catalogue.entries,
+        parents=catalogue.parents,
+        time_ranges={**catalogue.time_ranges, **records_by_id},
+        branch_points=catalogue.branch_points,
+    )
+
+
+def no_range(source: InformationSource, status: TimeRangeStatus) -> TimeRangeRecord:
+    """Get a record of a source which was read and gave no range"""
+    return TimeRangeRecord(source=source, status=status)
+
+
+def test_a_search_record_alone_needs_the_filenames_read(dataset):
+    """
+    A search record cannot see a gap between files, so it does not answer
+
+    Treating an unknown gap as no gap is how a missing decade is reported as covered,
+    and the filenames cost nothing to read.
+    """
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 250, YEARLY_AXIS),
+        branch=100,
+    )
+    from_the_index = TimeRangeRecord(
+        source=InformationSource.SEARCH_RECORD,
+        status=TimeRangeStatus.RECORDED,
+        range=TimeRange.from_values(0, 150, YEARLY_AXIS),
+    )
+    catalogue = with_records(catalogue, {1: (from_the_index,)})
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, NeedsEnrichment)
+    assert outcome.inputs == (EnrichmentInput(1, MissingTimeFact.TIME_RANGE),)
+    assert "cannot see a gap between files" in outcome.message
+
+
+def test_filenames_which_give_no_count_need_the_time_bounds(dataset):
+    """
+    Asking for the filenames again would go round in a circle
+
+    A daily dataset's filenames give dates, not a count of months, so once they are
+    read the next thing to read is the time bounds -- not the filenames again, which
+    the enricher would skip as already recorded, leaving the solve where it was.
+    """
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 250, YEARLY_AXIS),
+        branch=100,
+    )
+    catalogue = with_records(
+        catalogue,
+        {1: (no_range(InformationSource.FILENAME, TimeRangeStatus.NEEDS_A_CALENDAR),)},
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, NeedsEnrichment)
+    assert outcome.inputs == (EnrichmentInput(1, MissingTimeFact.TIME_BOUNDS),)
+
+
+def test_unread_and_unusable_ranges_are_asked_for_together(dataset):
+    # One call to the enricher clears both, each with what it still needs.
+    child, control, catalogue = child_and_control(
+        dataset, child=None, control=None, branch=100
+    )
+    catalogue = with_records(
+        catalogue,
+        {2: (no_range(InformationSource.FILENAME, TimeRangeStatus.NEEDS_A_CALENDAR),)},
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, NeedsEnrichment)
+    assert set(outcome.inputs) == {
+        EnrichmentInput(1, MissingTimeFact.TIME_RANGE),
+        EnrichmentInput(2, MissingTimeFact.TIME_BOUNDS),
+    }
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        TimeRangeStatus.CLIMATOLOGY,
+        TimeRangeStatus.CLIMATOLOGY_BOUNDS_NOT_CONTIGUOUS,
+        TimeRangeStatus.NO_TIME_AXIS,
+    ],
+)
+def test_data_recorded_as_having_no_span_fails(dataset, status):
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 250, YEARLY_AXIS),
+        branch=100,
+    )
+    catalogue = with_records(
+        catalogue, {2: (no_range(InformationSource.VARIABLE_VALUES, status),)}
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, Fail)
+    assert f"#2 was recorded as '{status.value}'" in outcome.message
+
+
+def test_time_bounds_which_gave_nothing_are_a_missing_feature(dataset):
+    # There is nothing cheaper left to read, so enriching again would not help.
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 250, YEARLY_AXIS),
+        branch=100,
+    )
+    catalogue = with_records(
+        catalogue,
+        {
+            1: (
+                no_range(InformationSource.FILENAME, TimeRangeStatus.NEEDS_A_CALENDAR),
+                no_range(InformationSource.VARIABLE_VALUES, TimeRangeStatus.NO_BOUNDS),
+            )
+        },
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, MissingFeature)
+    assert "#1's time bounds were read and gave no range ('no_bounds')" in (
+        outcome.message
+    )
+
+
+def test_an_answer_resting_on_filenames_says_how_to_check_it(dataset):
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS, source=InformationSource.FILENAME),
+        control=recorded_range(0, 250, YEARLY_AXIS, source=InformationSource.FILENAME),
+        branch=100,
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, Pass)
+    assert "The ranges of #1 and #2 come from filenames only" in outcome.message
+    assert "sources={InformationSource.VARIABLE_VALUES}" in outcome.message
+
+
+def test_the_time_bounds_answer_before_the_filenames(dataset):
+    # The filenames say the control stops short; its time bounds say it does not.
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 200, YEARLY_AXIS, source=InformationSource.FILENAME),
+        branch=100,
+    )
+    catalogue = with_records(
+        catalogue,
+        {
+            2: (
+                *catalogue.time_ranges[2],
+                recorded_range(0, 250, YEARLY_AXIS),
+            )
+        },
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert outcome == Pass()
 
 
 def test_an_unrecorded_branch_point_needs_enrichment(dataset):
@@ -566,7 +838,7 @@ def test_an_unrecorded_branch_point_needs_enrichment(dataset):
         branch=None,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, NeedsEnrichment)
     assert outcome.inputs == (
@@ -585,13 +857,35 @@ def test_a_branch_point_on_a_different_axis_to_its_parent_fails(dataset):
         axis=MONTHLY_AXIS,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "have to be the same axis" in outcome.message
 
 
-def test_a_child_and_parent_at_different_frequencies_is_not_supported_yet(dataset):
+def test_a_child_and_parent_at_different_frequencies_need_their_dated_ranges(dataset):
+    # A count of months and a count of years cannot be lined up, so both runs are
+    # judged on the dates their time bounds give.
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 1800, MONTHLY_AXIS, source=InformationSource.FILENAME),
+        control=recorded_range(0, 250, YEARLY_AXIS, source=InformationSource.FILENAME),
+        branch=100,
+        child_axis=MONTHLY_AXIS,
+    )
+
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+
+    assert isinstance(outcome, NeedsEnrichment)
+    assert {each.missing for each in outcome.inputs} == {MissingTimeFact.TIME_BOUNDS}
+    assert "the datasets count time in different steps" in outcome.message
+
+
+def test_a_dated_range_missing_after_the_bounds_were_read_is_a_missing_feature(
+    dataset,
+):
+    # Reading the bounds always gives a dated range beside the natural one, so a
+    # version whose bounds were read and which has none is not one to read again.
     child, control, catalogue = child_and_control(
         dataset,
         child=recorded_range(0, 1800, MONTHLY_AXIS),
@@ -600,10 +894,12 @@ def test_a_child_and_parent_at_different_frequencies_is_not_supported_yet(datase
         child_axis=MONTHLY_AXIS,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, MissingFeature)
-    assert "github.com/esmporium/esmporium/issues" in outcome.message
+    assert "#1 and #2 have no dated range although the time bounds were read" in (
+        outcome.message
+    )
 
 
 @pytest.mark.parametrize("gapped", ["child", "control"])
@@ -623,27 +919,61 @@ def test_a_gapped_range_is_refused(dataset, gapped):
         branch=100,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "has a gap in it" in outcome.message
 
 
-def test_a_catalogue_without_time_info_cannot_be_asked(dataset):
-    # `InMemoryCatalogue` does not provide `CatalogueWithTimeInfo`, which the check
-    # says for itself rather than leaving to an `AttributeError`: the solver no longer
-    # turns every exception into a failure.
+def test_an_entry_built_without_its_time_cannot_be_judged(dataset):
+    # A solve loads time whenever a constraint reads it, so an entry without it is a
+    # bug in whatever built the view, and says so rather than reading as "nothing
+    # recorded", which would send the caller off to enrich it.
     child = dataset(1)
     control = dataset(2, experiment="piControl")
-
-    outcome = containment().evaluate(
-        lineage_view(child, control),
-        InMemoryCatalogue(entries=(child, control), parents={1: 2, 2: None}),
+    view = ConstraintView(
+        prefix="",
+        roles={},
+        lineages={
+            "tas": (
+                Lineage(
+                    members=(child, control),
+                    end_role="control",
+                    branch_points=((),),
+                ),
+            )
+        },
     )
 
-    assert isinstance(outcome, Fail)
-    assert "get_time_range" in outcome.message
-    assert "CatalogueWithTimeInfo" in outcome.message
+    with pytest.raises(UnloadedTimeInfoError, match="needs_time_info=True"):
+        containment().evaluate(view, InMemoryCatalogue(entries=(child, control)))
+
+
+def test_a_lineage_built_without_its_branch_points_cannot_be_judged(dataset):
+    child, control, catalogue = child_and_control(
+        dataset,
+        child=recorded_range(0, 150, YEARLY_AXIS),
+        control=recorded_range(0, 200, YEARLY_AXIS),
+        branch=100,
+    )
+    view = ConstraintView(
+        prefix="",
+        roles={},
+        lineages={
+            "tas": (
+                Lineage(
+                    members=(
+                        catalogue.with_time_info(child),
+                        catalogue.with_time_info(control),
+                    ),
+                    end_role="control",
+                ),
+            )
+        },
+    )
+
+    with pytest.raises(ValueError, match="without its branch points"):
+        containment().evaluate(view, catalogue)
 
 
 # --------------------------------------------------------------------- no time axis
@@ -660,7 +990,9 @@ def test_fx_among_other_candidates_fails_when_solved(dataset):
     )
     fixed_field = dataset(3, variable="areacella", reporting_interval="fx")
 
-    outcome = containment().evaluate(lineage_view(fixed_field, control), catalogue)
+    outcome = containment().evaluate(
+        lineage_view(catalogue, fixed_field, control), catalogue
+    )
 
     assert isinstance(outcome, Fail)
     assert "has no time axis" in outcome.message
@@ -774,7 +1106,7 @@ def branched_pair(dataset, *, child, control, point, child_project="CMIP6"):
     """
     child_entry = dataset(1, project=child_project)
     control_entry = dataset(2, experiment="piControl")
-    catalogue = InMemoryCatalogueWithTimeInfo(
+    catalogue = catalogue_with_time_info(
         entries=(child_entry, control_entry),
         parents={1: 2, 2: None},
         time_ranges={1: child, 2: control},
@@ -797,14 +1129,14 @@ def test_the_child_is_mapped_through_where_it_branched(dataset):
         control=recorded_range(0, 200, YEARLY_AXIS),
         branch=None,
     )
-    catalogue = InMemoryCatalogueWithTimeInfo(
+    catalogue = InMemoryCatalogue(
         entries=catalogue.entries,
         parents=catalogue.parents,
         time_ranges=catalogue.time_ranges,
-        branch_points={1: branched_at(100, YEARLY_AXIS, in_child=10)},
+        branch_points={1: (branched_at(100, YEARLY_AXIS, in_child=10),)},
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "needs [100, 240)" in outcome.message
@@ -824,7 +1156,7 @@ def test_a_missing_leading_file_fails_rather_than_shifting_everything(dataset):
         branch=100,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "#1 branched at 0 on its own axis" in outcome.message
@@ -842,7 +1174,7 @@ def test_a_cmip5_child_is_assumed_to_start_at_its_branch_and_says_so(dataset):
         child_project="CMIP5",
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     # A pass which rests on an assumption is still a pass, and names it.
     assert isinstance(outcome, Pass)
@@ -859,7 +1191,7 @@ def test_a_failure_which_rests_on_the_assumption_names_it_too(dataset):
         child_project="CMIP5",
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "needs [100, 250)" in outcome.message
@@ -903,7 +1235,7 @@ def test_a_fix_which_states_where_a_cmip5_child_branched_replaces_the_assumption
         child_project="CMIP5",
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     # The fix says the run branched at 0 and its data starts at 10, so its leading
     # files are missing, which the assumption would have hidden.
@@ -923,7 +1255,10 @@ def test_a_fix_which_agrees_with_the_assumption_passes_without_a_note(dataset):
         child_project="CMIP5",
     )
 
-    assert containment().evaluate(lineage_view(child, control), catalogue) == Pass()
+    assert (
+        containment().evaluate(lineage_view(catalogue, child, control), catalogue)
+        == Pass()
+    )
 
 
 def test_a_cmip6_child_without_where_it_branched_needs_enrichment(dataset):
@@ -937,7 +1272,7 @@ def test_a_cmip6_child_without_where_it_branched_needs_enrichment(dataset):
         point=BranchPoint(in_parent=TimePoint(100, YEARLY_AXIS)),
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, NeedsEnrichment)
     assert outcome.inputs == (
@@ -954,7 +1289,7 @@ def test_a_child_from_a_project_we_know_nothing_about_is_not_supported(dataset):
         child_project="MIP1",
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, MissingFeature)
     assert "BRANCH_TIME_IN_CHILD_BY_PROJECT" in outcome.message
@@ -970,7 +1305,7 @@ def test_the_child_end_of_a_branch_point_off_the_childs_axis_fails(dataset):
         child_axis=MONTHLY_AXIS,
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Fail)
     assert "the child end of #1's branch point" in outcome.message
@@ -1008,10 +1343,10 @@ def test_a_child_and_parent_counted_from_different_dates_line_up(dataset):
         control=recorded_range(0, 200_000, NOLEAP_SINCE_0001),
         point=point,
     )
-    view = lineage_view(child, control)
-
-    assert containment().evaluate(view, enough) == Pass()
-    outcome = containment().evaluate(view, short)
+    assert (
+        containment().evaluate(lineage_view(enough, child, control), enough) == Pass()
+    )
+    outcome = containment().evaluate(lineage_view(short, child, control), short)
     assert isinstance(outcome, Fail)
     assert "needs [182500, 242725), in days since 0001-01-01" in outcome.message
 
@@ -1028,22 +1363,23 @@ def test_a_child_and_parent_in_different_calendars_is_not_supported_yet(dataset)
         ),
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, MissingFeature)
     assert "is in calendar 'noleap' and #2 in '360_day'" in outcome.message
 
 
-def test_a_natural_child_and_a_dated_parent_is_not_supported_yet(dataset):
+def test_a_chain_with_a_member_counted_from_a_date_is_judged_on_dates(dataset):
     """
-    Both count months, one as a plain ordinal and one from a date
+    A count of months is never lined up with a date
 
-    The message says that, rather than that one of them has no calendar.
+    The control has only a dated range, so the child is asked for its dated range
+    too, and the message says why.
     """
     dated_months = TimeAxis(TimeUnits(TimeStep.MONTHS, "1850-01-01"), "noleap")
     child, control, catalogue = branched_pair(
         dataset,
-        child=recorded_range(0, 1200, MONTHLY_AXIS),
+        child=recorded_range(0, 1200, MONTHLY_AXIS, source=InformationSource.FILENAME),
         control=recorded_range(0, 12_000, dated_months),
         point=BranchPoint(
             in_parent=TimePoint(1200, dated_months),
@@ -1051,11 +1387,11 @@ def test_a_natural_child_and_a_dated_parent_is_not_supported_yet(dataset):
         ),
     )
 
-    outcome = containment().evaluate(lineage_view(child, control), catalogue)
+    outcome = containment().evaluate(lineage_view(catalogue, child, control), catalogue)
 
-    assert isinstance(outcome, MissingFeature)
-    assert "#1 counts months as a plain ordinal" in outcome.message
-    assert "calendar None" not in outcome.message
+    assert isinstance(outcome, NeedsEnrichment)
+    assert outcome.inputs == (EnrichmentInput(1, MissingTimeFact.TIME_BOUNDS),)
+    assert "#2 has no range counted in months or years" in outcome.message
 
 
 # ------------------------------------------------------------------- along a chain
@@ -1077,7 +1413,7 @@ def branch_chain_catalogue(dataset, control_end: int):
 
     In piControl's time axis, 1pctCO2 is [100, 250) and the ZEC run is [170, 270).
     """
-    return InMemoryCatalogueWithTimeInfo(
+    return catalogue_with_time_info(
         entries=(
             dataset(1, experiment="esm-1pct-brch-1000PgC"),
             dataset(2, experiment="1pctCO2"),
@@ -1146,7 +1482,7 @@ def scenario_chain(dataset, scenario_branch: int):
     scenario = dataset(1, experiment="ssp585")
     historical = dataset(2, experiment="historical")
     control = dataset(3, experiment="piControl")
-    catalogue = InMemoryCatalogueWithTimeInfo(
+    catalogue = catalogue_with_time_info(
         entries=(scenario, historical, control),
         parents={1: 2, 2: 3, 3: None},
         time_ranges={
@@ -1160,7 +1496,7 @@ def scenario_chain(dataset, scenario_branch: int):
         },
     )
 
-    return lineage_view(scenario, historical, control), catalogue
+    return lineage_view(catalogue, scenario, historical, control), catalogue
 
 
 def test_a_run_which_branches_where_its_parent_stops_joins_up(dataset):
@@ -1197,7 +1533,7 @@ def test_a_broken_series_fails_before_an_unsupported_calendar_is_reported(datase
     scenario = dataset(1, experiment="ssp585")
     historical = dataset(2, experiment="historical")
     control = dataset(3, experiment="piControl")
-    catalogue = InMemoryCatalogueWithTimeInfo(
+    catalogue = catalogue_with_time_info(
         entries=(scenario, historical, control),
         parents={1: 2, 2: 3, 3: None},
         time_ranges={
@@ -1218,7 +1554,7 @@ def test_a_broken_series_fails_before_an_unsupported_calendar_is_reported(datase
     )
 
     outcome = containment().evaluate(
-        lineage_view(scenario, historical, control), catalogue
+        lineage_view(catalogue, scenario, historical, control), catalogue
     )
 
     assert isinstance(outcome, Fail)
@@ -1279,11 +1615,11 @@ def test_enrichment_inputs_are_what_the_enricher_takes_back(dataset):
         1: recorded_range(0, 150, YEARLY_AXIS),
         2: recorded_range(0, 10_000, YEARLY_AXIS),
     }
-    enriched = InMemoryCatalogueWithTimeInfo(
+    enriched = InMemoryCatalogue(
         entries=before.entries,
         parents=before.parents,
         time_ranges={
-            each.dataset_version_id: enrichments[each.dataset_version_id]
+            each.dataset_version_id: (enrichments[each.dataset_version_id],)
             for each in first.enrichment_inputs
         },
         branch_points=before.branch_points,
@@ -1293,41 +1629,6 @@ def test_enrichment_inputs_are_what_the_enricher_takes_back(dataset):
 
     assert list(second.satisfied) == [ONLY_GROUP]
     assert not second.couldnt_answer
-
-
-def test_branch_points_can_still_be_corrected_by_wrapping_the_catalogue(dataset):
-    """
-    Which a `FIX`-sourced row replaces, and does not yet
-
-    Recorded branch times often have bugs, and until enrichment can store a correction
-    the way to apply one is still to override the method which provides it. The
-    settled plan is that this becomes a recorded row with a reason and evidence, so
-    that a correction is audited and shared rather than re-applied every run.
-    """
-
-    class Corrected(InMemoryCatalogueWithTimeInfo):
-        def get_branch_point(self, entry: CatalogueEntry):
-            if entry.id == 1:
-                return branched_at(0, YEARLY_AXIS)
-
-            return super().get_branch_point(entry)
-
-    child, control, recorded = child_and_control(
-        dataset,
-        child=recorded_range(0, 150, YEARLY_AXIS),
-        control=recorded_range(0, 200, YEARLY_AXIS),
-        branch=100,
-    )
-    corrected = Corrected(
-        entries=recorded.entries,
-        parents=recorded.parents,
-        time_ranges=recorded.time_ranges,
-        branch_points=recorded.branch_points,
-    )
-    view = lineage_view(child, control)
-
-    assert isinstance(containment().evaluate(view, recorded), Fail)
-    assert containment().evaluate(view, corrected) == Pass()
 
 
 # ----------------------------------------------------------------- written down
@@ -1416,7 +1717,7 @@ def test_a_length_in_the_datas_own_calendar_is_just_a_length(dataset):
     in_noleap = TimeDelta(10, YEARS, "noleap")
 
     outcome = containment(pad=(in_noleap, in_noleap)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert outcome == Pass()
@@ -1434,7 +1735,7 @@ def test_a_length_in_another_calendar_fails_and_says_how_to_restate_it(dataset):
     in_noleap = TimeDelta(10, YEARS, "noleap")
 
     outcome = containment(pad=(in_noleap, in_noleap)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert isinstance(outcome, Fail)
@@ -1450,7 +1751,7 @@ def test_restating_a_length_in_any_calendar_judges_it(dataset):
     anywhere = TimeDelta(10, YEARS, "noleap").in_any_calendar()
 
     outcome = containment(pad=(anywhere, anywhere)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert outcome == Pass()
@@ -1465,7 +1766,7 @@ def test_an_ideal_in_another_calendar_is_degraded(dataset):
 
     outcome = containment(
         ideal_pad=(TimeDelta(0, YEARS), TimeDelta(5, YEARS, "noleap"))
-    ).evaluate(lineage_view(child, control), catalogue)
+    ).evaluate(lineage_view(catalogue, child, control), catalogue)
 
     assert isinstance(outcome, Degraded)
     assert "is stated in calendar 'noleap'" in outcome.message
@@ -1488,7 +1789,7 @@ def test_a_length_in_a_calendar_against_monthly_data_is_counted_in_months(datase
     in_360_days = TimeDelta(20, YEARS, "360_day")
 
     outcome = containment(pad=(in_360_days, in_360_days)).evaluate(
-        lineage_view(child, control), catalogue
+        lineage_view(catalogue, child, control), catalogue
     )
 
     assert outcome == Pass()

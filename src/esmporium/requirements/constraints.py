@@ -19,8 +19,11 @@ what its failure costs**:
 It is generic in the catalogue it needs. One which needs no more than the
 [Catalogue][esmporium.requirements.Catalogue] protocol provides is a
 `Constraint[Catalogue]`; one which needs more defines a protocol beside itself and is
-a constraint over that instead, as [Covers][esmporium.requirements.Covers] does with
-`CatalogueWithTimeInfo`.
+a constraint over that instead. That suits a question about the catalogue as a whole,
+such as how many variants a model published. A fact about one version is not that:
+it is loaded onto the entry, as what a version's data spans is for
+[Covers][esmporium.requirements.Covers], which says so with
+[reads_time_info][(m).reads_time_info].
 
 A constraint which cannot answer says so in one of three ways:
 
@@ -63,7 +66,7 @@ The catalogue a constraint needs
 Contravariant because a constraint which needs less can be used wherever
 one which needs more can:
 a `Constraint[Catalogue]` can be used with any catalogue,
-so it is also a `Constraint[CatalogueWithTimeInfo]`.
+so it is also a constraint over any protocol extending `Catalogue`.
 """
 
 CONSTRAINT_TYPE_KEY = "type"
@@ -126,7 +129,22 @@ class MissingTimeFact(str, Enum):
     """
 
     TIME_RANGE = "time_range"
-    """When the data is -- its start and end. Read from the filenames."""
+    """
+    When the data is -- its start and end. Read from the filenames.
+
+    Asked for when nothing which can answer has been recorded, which includes a
+    version only its search record describes: a search record cannot see the gaps
+    between files.
+    """
+
+    TIME_BOUNDS = "time_bounds"
+    """
+    When the data is, read from its first and last time bounds
+
+    Asked for when the cheap sources were read and gave no range a check can use, e.g.
+    a daily dataset, whose filenames give dates rather than a count of months. A few
+    requests per file.
+    """
 
     BRANCH_POINT = "branch_point"
     """
@@ -207,6 +225,40 @@ Outcome = Pass | Degraded | Fail | NeedsEnrichment | MissingFeature
 """
 What a constraint answers
 """
+
+
+def reads_time_info(constraint: object) -> bool:
+    """
+    Determine whether a constraint reads what is recorded about datasets' time
+
+    A constraint says so with a class attribute, `reads_time_info = True`, and the
+    solver then asks the catalogue to load
+    [CatalogueEntry.time_ranges][esmporium.requirements.CatalogueEntry.time_ranges]
+    and [Lineage.branch_points][esmporium.requirements.Lineage.branch_points] for the
+    whole solve. Loading them costs a query, which is why a solve with no such
+    constraint does not.
+
+    Parameters
+    ----------
+    constraint
+        The constraint
+
+    Returns
+    -------
+    :
+        `True` if it says it reads them
+
+    Examples
+    --------
+    >>> class AtLeastTenYears:
+    ...     reads_time_info = True
+    ...
+    ...     def evaluate(self, view, catalogue):
+    ...         return Pass()
+    >>> reads_time_info(AtLeastTenYears())
+    True
+    """
+    return getattr(constraint, "reads_time_info", False) is True
 
 
 class ConstraintNotEvaluableError(Exception):

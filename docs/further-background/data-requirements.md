@@ -275,14 +275,23 @@ A `Constraint` returns `Pass`, `Degraded(msg)` or `Fail(msg)`.
 `Constraint` is generic in the catalogue it needs.
 A constraint which needs information the `Catalogue` protocol does not provide
 defines a protocol next to itself which adds the methods it needs,
-and is a constraint over that protocol:
-`Covers` is a `Constraint[CatalogueWithTimeInfo]`,
-which adds `get_time_range` and `get_branch_time_in_parent`.
-A type checker can check a constraint against a catalogue,
-but not a requirement, whose constraints can each need a different catalogue.
-So at runtime, a constraint which raises
-(e.g. because the catalogue does not have a method it needs)
-is reported as failing, with the error in the explanation.
+and is a constraint over that protocol.
+That suits a question about the catalogue as a whole,
+such as how many variants a model published, which is about other rows rather than any one dataset;
+no shipped constraint needs one yet.
+A fact about one dataset version goes on the entry instead:
+`Covers` reads each entry's `time_ranges` and each lineage's `branch_points`,
+and says so with `reads_time_info = True`, so the solver loads them.
+A constraint which cannot answer returns `NeedsEnrichment` or `MissingFeature`,
+or raises `ConstraintNotEvaluableError`, which is reported as unsatisfied;
+anything else it raises ends the solve.
+
+*Revised in step 12c's PR D.* This said `Covers` was a `Constraint[CatalogueWithTimeInfo]`,
+adding `get_time_range` and `get_branch_time_in_parent`,
+and that any exception was reported as a failure.
+Enrichment moved the facts onto the entry and the edge
+([enrichment.md](enrichment.md), "The design switch this forces"),
+and PR B narrowed what is caught.
 
 **Where a check goes decides what happens when it fails**, which is the point of
 attaching them at three levels:

@@ -360,7 +360,18 @@ CATALOGUE_ENTRY_EXCEPTIONS = {"id": (int, int | None)}
 # where its values come from: it is not facets at all, it is the record of which facets
 # a lookup read. So it has no column behind it and never will, however many facets
 # `Dataset` grows.
-CATALOGUE_ENTRY_ONLY_FIELDS = {"project_facets", "other_terms", "facets_loaded"}
+#
+# `time_ranges` opens a third kind: facts recorded about the version the entry is, by
+# enriching it. It is every `DatasetVersionTimeRange` row of that version, which hangs
+# off the version rather than being one of its columns, so it has no column to mirror
+# either. Where a version branched is not here at all: it belongs to the link between
+# two versions, and travels on `ParentLookup` and `Lineage`.
+CATALOGUE_ENTRY_ONLY_FIELDS = {
+    "project_facets",
+    "other_terms",
+    "facets_loaded",
+    "time_ranges",
+}
 
 # The columns an entry leaves out, and why. `DatasetVersion.dataset_id` because nothing
 # in a solve needs dataset identity (groups form on facet values, and a lookup finds

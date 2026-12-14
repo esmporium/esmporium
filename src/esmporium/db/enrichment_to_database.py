@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TypeVar
 from sqlmodel import Session, col, select
 
 from esmporium.datasets import (
+    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     TIME_RANGE_TRUST_ORDER,
     Assumption,
     BranchPoint,
@@ -29,6 +30,7 @@ from esmporium.datasets import (
     SourcedTimeRange,
     TimeAxis,
     TimePoint,
+    TimeRangeStatus,
     TimeUnits,
     UnknownCalendarError,
     UnknownProjectBranchTimeInChildError,
@@ -59,7 +61,6 @@ from esmporium.db.results_to_database import (
     replace_time_range_values,
 )
 from esmporium.db.schema import (
-    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     Dataset,
     DatasetParentLink,
     DatasetVersion,
@@ -71,7 +72,6 @@ from esmporium.db.schema import (
     FileMetadataDoc,
     FileTimeRange,
     ParentResolution,
-    TimeRangeStatus,
 )
 from esmporium.downloads import DEFAULT_DATA_NODE_SELECTOR
 from esmporium.enrich import (
@@ -143,13 +143,16 @@ time bounds costs a few requests per *file*, so it is only ever done when asked 
 
 SOURCES_BY_MISSING_FACT: Mapping[MissingTimeFact, frozenset[InformationSource]] = {
     MissingTimeFact.TIME_RANGE: frozenset({InformationSource.FILENAME}),
+    MissingTimeFact.TIME_BOUNDS: frozenset({InformationSource.VARIABLE_VALUES}),
     MissingTimeFact.CALENDAR: frozenset({InformationSource.VARIABLE_ATTRIBUTES}),
     MissingTimeFact.BRANCH_POINT: DEFAULT_SOURCES,
 }
 """
 The cheapest sources which record each missing fact
 
-A range comes off the filenames, with no request at all. A calendar needs a header.
+A range comes off the filenames, with no request at all; when the filenames have been
+read and gave none a check can use (daily data, say), the time bounds give one, and
+reading them records each file's header too. A calendar needs a header.
 A branch point needs the published branch times (global attributes), both runs'
 time axes (variable attributes) and both runs' ranges (filenames), so it also brings in
 the child's linked parent.

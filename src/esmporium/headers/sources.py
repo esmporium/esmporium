@@ -30,6 +30,15 @@ those into one fetch.
 DEFAULT_MAX_BYTES = 1024 * 1024
 """The most a source fetches from one file, by default"""
 
+# TODO PR P: eight is not enough for every file. Measured 2026-12-11, live: ACCESS-CM2
+# `piControl` `tas` `Amon` (one 449 MB netCDF-4 file, 0950-01 to 1449-12) needs bytes
+# 346 MB in to reach its last time bounds, and the read stops with
+# `TruncatedHeaderError` after its eighth fetch, so that version's range stays
+# filename-only. The 1pctCO2 file of the same model (135 MB) fits. Whether the answer is
+# a bigger default, a budget per kind of read (a header alone needs one fetch; bounds
+# need more), or a budget scaled by file size is for PR P, which is where reads are
+# planned per kind of retrieval -- see `docs/further-background/enrichment-storage.md`,
+# "PR P".
 DEFAULT_MAX_REQUESTS = 8
 """
 The most separate fetches a source makes of one file, by default

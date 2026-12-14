@@ -7,6 +7,7 @@ This should be the only layer which touches the local databases directly.
 
 from __future__ import annotations
 
+from esmporium.datasets import TIME_RANGE_STATUS_BY_NO_RANGE_REASON, TimeRangeStatus
 from esmporium.db.database_catalogue import (
     PARENT_STATUS_BY_RESOLUTION,
     DatabaseCatalogue,
@@ -17,6 +18,7 @@ from esmporium.db.database_catalogue import (
     parent_of_version,
     to_catalogue_entry,
     version_clause,
+    with_time_ranges,
 )
 from esmporium.db.dataset_uniqueness import (
     MISSING,
@@ -193,7 +195,6 @@ from esmporium.db.results_to_database import (
 from esmporium.db.schema import (
     BRANCH_POINT_IDENTITY_INDEX,
     METADATA,
-    TIME_RANGE_STATUS_BY_NO_RANGE_REASON,
     VERSION_TIME_RANGE_IDENTITY_INDEX,
     DataAccess,
     DataNode,
@@ -223,7 +224,6 @@ from esmporium.db.schema import (
     SearchRunLeaf,
     SearchRunVersion,
     StoredRequirement,
-    TimeRangeStatus,
 )
 from esmporium.db.search_health import (
     HostHealth,
@@ -509,5 +509,6 @@ __all__ = [
     "to_requirement",
     "unreliable_data_nodes",
     "version_clause",
+    "with_time_ranges",
     "write_header_read_calls",
 ]

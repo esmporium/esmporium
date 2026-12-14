@@ -62,9 +62,16 @@ test-headers:  ## run only the tests which really read file headers from the ESG
     # node answering, and some of them do not (3 of 47 timed out when sampled).
 	uv run --group tests pytest tests -r a -v --run-reads-file-headers -m reads_file_headers
 
+.PHONY: test-end-to-end
+test-end-to-end:  ## run only the tests which go from search to solve against live ESGF
+    # Search, find parents, enrich and solve, live: a few searches and a few header
+    # reads per test, writing nothing outside a temporary database. Slow and flaky in
+    # the ways both the search APIs and the data nodes are.
+	uv run --group tests pytest tests -r a -v --run-end-to-end-live -m end_to_end_live
+
 .PHONY: test-live-apis
 test-live-apis:  ## run the tests, including all tests that talk to live APIs
-	uv run --group tests pytest tests -r a -v --run-network --run-hits-esgf-search-api --run-downloads-data --run-reads-file-headers
+	uv run --group tests pytest tests -r a -v --run-network --run-hits-esgf-search-api --run-downloads-data --run-reads-file-headers --run-end-to-end-live
 
 # Note on code coverage and testing:
 # You must specify cov=src.

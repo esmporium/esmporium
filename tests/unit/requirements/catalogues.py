@@ -5,16 +5,17 @@ Catalogues the requirements tests need beyond what esmporium ships
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 
 from esmporium.datasets import (
     BranchPoint,
+    InformationSource,
     TimeAxis,
     TimePoint,
     TimeRange,
+    TimeRangeRecord,
+    TimeRangeStatus,
     TimeStep,
     TimeUnits,
-    VersionTimeRange,
 )
 from esmporium.requirements import CatalogueEntry, InMemoryCatalogue
 
@@ -40,7 +41,8 @@ def recorded_range(
     axis: TimeAxis = MONTHLY_AXIS,
     *,
     contiguous: bool = True,
-) -> VersionTimeRange:
+    source: InformationSource = InformationSource.VARIABLE_VALUES,
+) -> TimeRangeRecord:
     """
     Get a recorded range, for a test which does not care how it was recorded
 
@@ -58,12 +60,21 @@ def recorded_range(
     contiguous
         Whether the version's files fill the span
 
+    source
+        Where it came from
+
+        The time bounds by default, because a range from them carries no note about
+        how to check it, so a test about something else reads no note it did not ask
+        for.
+
     Returns
     -------
     :
         The range, with a file count which is only there because a real one has one
     """
-    return VersionTimeRange(
+    return TimeRangeRecord(
+        source=source,
+        status=TimeRangeStatus.RECORDED,
         range=TimeRange.from_values(start, end_exclusive, axis),
         is_contiguous=contiguous,
         n_files=1,
@@ -111,30 +122,46 @@ def branched_at(
     )
 
 
-@dataclass(frozen=True)
-class InMemoryCatalogueWithTimeInfo(InMemoryCatalogue):
+def catalogue_with_time_info(
+    entries: tuple[CatalogueEntry, ...],
+    parents: Mapping[int, int | None] | None = None,
+    time_ranges: Mapping[int, TimeRangeRecord] | None = None,
+    branch_points: Mapping[int, BranchPoint] | None = None,
+) -> InMemoryCatalogue:
     """
-    An in-memory catalogue which also knows time ranges and branch points
+    Get an in-memory catalogue which knows one range and one branch point per entry
 
-    Satisfies [CatalogueWithTimeInfo][esmporium.requirements.CatalogueWithTimeInfo],
-    so it can be used to solve requirements which use
-    [Covers][esmporium.requirements.Covers].
-
-    A dataset absent from either mapping answers `None`, which is what "nobody has
-    enriched this yet" is: leaving one out is how a test says so, and is different
+    A dataset absent from either mapping has nothing recorded, which is what "nobody
+    has enriched this yet" is: leaving one out is how a test says so, and is different
     from a dataset whose range says it is not covered.
+
+    Parameters
+    ----------
+    entries
+        The dataset versions
+
+    parents
+        Entry ID -> the ID it branched from, as
+        [InMemoryCatalogue.parents][esmporium.requirements.InMemoryCatalogue.parents]
+
+    time_ranges
+        Entry ID -> what its data spans
+
+    branch_points
+        Entry ID -> where it branched from its parent
+
+    Returns
+    -------
+    :
+        The catalogue
     """
-
-    time_ranges: Mapping[int, VersionTimeRange] = field(default_factory=dict)
-    """Entry ID -> what its files were combined to add up to"""
-
-    branch_points: Mapping[int, BranchPoint] = field(default_factory=dict)
-    """Entry ID -> where it branched from its parent, on both runs' axes"""
-
-    def get_time_range(self, entry: CatalogueEntry) -> VersionTimeRange | None:
-        """Get the span of a dataset's data, or `None` if nothing recorded it"""
-        return self.time_ranges.get(entry.id)
-
-    def get_branch_point(self, entry: CatalogueEntry) -> BranchPoint | None:
-        """Get where a dataset branched, or `None` if nothing recorded it"""
-        return self.branch_points.get(entry.id)
+    return InMemoryCatalogue(
+        entries=entries,
+        parents=parents or {},
+        time_ranges={
+            entry_id: (each,) for entry_id, each in (time_ranges or {}).items()
+        },
+        branch_points={
+            entry_id: (each,) for entry_id, each in (branch_points or {}).items()
+        },
+    )

@@ -11,7 +11,8 @@ rows a search saved, one entry per dataset, being the version a
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, col, select
@@ -20,6 +21,7 @@ from esmporium.datasets import (
     DATASET_FACET_COLUMNS,
     PARENT_INFO_TRUST_ORDER,
     InformationSource,
+    TimeRangeRecord,
 )
 from esmporium.db.parents_to_database import preferred_parent_info
 from esmporium.db.schema import (
@@ -27,7 +29,9 @@ from esmporium.db.schema import (
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
+    DatasetVersionBranchPoint,
     DatasetVersionParentInfo,
+    DatasetVersionTimeRange,
     ParentResolution,
     ParentVersionChoice,
     RawDocVersionLink,
@@ -662,6 +666,7 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
     *,
     versions: VersionFilter = VersionFilter.NOT_RETRACTED,
     needs_facets: Collection[str] | None = None,
+    needs_time_info: bool = False,
     normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
     verbatim_normalisers: Mapping[str, NormaliseFunc] = VERBATIM_NORMALISERS,
     project_query_map: Mapping[str, type[QueryProtocol]] = PROJECT_QUERY_MAP_DEFAULT,
@@ -776,15 +781,18 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
         )
     )
 
-    if not matched_on_entry:
-        return tuple(entries)
+    if matched_on_entry:
+        # Matched here rather than in SQL, by the same function the in-memory
+        # catalogue uses, so that a facet only a raw document knows about is answered
+        # identically whichever catalogue is asked. Nothing here raises: a facet an
+        # entry cannot answer for reads as `None` and so does not match, which is what
+        # makes the answer the same whether or not any row got far enough to be asked.
+        entries = [entry for entry in entries if matches_facets(asked, entry)]
 
-    # Matched here rather than in SQL, by the same function the in-memory catalogue
-    # uses, so that a facet only a raw document knows about is answered identically
-    # whichever catalogue is asked. Nothing here raises: a facet an entry cannot answer
-    # for reads as `None` and so does not match, which is what makes the answer the
-    # same whether or not any row got far enough to be asked.
-    return tuple(entry for entry in entries if matches_facets(asked, entry))
+    if needs_time_info:
+        return with_time_ranges(session, entries)
+
+    return tuple(entries)
 
 
 PARENT_STATUS_BY_RESOLUTION: Mapping[ParentResolution, ParentStatus] = {
@@ -902,6 +910,7 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     *,
     versions: VersionFilter = VersionFilter.NOT_RETRACTED,
     needs_facets: Collection[str] | None = None,
+    needs_time_info: bool = False,
     normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
     verbatim_normalisers: Mapping[str, NormaliseFunc] = VERBATIM_NORMALISERS,
     project_query_map: Mapping[str, type[QueryProtocol]] = PROJECT_QUERY_MAP_DEFAULT,
@@ -1018,10 +1027,70 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
         project_query_map=project_query_map,
     )
 
+    if not needs_time_info:
+        return ParentLookup(
+            ParentStatus.FOUND,
+            parent=parent,
+            provenance=_parent_provenance(preferred, link),
+        )
+
+    # Keyed on the believed parent-info row, as the link is, so a fix's row answers
+    # with the branch point derived from the fix and not from the header it corrects.
+    branch_points = session.exec(
+        select(DatasetVersionBranchPoint)
+        .where(DatasetVersionBranchPoint.parent_info_id == preferred.id)
+        .order_by(col(DatasetVersionBranchPoint.id))
+    )
+    (parent,) = with_time_ranges(session, (parent,))
+
     return ParentLookup(
         ParentStatus.FOUND,
         parent=parent,
         provenance=_parent_provenance(preferred, link),
+        branch_points=tuple(each.to_branch_point() for each in branch_points),
+    )
+
+
+def with_time_ranges(
+    session: Session, entries: Iterable[CatalogueEntry]
+) -> tuple[CatalogueEntry, ...]:
+    """
+    Fill in what is recorded about the time of each entry's version
+
+    One query for all of them, however many there are.
+
+    Parameters
+    ----------
+    session
+        The session to read with
+
+    entries
+        The entries to fill in
+
+    Returns
+    -------
+    :
+        The entries, in the order given, each carrying every
+        [DatasetVersionTimeRange][(m).DatasetVersionTimeRange] row of its version as
+        [time_ranges][esmporium.requirements.CatalogueEntry.time_ranges], which is
+        empty where nothing is recorded
+    """
+    entries = tuple(entries)
+    records: dict[int, list[TimeRangeRecord]] = defaultdict(list)
+    for row in session.exec(
+        select(DatasetVersionTimeRange)
+        .where(
+            col(DatasetVersionTimeRange.dataset_version_id).in_(
+                [entry.id for entry in entries]
+            )
+        )
+        .order_by(col(DatasetVersionTimeRange.id))
+    ):
+        records[row.dataset_version_id].append(row.to_record())
+
+    return tuple(
+        replace(entry, time_ranges=tuple(records.get(entry.id, ())))
+        for entry in entries
     )
 
 
@@ -1095,6 +1164,7 @@ class DatabaseCatalogue:
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> tuple[CatalogueEntry, ...]:
         """
         Find every stored dataset which matches a query, as one version of each
@@ -1126,6 +1196,10 @@ class DatabaseCatalogue:
             Naming nothing but columns is what makes a lookup cheap here: the stored
             search documents are not opened at all.
 
+        needs_time_info
+            Whether to load what is recorded about each version's time. See
+            [Catalogue.find][esmporium.requirements.Catalogue.find].
+
         Returns
         -------
         :
@@ -1146,6 +1220,7 @@ class DatabaseCatalogue:
                 query,
                 versions=versions,
                 needs_facets=needs_facets,
+                needs_time_info=needs_time_info,
                 normalisers=self.normalisers,
                 verbatim_normalisers=self.verbatim_normalisers,
                 project_query_map=self.project_query_map,
@@ -1157,6 +1232,7 @@ class DatabaseCatalogue:
         *,
         versions: VersionFilter = VersionFilter.NOT_RETRACTED,
         needs_facets: Collection[str] | None = None,
+        needs_time_info: bool = False,
     ) -> ParentLookup:
         """
         Get the version a version branched from, out of the stored parent links
@@ -1174,6 +1250,11 @@ class DatabaseCatalogue:
 
         needs_facets
             The facets the caller will ask the parent about
+
+        needs_time_info
+            Whether to load what is recorded about the parent's time, and where
+            `entry` branched from it. See
+            [Catalogue.parent_of][esmporium.requirements.Catalogue.parent_of].
 
         Returns
         -------
@@ -1194,6 +1275,7 @@ class DatabaseCatalogue:
                 entry,
                 versions=versions,
                 needs_facets=needs_facets,
+                needs_time_info=needs_time_info,
                 normalisers=self.normalisers,
                 verbatim_normalisers=self.verbatim_normalisers,
                 project_query_map=self.project_query_map,

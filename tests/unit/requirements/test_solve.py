@@ -17,6 +17,7 @@ from esmporium.requirements import (
     MixedProjectFacetError,
     NotANodeError,
     ParentLookup,
+    Pass,
     Requirement,
     UngroupableFacetError,
     UnmodelledFacetError,
@@ -34,6 +35,7 @@ from esmporium.requirements.solve import (
     _label,
     _lineage,
     facets_read,
+    time_info_read,
 )
 
 GROUP_BY = ("model", "variant_label")
@@ -101,6 +103,7 @@ A_CONTEXT = _Context(
     catalogue=InMemoryCatalogue(entries=()),
     found={},
     needs_facets=frozenset(),
+    needs_time_info=False,
     group={},
 )
 """A context for calling the dispatch functions directly, when it does not matter"""
@@ -945,7 +948,14 @@ class SpyCatalogue:
         self.catalogue = catalogue
         self.calls = []
 
-    def find(self, query, *, versions=VersionFilter.NOT_RETRACTED, needs_facets=None):
+    def find(
+        self,
+        query,
+        *,
+        versions=VersionFilter.NOT_RETRACTED,
+        needs_facets=None,
+        needs_time_info=False,
+    ):
         """Find every dataset which matches a query, recording what was asked"""
         asked = asked_facets(query)
         self.calls.append(
@@ -957,7 +967,12 @@ class SpyCatalogue:
             )
         )
 
-        return self.catalogue.find(query, versions=versions, needs_facets=needs_facets)
+        return self.catalogue.find(
+            query,
+            versions=versions,
+            needs_facets=needs_facets,
+            needs_time_info=needs_time_info,
+        )
 
 
 def test_each_leaf_is_looked_up_once_however_many_groups_there_are(dataset):
@@ -1522,3 +1537,23 @@ def test_the_parent_lookup_is_told_which_versions_count(dataset):
 
     assert [each["versions"] for each in asked] == [VersionFilter.ANY]
     assert "experiment" in asked[0]["needs_facets"]
+
+
+class ReadsTime:
+    """A constraint which says it reads time, and passes whatever it sees"""
+
+    reads_time_info = True
+
+    def evaluate(self, view, catalogue):
+        """Pass"""
+        return Pass()
+
+
+def test_a_solve_loads_time_only_when_a_constraint_reads_it():
+    assert not time_info_read(tas_requirement())
+    assert time_info_read(tas_requirement(constraints=(ReadsTime(),)))
+    assert time_info_read(
+        tas_requirement(
+            tree=leaf(Query(variable="tas"), "tas").with_constraints(ReadsTime())
+        )
+    )

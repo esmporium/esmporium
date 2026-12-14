@@ -167,6 +167,10 @@ for name in sys.modules:
         # Where a time fact came from and the guess it rests on, which `Covers` names
         # in its answers at solve time. Same reason as `datasets.no_time_axis` above.
         "esmporium.datasets.information",
+        # What has been recorded about a version's time and which record answers,
+        # which entries carry and `Covers` reads at solve time. Same reason as
+        # `datasets.no_time_axis` above.
+        "esmporium.datasets.recorded_time",
         # The time values and the calendar arithmetic on them, which `Covers` needs
         # at solve time -- which is why it lives in `datasets` rather than in
         # `esmporium.enrich`, a package this one may not import at all. It imports
