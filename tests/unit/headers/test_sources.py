@@ -9,12 +9,14 @@ import pytest
 from esmporium.headers import (
     HeldBytesSource,
     LocalFileSource,
+    ReadBudget,
     TruncatedHeaderError,
     UnreadableHeaderError,
     read_file_header,
 )
 
 from .classic_netcdf import Variable, build
+from .conftest import blocks_of
 
 
 class TestHeldBytes:
@@ -79,7 +81,7 @@ class TestALocalFile:
         path = tmp_path / "data.bin"
         path.write_bytes(bytes(range(256)) * 64)
 
-        with LocalFileSource(path, block_bytes=1024) as source:
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
             assert source.read(0, 4) == bytes(range(4))
             assert source.read(10, 4) == bytes(range(10, 14))
             assert (source.n_requests, source.bytes_read) == (1, 1024)
@@ -101,7 +103,9 @@ class TestTheBudget:
         return path
 
     def test_no_more_fetches_than_allowed(self, path):
-        with LocalFileSource(path, block_bytes=1024, max_requests=2) as source:
+        with LocalFileSource(
+            path, budget=ReadBudget(max_requests=2, max_bytes=1 << 20, block_bytes=1024)
+        ) as source:
             source.read(0, 1)
             source.read(4096, 1)
 
@@ -109,7 +113,9 @@ class TestTheBudget:
                 source.read(8192, 1)
 
     def test_no_more_bytes_than_allowed(self, path):
-        with LocalFileSource(path, block_bytes=1024, max_bytes=1500) as source:
+        with LocalFileSource(
+            path, budget=ReadBudget(max_requests=8, max_bytes=1500, block_bytes=1024)
+        ) as source:
             source.read(0, 1)
 
             with pytest.raises(TruncatedHeaderError, match="past the 1500 bytes"):
@@ -119,14 +125,16 @@ class TestTheBudget:
         """
         Near the budget, a read is not refused for the sake of bytes it did not need
         """
-        with LocalFileSource(path, block_bytes=1024, max_bytes=1500) as source:
+        with LocalFileSource(
+            path, budget=ReadBudget(max_requests=8, max_bytes=1500, block_bytes=1024)
+        ) as source:
             source.read(0, 1)
             source.read(4096, 100)
 
             assert source.bytes_read == 1124
 
     def test_a_block_stops_at_the_end_of_the_file(self, path):
-        with LocalFileSource(path, block_bytes=4096) as source:
+        with LocalFileSource(path, budget=blocks_of(4096)) as source:
             source.read(16 * 1024 - 10, 10)
 
             assert source.bytes_read == 10

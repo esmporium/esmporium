@@ -17,7 +17,7 @@ from esmporium.db.download_health import (
     DEFAULT_HEALTH_WINDOW,
     data_node_id,
 )
-from esmporium.db.schema import DataNode, HeaderReadCallRecord
+from esmporium.db.schema import DataNode, HeaderReadCallRecord, LocalHeaderReadRecord
 from esmporium.downloads import (
     DEFAULT_DATA_NODE_SELECTOR,
     prepare_routes,
@@ -29,7 +29,11 @@ if TYPE_CHECKING:
     from sqlalchemy import Engine
 
     from esmporium.downloads import DataNodeSelector, Route
-    from esmporium.headers import HeaderReadCall, HeaderReadCallObserver
+    from esmporium.headers import (
+        HeaderReadCall,
+        HeaderReadCallObserver,
+        LocalHeaderRead,
+    )
 
 DEFAULT_MIN_CALLS_TO_JUDGE = 6
 """
@@ -110,6 +114,44 @@ def write_header_read_calls(
         The rows written, flushed
     """
     rows = [_as_record(session, call) for call in calls]
+    for row in rows:
+        session.add(row)
+    session.flush()
+
+    return tuple(rows)
+
+
+def write_local_header_reads(
+    session: Session, reads: Iterable[LocalHeaderRead]
+) -> tuple[LocalHeaderReadRecord, ...]:
+    """
+    Write some reads of local copies through a session the caller already has
+
+    Parameters
+    ----------
+    session
+        The session to write through
+
+    reads
+        The reads to record
+
+    Returns
+    -------
+    :
+        The rows written, flushed
+    """
+    rows = [
+        LocalHeaderReadRecord(
+            file_id=read.file_id,
+            local_path=read.local_path,
+            outcome=read.outcome,
+            error=read.error,
+            bytes_read=read.bytes_read,
+            n_reads=read.n_reads,
+            seconds=read.seconds,
+        )
+        for read in reads
+    ]
     for row in rows:
         session.add(row)
     session.flush()

@@ -60,7 +60,7 @@ they are reused here for the revised set, and "What changed in review" maps old 
 | 36 | **Expensive retrievals are asked for, never defaulted into.** Reading time bounds is opt-in, per call. The default path is search records, filenames, and one 64 KiB prefix per simulation where a header is needed, read from a local copy where one exists (`prefer_local=True`, the default) and from a data node otherwise. |
 | 36b | **Enrichment reads only the first and last time bounds of a file, never every value.** Checking a file's contents for gaps, irregular steps or missing values is a different and much more expensive thing, and not enrichment. *One exception, added in C2:* climatology bounds are read in full when they are stored in one piece, because then it costs nothing and whether they meet end to end decides whether they give a range at all. |
 | 36c | **A fast path may guess, if the guess is named and the slow path can check it.** Filename ends, search-record points, the width of a reporting interval and a missing `branch_time_in_child` all rest on an assumption; each stored value names its assumption, and each answer built on one says so. See [part two](enrichment-sources.md#fast-paths-that-guess-and-the-slow-path-that-checks). |
-| 37 | **Parallel enrichment is pluggable per kind of retrieval**, with a default for each, because what is slow depends on the system (local reads included). See "Parallel enrichment". |
+| 37 | **Parallel enrichment is pluggable per place the bytes are read from** (a data node or a local copy), opt-in, because what is slow depends on the system (local reads included). See "Parallel enrichment". |
 
 ## Fixes to what is built (PRs R1 to R3)
 
@@ -498,29 +498,34 @@ The work splits into four stages, and only one of them is worth spreading out:
 | parse | beside the retrieve, in the same worker | cheap, and parsing in the worker means parsed results (small) rather than bytes cross back |
 | record | the calling thread, in batches | writes to the database |
 
-Kinds of retrieval, and their defaults:
+Where the bytes come from, and how reading from there is run:
 
-| Kind | Default | Notes |
+| Where | Default | Notes |
 |---|---|---|
-| from the database (search records, filenames) | inline | no I/O beyond the session |
-| remote prefix, remote values | the existing threaded fan-out in `esmporium.headers.run`, with its per-data-node cap | threads are right for waiting on the network |
-| local prefix, local values | a small thread pool | a guess, and the knob most likely to need turning |
+| the database (search records, filenames) | inline | no I/O beyond the session |
+| `ReadLocation.REMOTE`: a data node | one at a time, in the calling thread | threads are right for waiting on the network; the per-data-node cap applies |
+| `ReadLocation.LOCAL`: a downloaded copy | one at a time, in the calling thread | the knob most likely to need turning, because some shared filesystems are slow |
 
-The interface is `executors: Mapping[RetrievalKind, concurrent.futures.Executor]`.
-Anything implementing the standard `Executor` interface fits:
-a `ThreadPoolExecutor` of a different size, a `ProcessPoolExecutor`,
-or a dask cluster's `Client.get_executor()`.
-That is the flexibility we owe users on systems we do not know,
-without us writing a scheduler.
-The per-data-node cap stays ours, because it is a courtesy to the data nodes rather than a tuning choice.
+The interface is `executors: Mapping[ReadLocation, concurrent.futures.Executor]`,
+and parallelism is opt-in, as it is for search and downloads.
+What fits is a `ThreadPoolExecutor`: the session, the per-data-node cap, the selector
+and the health records all stay in the calling process, so nothing has to be pickled.
+The per-data-node cap stays ours, because it is a courtesy to the data nodes rather
+than a tuning choice.
+Whether header and time-bounds reads need different pools was asked and answered no:
+that difference is a budget, not a pool (see "PR P" below).
 
-For processes to work, retrieve-and-parse is a top-level function over frozen dataclasses of plain values,
-with no `Session` crossing the boundary: the seam PR A's value types already provide.
-Threads parallelise waiting but not `h5py` parsing,
-which runs behind a global lock (see [part two](enrichment-sources.md#the-decision)).
+**Threads only help because the bytes are fetched outside `h5py`.**
+`h5py` holds one lock for the whole of each call, and a fetch made from inside it holds
+the lock for a round trip, so threads waited on the network one at a time. The
+netCDF-4 reader now runs `h5netcdf` over only the bytes already held, and a read of
+anything else raises, is fetched once the lock is free, and the read starts again (see
+[part two](enrichment-sources.md#the-decision)). Processes were the other way round the
+lock, and were turned down because everything stateful would have had to cross a
+process boundary; `pyfive` was the third, and measured too expensive.
 
-Every retrieval, local ones included, records how long it took and how many bytes it read,
-as `HeaderReadCall` already does for remote reads,
+Every retrieval, local ones included, records how long it took and how many bytes it read:
+`HeaderReadCallRecord` per HTTP attempt, and `LocalHeaderReadRecord` per read of a local copy,
 so a user tuning `executors` is looking at numbers rather than guessing.
 
 And one lesson carried over from the download work (PLAN step 8):
@@ -528,7 +533,7 @@ the download prototype grew an adaptive scheduler (AIMD congestion control, node
 about 330 lines) **none of which ever fired against the real network**.
 So: fixed pools, configurable; adaptation only if a measurement asks for it.
 
-Parallel enrichment lands after the serial path (C4) and the integration tests (D),
+Parallel enrichment landed after the serial path (C4) and the integration tests (D),
 so it is a change to how retrievals are run and not to what they return.
 
 ## The plan from here
@@ -717,6 +722,29 @@ As above, plus two things PR D's live run found, both marked `TODO PR P` in
   the next route: in that run a second CEDA route, a 404, a 30 s connect timeout and
   four 502s, most of the run's time. Stopping on the file-level outcomes is a small
   change, measured together with the budget.
+
+As built:
+
+- **Reads fetch outside `h5py`'s lock** (`esmporium.headers.hdf5`): every byte source
+  has `held_only()`, inside which a read of bytes not held raises
+  `BytesNotHeldError`, and `fetch()`, which gets them within the budget. Measured live
+  on 2026-12-14, ten CMIP6 `tas` files with their time bounds, 8 threads, 8 per data
+  node: 70.7 s before, 21.7 s after, against 90.7 s one at a time.
+- **`executors: Mapping[ReadLocation, Executor]`** on `enrich_datasets`,
+  `read_first_headers` and `build_header_facts_provider`, replacing `max_workers`;
+  `read_headers` takes one `executor`. Local copies are read through the `LOCAL`
+  executor; their locations are looked up in the calling thread first.
+- **A budget per kind of read**: `ReadBudget`, with `HEADER_READ_BUDGET` (8 requests,
+  1 MiB, as before) and `TIME_BOUNDS_READ_BUDGET` (32 requests, 2 MiB). Not scaled by
+  file size: the requests follow the depth of the time variable's chunk index, not
+  the size of the file. ACCESS-CM2 `piControl` needs 11 and now reads.
+  `enrich_datasets` takes `header_budget` and `time_bounds_budget`, and a version a
+  budget stopped is reported in `cannot_enrich` naming the argument to raise.
+- **`TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop**
+  (`HeaderReadOutcome.stops_this_file`).
+- **`LocalHeaderReadRecord`**, one row per read of a local copy: outcome, bytes, reads
+  and seconds. `bytes_read` and `n_requests` left `FileMetadataDoc`: they are the cost
+  of a read, not a fact about the file.
 
 ### PR E — `download_by_id`
 

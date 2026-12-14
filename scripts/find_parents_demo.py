@@ -28,6 +28,8 @@ import argparse
 import logging
 import tempfile
 import warnings
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 from sqlmodel import Session, create_engine, select
@@ -38,6 +40,7 @@ from esmporium.db import (
     DatasetVersionParentInfo,
     HeaderReadCallRecord,
     ParentVersionChoice,
+    ReadLocation,
     aggregate_header_read_health,
     build_header_facts_provider,
     build_parent_searcher_with_file_access,
@@ -104,6 +107,33 @@ def heading(text: str) -> None:
     """
     print(f"\n{text}")
     print("-" * len(text))
+
+
+def _header_executors(
+    stack: ExitStack, max_workers: int | None
+) -> dict[ReadLocation, ThreadPoolExecutor] | None:
+    """
+    Get one thread pool for every kind of header read, or `None` to read serially
+
+    Parameters
+    ----------
+    stack
+        What shuts the pool down when the demo is done with it
+
+    max_workers
+        How many headers to read at once, or `None` for one at a time
+
+    Returns
+    -------
+    :
+        The executors to read with
+    """
+    if max_workers is None:
+        return None
+
+    pool = stack.enter_context(ThreadPoolExecutor(max_workers=max_workers))
+
+    return dict.fromkeys(ReadLocation, pool)
 
 
 def main() -> None:
@@ -192,17 +222,21 @@ def main() -> None:
             print("(CMIP7 publishes its parent in the index, so no header is needed)")
 
         heading("3. walking the ancestry")
-        result = find_parents(
-            session,
-            version_ids,
-            until_experiment=until,
-            searcher=build_parent_searcher_with_file_access(),
-            facts_provider=build_header_facts_provider(
-                fixes=None if arguments.no_fixes else fixes_from_mapping(PARENT_FIXES),
-                max_workers=arguments.max_workers,
-            ),
-            check_until_exists=False,
-        )
+        with ExitStack() as stack:
+            executors = _header_executors(stack, arguments.max_workers)
+            result = find_parents(
+                session,
+                version_ids,
+                until_experiment=until,
+                searcher=build_parent_searcher_with_file_access(),
+                facts_provider=build_header_facts_provider(
+                    fixes=(
+                        None if arguments.no_fixes else fixes_from_mapping(PARENT_FIXES)
+                    ),
+                    executors=executors,
+                ),
+                check_until_exists=False,
+            )
         session.commit()
         print(
             f"{result.hops} hop(s), {len(result.linked)} link(s), "

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -31,20 +31,17 @@ from esmporium.headers.fetching import (
     DEFAULT_READ_TIMEOUT_SECONDS,
     read_header,
 )
-from esmporium.headers.sources import (
-    DEFAULT_BLOCK_BYTES,
-    DEFAULT_MAX_BYTES,
-    DEFAULT_MAX_REQUESTS,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from concurrent.futures import Executor
 
     from tenacity import Retrying
 
     from esmporium.downloads import DataNodeSelector, Route
     from esmporium.headers.contents import FileHeader
     from esmporium.headers.health import HeaderReadCallObserver
+    from esmporium.headers.sources import ReadBudget
 
 logger = logging.getLogger(__name__)
 
@@ -211,9 +208,7 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
     limiter: DataNodeLimiter = no_data_node_limit,
     time_bounds: bool = False,
     time_variable: str = DEFAULT_TIME_VARIABLE,
-    block_bytes: int = DEFAULT_BLOCK_BYTES,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    max_requests: int = DEFAULT_MAX_REQUESTS,
+    budget: ReadBudget | None = None,
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
     retrying: Retrying | None = None,
@@ -252,14 +247,10 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
     time_variable
         Which variable is the time coordinate
 
-    block_bytes
-        The least to fetch per request
-
-    max_bytes
-        The most to fetch from one file before giving up on it
-
-    max_requests
-        The most range requests to make of one file
+    budget
+        How much may be fetched from one file before giving up on it, or `None` for
+        the default for this kind of read (see
+        [default_read_budget][esmporium.headers.default_read_budget])
 
     connect_timeout
         How long to wait for a node to accept a connection
@@ -325,9 +316,7 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
                     route,
                     time_bounds=time_bounds,
                     time_variable=time_variable,
-                    block_bytes=block_bytes,
-                    max_bytes=max_bytes,
-                    max_requests=max_requests,
+                    budget=budget,
                     published_size=request.published_size,
                     connect_timeout=connect_timeout,
                     read_timeout=read_timeout,
@@ -347,15 +336,23 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
             if error.outcome.stops_this_data_node:
                 abandoned_nodes.add(route.data_node)
 
-            # TODO PR P: an outcome in `_PERMANENT_OUTCOMES` which is a fact about the
-            # *file* (`TRUNCATED_HEADER`, `UNSUPPORTED_FORMAT`) is the same on every
-            # mirror, as `HeaderReadOutcome.TRUNCATED_HEADER` says, so trying the next
-            # route cannot succeed. This loop tries it anyway. Measured 2026-12-11,
-            # live: one ACCESS-CM2 `piControl` file over its budget went on to a second
-            # CEDA route (the same budget failure again), then a 404, a 30 s connect
-            # timeout and four 502s before giving up. Stopping here for those two
-            # outcomes is a small change; it is left for PR P with the budget itself
-            # (see `DEFAULT_MAX_REQUESTS`), so that both are measured together.
+            if error.outcome.stops_this_file:
+                # Every mirror holds the same bytes, so every mirror would answer the
+                # same way. Measured 2026-12-11, live: an ACCESS-CM2 `piControl` file
+                # over its budget went on to a second CEDA route (the same failure),
+                # a 404, a 30 s connect timeout and four 502s before giving up.
+                logger.debug(
+                    "%s failed for %s (%s), which every route would repeat; giving up",
+                    route.data_node,
+                    request.label,
+                    error.outcome,
+                    extra={
+                        "data_node": route.data_node,
+                        "file_name": request.label,
+                        "outcome": str(error.outcome),
+                    },
+                )
+                break
 
             logger.debug(
                 "%s failed for %s (%s), trying the next route",
@@ -392,13 +389,11 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
     on_result: ResultCallback | None = None,
     time_bounds: bool = False,
     time_variable: str = DEFAULT_TIME_VARIABLE,
-    block_bytes: int = DEFAULT_BLOCK_BYTES,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    max_requests: int = DEFAULT_MAX_REQUESTS,
+    budget: ReadBudget | None = None,
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
     retrying: Retrying | None = None,
-    max_workers: int | None = None,
+    executor: Executor | None = None,
     per_data_node: int | None = DEFAULT_PER_DATA_NODE,
 ) -> tuple[HeaderReadResult, ...]:
     """
@@ -437,14 +432,10 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
     time_variable
         Which variable is the time coordinate
 
-    block_bytes
-        The least to fetch per request
-
-    max_bytes
-        The most to fetch from one file before giving up on it
-
-    max_requests
-        The most range requests to make of one file
+    budget
+        How much may be fetched from one file before giving up on it, or `None` for
+        the default for this kind of read (see
+        [default_read_budget][esmporium.headers.default_read_budget])
 
     connect_timeout
         How long to wait for a node to accept a connection
@@ -455,16 +446,23 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
     retrying
         The retry policy for one route, or `None` for the default
 
-    max_workers
-        How many files to read at once, or `None` to read them one at a time
+    executor
+        Where to run the reads, or `None` to read one file at a time in this thread
 
         Serial by default, as downloading is: parallelism is worth asking for
-        deliberately rather than being the thing that happens when nobody chose.
+        deliberately rather than being the thing that happens when nobody chose. Pass
+        a `concurrent.futures.ThreadPoolExecutor`; its size is how many files are
+        read at once. The executor is the caller's, and is not shut down here.
+
+        Threads are what fits: a read spends its time waiting on a data node, the
+        netCDF-4 reader waits outside `h5py`'s lock (see
+        [esmporium.headers.hdf5][]), and the per-data-node limit, the client and
+        `on_result` are shared in this process.
 
     per_data_node
         How many reads may be in flight against one data node, or `None` for no limit
 
-        Only applied when reading in parallel, since one at a time cannot exceed it.
+        Only applied when an `executor` is given, since one at a time cannot exceed it.
 
     Returns
     -------
@@ -478,10 +476,9 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
     if not ordered:
         return ()
 
-    in_parallel = max_workers is not None and max_workers > 1
     limiter = (
         build_data_node_limiter(per_data_node)
-        if in_parallel and per_data_node is not None
+        if executor is not None and per_data_node is not None
         else no_data_node_limit
     )
 
@@ -502,9 +499,7 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
             limiter=limiter,
             time_bounds=time_bounds,
             time_variable=time_variable,
-            block_bytes=block_bytes,
-            max_bytes=max_bytes,
-            max_requests=max_requests,
+            budget=budget,
             connect_timeout=connect_timeout,
             read_timeout=read_timeout,
             retrying=retrying,
@@ -516,12 +511,13 @@ def read_headers(  # noqa: PLR0913 - the keyword-only extras are deliberate inje
 
     try:
         todo = tuple(enumerate(ordered))
-        if in_parallel:
-            # `map` keeps the input order and, if a worker raises, re-raises once the
-            # executor has joined the rest -- so whatever the other workers handed to
-            # `on_result` has already been acted on.
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                finished = list(executor.map(read_one, todo))
+        if executor is not None:
+            # Every read is waited for before any error is raised, so whatever the
+            # other reads handed to `on_result` has been acted on, and nothing is
+            # still using the client when it is closed.
+            futures = [executor.submit(read_one, each) for each in todo]
+            wait(futures)
+            finished = [future.result() for future in futures]
         else:
             finished = [read_one(each) for each in todo]
     finally:

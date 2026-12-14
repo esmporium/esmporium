@@ -84,7 +84,9 @@ from esmporium.db.file_access_to_database import (
 from esmporium.db.file_headers_to_database import (
     DEFAULT_MAX_FILE_CANDIDATES,
     FileCandidate,
+    FirstHeaderReads,
     HeaderRead,
+    ReadLocation,
     RecordedHeader,
     file_candidate,
     file_candidates,
@@ -108,6 +110,7 @@ from esmporium.db.header_health import (
     record_header_read_calls,
     unreliable_data_nodes,
     write_header_read_calls,
+    write_local_header_reads,
 )
 from esmporium.db.parent_headers import (
     HeaderReadPlan,
@@ -216,6 +219,7 @@ from esmporium.db.schema import (
     FileMetadataDoc,
     FileTimeRange,
     HeaderReadCallRecord,
+    LocalHeaderReadRecord,
     ParentResolution,
     ParentVersionChoice,
     RawDocVersionLink,
@@ -335,6 +339,7 @@ __all__ = [
     "FileFactsChangedWarning",
     "FileMetadataDoc",
     "FileTimeRange",
+    "FirstHeaderReads",
     "HeaderRead",
     "HeaderReadCallRecord",
     "HeaderReadHealth",
@@ -345,6 +350,7 @@ __all__ = [
     "HostRanker",
     "IncompleteParentError",
     "IngestedDocument",
+    "LocalHeaderReadRecord",
     "MatchOutcome",
     "NetChange",
     "NoParentFactsProviderError",
@@ -369,6 +375,7 @@ __all__ = [
     "ParentVersionDecision",
     "ParentWalkResult",
     "RawDocVersionLink",
+    "ReadLocation",
     "RecordedHeader",
     "RequirementNameClashError",
     "RequirementNameInUseError",
@@ -511,4 +518,5 @@ __all__ = [
     "version_clause",
     "with_time_ranges",
     "write_header_read_calls",
+    "write_local_header_reads",
 ]

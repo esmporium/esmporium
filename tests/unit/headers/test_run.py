@@ -8,6 +8,7 @@ import builtins
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -216,9 +217,9 @@ def test_results_come_back_in_the_order_they_were_asked_for(
     def handler(http_request: httpx.Request) -> httpx.Response:
         return served(cmip5_netcdf3_header)
 
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(4) as pool:
         results = read_headers(
-            requests, client=client, retrying=no_retry, max_workers=4
+            requests, client=client, retrying=no_retry, executor=pool
         )
 
     assert [result.request.file_id for result in results] == list(range(6))
@@ -239,9 +240,9 @@ def test_one_file_failing_does_not_stop_the_others(
 
         return served(cmip5_netcdf3_header)
 
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(3) as pool:
         results = read_headers(
-            requests, client=client, retrying=no_retry, max_workers=3
+            requests, client=client, retrying=no_retry, executor=pool
         )
 
     assert [result.succeeded for result in results] == [
@@ -271,12 +272,15 @@ def test_each_result_is_handed_over_as_it_finishes(
         for index in range(4)
     )
 
-    with client_for(lambda http_request: served(cmip5_netcdf3_header)) as client:
+    with (
+        client_for(lambda http_request: served(cmip5_netcdf3_header)) as client,
+        ThreadPoolExecutor(2) as pool,
+    ):
         read_headers(
             requests,
             client=client,
             retrying=no_retry,
-            max_workers=2,
+            executor=pool,
             on_result=on_result,
         )
 
@@ -322,14 +326,14 @@ def test_no_more_than_the_cap_runs_against_one_node_at_once(
     )
 
     results: list[tuple] = []
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(6) as pool:
         worker = threading.Thread(
             target=lambda: results.append(
                 read_headers(
                     requests,
                     client=client,
                     retrying=no_retry,
-                    max_workers=6,
+                    executor=pool,
                     per_data_node=2,
                 )
             )

@@ -15,9 +15,33 @@ from esmporium.downloads import Route
 from esmporium.headers import (
     HeaderReadCall,
     HeaderReadCallObserver,
+    ReadBudget,
     build_header_retrying,
     is_worth_retrying,
 )
+
+
+def blocks_of(block_bytes: int, *, max_requests: int = 8) -> ReadBudget:
+    """
+    Get a generous budget which fetches in blocks of a given size
+
+    Parameters
+    ----------
+    block_bytes
+        The least to fetch per request
+
+    max_requests
+        The most requests
+
+    Returns
+    -------
+    :
+        The budget, with a megabyte of bytes
+    """
+    return ReadBudget(
+        max_requests=max_requests, max_bytes=1 << 20, block_bytes=block_bytes
+    )
+
 
 NODE = "esgf.example.org"
 """A stand-in data node name, which is deliberately not the host in `URL`"""

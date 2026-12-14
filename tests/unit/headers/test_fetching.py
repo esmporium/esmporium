@@ -25,7 +25,7 @@ from esmporium.headers import (
     read_header,
 )
 
-from .conftest import NODE, URL, serving
+from .conftest import NODE, URL, blocks_of, serving
 
 WHOLE_FILE_BYTES = 368702896
 
@@ -75,7 +75,7 @@ def test_a_range_request_from_the_start_is_what_gets_sent(route, client_for, no_
         return partial(EMPTY_CLASSIC_HEADER)
 
     with client_for(handler) as client:
-        header = read_header(client, route, block_bytes=4096, retrying=no_retry)
+        header = read_header(client, route, budget=blocks_of(4096), retrying=no_retry)
 
     assert seen == ["bytes=0-4095"]
     assert dict(header.global_attributes) == {}
@@ -141,7 +141,7 @@ def test_the_published_size_is_the_fallback_when_the_node_is_silent(
             client,
             route,
             retrying=no_retry,
-            block_bytes=len(cmip6_netcdf4_prefix),
+            budget=blocks_of(len(cmip6_netcdf4_prefix)),
             published_size=CMIP6_FILE_SIZE,
         )
 
@@ -222,7 +222,7 @@ class TestReadingTimeBounds:
                     client,
                     route,
                     time_bounds=True,
-                    max_requests=3,
+                    budget=blocks_of(DEFAULT_BLOCK_BYTES, max_requests=3),
                     retrying=no_retry,
                     observer=observer,
                 )
@@ -296,7 +296,7 @@ class TestANodeThatIgnoresTheRange:
             header = read_header(
                 client,
                 route,
-                block_bytes=len(cmip5_netcdf3_header),
+                budget=blocks_of(len(cmip5_netcdf3_header)),
                 retrying=no_retry,
             )
 
@@ -315,7 +315,7 @@ class TestANodeThatIgnoresTheRange:
             read_header(
                 client,
                 route,
-                block_bytes=len(cmip5_netcdf3_header),
+                budget=blocks_of(len(cmip5_netcdf3_header)),
                 retrying=no_retry,
             )
 
@@ -335,7 +335,7 @@ class TestANodeThatIgnoresTheRange:
             read_header(
                 client,
                 route,
-                block_bytes=len(cmip5_netcdf3_header),
+                budget=blocks_of(len(cmip5_netcdf3_header)),
                 retrying=no_retry,
                 observer=observer,
             )
@@ -355,7 +355,7 @@ class TestANodeThatIgnoresTheRange:
             header = read_header(
                 client,
                 route,
-                block_bytes=len(cmip5_netcdf3_header),
+                budget=blocks_of(len(cmip5_netcdf3_header)),
                 retrying=no_retry,
             )
 
@@ -377,7 +377,7 @@ class TestANodeThatIgnoresTheRange:
                     client,
                     route,
                     time_bounds=True,
-                    block_bytes=len(cmip5_netcdf3_header),
+                    budget=blocks_of(len(cmip5_netcdf3_header)),
                     retrying=no_retry,
                     observer=observer,
                 )

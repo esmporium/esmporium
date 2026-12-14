@@ -1549,6 +1549,58 @@ class HeaderReadCallRecord(EsmporiumBase, table=True):
     """
 
 
+class LocalHeaderReadRecord(EsmporiumBase, table=True):
+    """
+    One recorded read of a file's header from a local copy
+
+    The local twin of [HeaderReadCallRecord][esmporium.db.schema.HeaderReadCallRecord],
+    one row per read. There is no data node to judge, so nothing ranks by these rows;
+    they are what tuning how many local reads to run at once is done from.
+    """
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    created_at: datetime.datetime = Field(default_factory=_utcnow, index=True)
+    """When the read was recorded (UTC)"""
+
+    file_id: int = Field(foreign_key="file.id", index=True)
+    """
+    The file whose header was read
+
+    See [File][esmporium.db.schema.File].
+    """
+
+    local_path: str
+    """The local copy that was read"""
+
+    outcome: HeaderReadOutcome | None = Field(
+        default=None, sa_type=AutoString, index=True
+    )
+    """
+    How the read turned out
+
+    See [HeaderReadOutcome][esmporium.datasets.HeaderReadOutcome]: a success, or what
+    was wrong with the bytes. `None` when the copy could not be opened or read at all
+    (an `OSError`), which says nothing about its bytes; [error][(c).error] says what.
+    """
+
+    error: str | None = None
+    """The failure's type and message, or `None` on success"""
+
+    bytes_read: int = Field(sa_type=BigInteger)
+    """How many bytes of the copy the read took"""
+
+    n_reads: int
+    """How many separate reads of the copy it made"""
+
+    seconds: float
+    """How long the read took, in wall-clock seconds"""
+
+
 class DownloadStatus(str, Enum):
     """
     Where a file has got to in being downloaded
@@ -2248,7 +2300,10 @@ class FileMetadataDoc(EsmporiumBase, table=True):
     our column choices, and a parser we get wrong can be run again without a data node.
 
     Mirrors [FileHeader][esmporium.headers.FileHeader], except for its time bounds,
-    which are parsed into [FileTimeRange][esmporium.db.schema.FileTimeRange].
+    which are parsed into [FileTimeRange][esmporium.db.schema.FileTimeRange], and what
+    the read cost, which is a fact about the read rather than the file: it is on
+    [HeaderReadCallRecord][esmporium.db.schema.HeaderReadCallRecord] for a data node and
+    [LocalHeaderReadRecord][esmporium.db.schema.LocalHeaderReadRecord] for a local copy.
     """
 
     # See the note on `Dataset.model_config`.
@@ -2296,12 +2351,6 @@ class FileMetadataDoc(EsmporiumBase, table=True):
 
     `BigInteger` for the same reason as [File.size][esmporium.db.schema.File.size].
     """
-
-    bytes_read: int
-    """How many bytes of the file the read fetched"""
-
-    n_requests: int
-    """How many separate fetches or reads of the file it took"""
 
     data_node_id: int | None = Field(
         default=None, foreign_key="datanode.id", index=True
@@ -2406,8 +2455,6 @@ class FileMetadataDoc(EsmporiumBase, table=True):
             ),
             layout=header.layout,
             file_size=header.file_size,
-            bytes_read=header.bytes_read,
-            n_requests=header.n_requests,
             data_node_id=data_node_id,
             data_access_id=route.data_access_id if route is not None else None,
             url=route.url if route is not None else None,

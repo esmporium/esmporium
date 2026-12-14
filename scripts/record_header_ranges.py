@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import httpx
@@ -57,6 +58,14 @@ class RecordingSource:
         self.reads.append((offset, count))
 
         return self.inner.read(offset, count)
+
+    def held_only(self) -> AbstractContextManager[None]:
+        """Enter the inner source's held-only mode"""
+        return self.inner.held_only()
+
+    def fetch(self, offset: int, count: int) -> None:
+        """Fetch from the inner source"""
+        self.inner.fetch(offset, count)
 
 
 def merged(reads: list[tuple[int, int]]) -> list[tuple[int, int]]:

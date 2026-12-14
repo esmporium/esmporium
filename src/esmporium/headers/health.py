@@ -94,6 +94,39 @@ HeaderReadCallObserver = Callable[[HeaderReadCall], None]
 """Something told about each header-read attempt as it happens"""
 
 
+@dataclass(frozen=True)
+class LocalHeaderRead:
+    """
+    One read of a file's header from a local copy, and what it cost
+
+    The local twin of [HeaderReadCall][(m).HeaderReadCall]: there is no data node and
+    no HTTP, but how long a read took and how much it read are what a choice of how
+    many local reads to run at once is made from, and on some shared filesystems a
+    local read is slower than a data node.
+    """
+
+    file_id: int
+    """See [LocalHeaderReadRecord.file_id][esmporium.db.schema.LocalHeaderReadRecord.file_id]."""  # noqa: E501
+
+    local_path: str
+    """See [LocalHeaderReadRecord.local_path][esmporium.db.schema.LocalHeaderReadRecord.local_path]."""  # noqa: E501
+
+    outcome: HeaderReadOutcome | None
+    """See [LocalHeaderReadRecord.outcome][esmporium.db.schema.LocalHeaderReadRecord.outcome]."""  # noqa: E501
+
+    error: str | None
+    """See [LocalHeaderReadRecord.error][esmporium.db.schema.LocalHeaderReadRecord.error]."""  # noqa: E501
+
+    bytes_read: int
+    """See [LocalHeaderReadRecord.bytes_read][esmporium.db.schema.LocalHeaderReadRecord.bytes_read]."""  # noqa: E501
+
+    n_reads: int
+    """See [LocalHeaderReadRecord.n_reads][esmporium.db.schema.LocalHeaderReadRecord.n_reads]."""  # noqa: E501
+
+    seconds: float
+    """See [LocalHeaderReadRecord.seconds][esmporium.db.schema.LocalHeaderReadRecord.seconds]."""  # noqa: E501
+
+
 def fan_out(*observers: HeaderReadCallObserver) -> HeaderReadCallObserver:
     """
     Turn several observers into one that calls each in turn

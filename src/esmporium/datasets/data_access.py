@@ -532,6 +532,36 @@ class HeaderReadOutcome(str, Enum):
         }
 
     @property
+    def stops_this_file(self) -> bool:
+        """
+        Whether to give up on this file's remaining routes, on every data node
+
+        For outcomes which are facts about the file itself: every mirror holds the
+        same bytes, so every mirror would answer the same way.
+
+        Returns
+        -------
+        :
+            `True` if no other route of this file is worth trying
+
+        Examples
+        --------
+        >>> HeaderReadOutcome.TRUNCATED_HEADER.stops_this_file
+        True
+
+        A node which timed out says nothing about the file's other mirrors:
+
+        >>> HeaderReadOutcome.TIMEOUT.stops_this_file
+        False
+        """
+        return self in {
+            # The read needs more than its budget; every copy has the same layout.
+            HeaderReadOutcome.TRUNCATED_HEADER,
+            # Every copy starts with the same magic bytes.
+            HeaderReadOutcome.UNSUPPORTED_FORMAT,
+        }
+
+    @property
     def counts_against_data_node(self) -> bool:
         """
         Whether this outcome should count against the data node's health

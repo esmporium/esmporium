@@ -9,12 +9,15 @@ remote file, a local copy and a test fixture alike.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from esmporium.headers.errors import TruncatedHeaderError, UnreadableHeaderError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
+    from contextlib import AbstractContextManager
     from types import TracebackType
 
 DEFAULT_BLOCK_BYTES = 64 * 1024
@@ -27,26 +30,96 @@ of a file holds all of it. Readers then ask for many small pieces, and a block t
 those into one fetch.
 """
 
-DEFAULT_MAX_BYTES = 1024 * 1024
-"""The most a source fetches from one file, by default"""
 
-# TODO PR P: eight is not enough for every file. Measured 2026-12-11, live: ACCESS-CM2
-# `piControl` `tas` `Amon` (one 449 MB netCDF-4 file, 0950-01 to 1449-12) needs bytes
-# 346 MB in to reach its last time bounds, and the read stops with
-# `TruncatedHeaderError` after its eighth fetch, so that version's range stays
-# filename-only. The 1pctCO2 file of the same model (135 MB) fits. Whether the answer is
-# a bigger default, a budget per kind of read (a header alone needs one fetch; bounds
-# need more), or a budget scaled by file size is for PR P, which is where reads are
-# planned per kind of retrieval -- see `docs/further-background/enrichment-storage.md`,
-# "PR P".
-DEFAULT_MAX_REQUESTS = 8
-"""
-The most separate fetches a source makes of one file, by default
+@dataclass(frozen=True)
+class ReadBudget:
+    """
+    How much one read of one file may fetch before it gives up
 
-Reading a header takes one. Reading the first and last time bounds as well takes a
-few more where the time values are stored apart from the header: one for each end,
-and one for an index of where the values are, if that lies past the first block.
+    A ceiling, not a target: a read stops fetching as soon as the reader has what it
+    asked for, so a file which needs less than the budget costs only what it needs.
+    The budget exists so that a pathological file cannot be fetched in full, one
+    request at a time, which is the cost reading only a header exists to avoid.
+    """
+
+    max_requests: int
+    """The most separate fetches of the file"""
+
+    max_bytes: int
+    """The most bytes to fetch from the file in total"""
+
+    block_bytes: int = DEFAULT_BLOCK_BYTES
+    """The least to fetch whenever a read misses what is held"""
+
+
+HEADER_READ_BUDGET = ReadBudget(max_requests=8, max_bytes=1024 * 1024)
 """
+The budget for reading a file's header alone
+
+A header takes one fetch on every file sampled, global and variable attributes
+included. The headroom is for a netCDF-4 file whose attributes are stored late.
+"""
+
+TIME_BOUNDS_READ_BUDGET = ReadBudget(
+    max_requests=32, max_bytes=32 * DEFAULT_BLOCK_BYTES
+)
+"""
+The budget for reading a file's header and its first and last time bounds
+
+In a chunked netCDF-4 file each end of the time variable and of its bounds is found
+by walking that variable's chunk index, and each node of the index can sit anywhere
+in the file, so the fetches grow with how deep the index is -- with the number of
+chunks, roughly its logarithm -- and not with the file's size. Measured: 2 requests on
+the CMIP5 and CMIP7 files recorded, 6 on the CMIP6 one, and 11 (704 KiB) on ACCESS-CM2
+`piControl` `tas` `Amon`, one 449 MB file of 6,000 steps (2026-12-14). Thirty-two is
+about three times the deepest seen, and the bytes are a whole block per request, so
+the byte ceiling can never be reached before the request ceiling.
+"""
+
+
+def default_read_budget(*, time_bounds: bool) -> ReadBudget:
+    """
+    Get the budget for a kind of read
+
+    Parameters
+    ----------
+    time_bounds
+        Whether the read takes the first and last time bounds as well as the header
+
+    Returns
+    -------
+    :
+        [TIME_BOUNDS_READ_BUDGET][(m).TIME_BOUNDS_READ_BUDGET] or
+        [HEADER_READ_BUDGET][(m).HEADER_READ_BUDGET]
+    """
+    return TIME_BOUNDS_READ_BUDGET if time_bounds else HEADER_READ_BUDGET
+
+
+class BytesNotHeldError(Exception):
+    """
+    A read asked for bytes the source does not hold, while it was told not to fetch
+
+    Not a failure. Raised only inside [ByteSource.held_only][(m).ByteSource.held_only],
+    so that a reader running under a lock (`h5py`'s) leaves it before the bytes are
+    fetched; whoever is driving the read fetches them with
+    [ByteSource.fetch][(m).ByteSource.fetch] and reads again.
+    """
+
+    def __init__(self, offset: int, count: int) -> None:
+        """
+        Initialise
+
+        Parameters
+        ----------
+        offset
+            Where the read wanted to start
+
+        count
+            How many bytes it wanted
+        """
+        super().__init__(f"{count} bytes from offset {offset} are not held")
+        self.offset = offset
+        self.count = count
 
 
 class ByteSource(Protocol):
@@ -117,6 +190,43 @@ class ByteSource(Protocol):
         esmporium.headers.UnreadableHeaderError
             The bytes asked for run past the end of the file, so whatever pointed
             there is wrong.
+
+        BytesNotHeldError
+            Inside [held_only][(c).held_only], the bytes are not held yet.
+        """
+
+    def held_only(self) -> AbstractContextManager[None]:
+        """
+        Serve only the bytes already held, raising for the rest rather than fetching
+
+        For a reader that runs under a lock: it reads inside this, and on a
+        [BytesNotHeldError][(m).BytesNotHeldError] the caller leaves the lock,
+        [fetches][(c).fetch] the bytes and reads again, so the wait for them is not
+        spent holding the lock.
+
+        Returns
+        -------
+        :
+            A context manager
+        """
+
+    def fetch(self, offset: int, count: int) -> None:
+        """
+        Fetch bytes not yet held, within the source's budget
+
+        Parameters
+        ----------
+        offset
+            Where to start
+
+        count
+            How many bytes are wanted
+
+        Raises
+        ------
+        esmporium.headers.TruncatedHeaderError
+            The source cannot get them: they are not held and it does not fetch, or
+            fetching them would exceed its budget.
         """
 
 
@@ -254,7 +364,40 @@ class HeldBytesSource:
             if start <= offset and offset + count <= start + len(piece):
                 return piece[offset - start : offset - start + count]
 
-        raise TruncatedHeaderError(
+        raise self._not_held(offset, count)
+
+    def held_only(self) -> AbstractContextManager[None]:
+        """
+        Do nothing differently: this source only ever serves what it holds
+
+        Returns
+        -------
+        :
+            A context manager which changes nothing
+        """
+        return nullcontext()
+
+    def fetch(self, offset: int, count: int) -> None:
+        """
+        Refuse, because this source has nowhere to fetch from
+
+        Parameters
+        ----------
+        offset
+            Where to start
+
+        count
+            How many bytes are wanted
+
+        Raises
+        ------
+        TruncatedHeaderError
+            Always.
+        """
+        raise self._not_held(offset, count)
+
+    def _not_held(self, offset: int, count: int) -> TruncatedHeaderError:
+        return TruncatedHeaderError(
             offset + count,
             reason=(
                 f"only {self._bytes_read} bytes of it are held, in "
@@ -268,37 +411,54 @@ class BlockCache:
     The bytes of a file fetched so far, and the rule for fetching more
 
     Shared by every source which fetches: a read of bytes it does not hold fetches at
-    least `block_bytes` from where the read starts, and refuses to go past a budget of
+    least a block from where the read starts, and refuses to go past a budget of
     bytes and of fetches. Subclasses say how one fetch is done.
     """
 
-    def __init__(
-        self,
-        *,
-        block_bytes: int = DEFAULT_BLOCK_BYTES,
-        max_bytes: int = DEFAULT_MAX_BYTES,
-        max_requests: int = DEFAULT_MAX_REQUESTS,
-    ) -> None:
+    def __init__(self, *, budget: ReadBudget = HEADER_READ_BUDGET) -> None:
         """
         Initialise
 
         Parameters
         ----------
-        block_bytes
-            The least to fetch whenever a read misses what is held
-
-        max_bytes
-            The most to fetch from the file in total
-
-        max_requests
-            The most separate fetches to make of the file
+        budget
+            How much may be fetched from the file
         """
-        self.block_bytes = block_bytes
-        self.max_bytes = max_bytes
-        self.max_requests = max_requests
+        self.budget = budget
         self._pieces: dict[int, bytes] = {}
         self._bytes_read = 0
         self._n_requests = 0
+        self._held_only = False
+
+    @property
+    def block_bytes(self) -> int:
+        """
+        The least fetched whenever a read misses what is held
+
+        Returns
+        -------
+        :
+            The count of bytes
+        """
+        return self.budget.block_bytes
+
+    @contextmanager
+    def held_only(self) -> Iterator[None]:
+        """
+        Serve only the bytes already held, raising for the rest rather than fetching
+
+        See [ByteSource.held_only][(m).ByteSource.held_only].
+
+        Yields
+        ------
+        :
+            Nothing
+        """
+        self._held_only = True
+        try:
+            yield
+        finally:
+            self._held_only = False
 
     @property
     def bytes_read(self) -> int:
@@ -398,36 +558,87 @@ class BlockCache:
         ------
         TruncatedHeaderError
             Fetching them would go past the budget.
+
+        BytesNotHeldError
+            Inside [held_only][(c).held_only], they are not held.
         """
         held = self._held(offset, count)
         if held is not None:
             return held
 
+        if self._held_only:
+            check_within_file(offset, count, size=self._file_size())
+            raise BytesNotHeldError(offset, count)
+
+        return self._fetch_block(offset, count)[:count]
+
+    def fetch(self, offset: int, count: int) -> None:
+        """
+        Fetch bytes not yet held, within the budget
+
+        Parameters
+        ----------
+        offset
+            Where to start
+
+        count
+            How many bytes are wanted
+
+        Raises
+        ------
+        TruncatedHeaderError
+            Fetching them would go past the budget.
+        """
+        if self._held(offset, count) is None:
+            self._fetch_block(offset, count)
+
+    def _fetch_block(self, offset: int, count: int) -> bytes:
+        """
+        Fetch at least a block from `offset`, within the budget, and keep it
+
+        Parameters
+        ----------
+        offset
+            Where to start
+
+        count
+            How many bytes are wanted
+
+        Returns
+        -------
+        :
+            What was fetched, starting at `offset`: at least `count` bytes
+
+        Raises
+        ------
+        TruncatedHeaderError
+            Fetching them would go past the budget.
+        """
         size = self._file_size()
         check_within_file(offset, count, size=size)
-        end = min(size, offset + max(count, self.block_bytes))
+        end = min(size, offset + max(count, self.budget.block_bytes))
 
-        if self._n_requests + 1 > self.max_requests:
+        if self._n_requests + 1 > self.budget.max_requests:
             raise TruncatedHeaderError(
                 offset + count,
                 reason=(
-                    f"getting them would take a fetch beyond the {self.max_requests} "
-                    "this read may make"
+                    "getting them would take a fetch beyond the "
+                    f"{self.budget.max_requests} this read may make"
                 ),
             )
 
-        if self._bytes_read + (end - offset) > self.max_bytes:
+        if self._bytes_read + (end - offset) > self.budget.max_bytes:
             # Shrunk to only what was asked for before giving up, so a read near the
             # budget is not refused for the sake of a block it did not need.
             end = offset + count
 
-        if self._bytes_read + (end - offset) > self.max_bytes:
+        if self._bytes_read + (end - offset) > self.budget.max_bytes:
             raise TruncatedHeaderError(
                 offset + count,
                 reason=(
-                    f"getting them would take this read past the {self.max_bytes} "
-                    f"bytes it may fetch, of which it has already fetched "
-                    f"{self._bytes_read}"
+                    "getting them would take this read past the "
+                    f"{self.budget.max_bytes} bytes it may fetch, of which it has "
+                    f"already fetched {self._bytes_read}"
                 ),
             )
 
@@ -436,7 +647,7 @@ class BlockCache:
         self._bytes_read += len(fetched)
         self._n_requests += 1
 
-        return fetched[:count]
+        return fetched
 
 
 class LocalFileSource(BlockCache):
@@ -453,9 +664,7 @@ class LocalFileSource(BlockCache):
         self,
         path: os.PathLike[str] | str,
         *,
-        block_bytes: int = DEFAULT_BLOCK_BYTES,
-        max_bytes: int = DEFAULT_MAX_BYTES,
-        max_requests: int = DEFAULT_MAX_REQUESTS,
+        budget: ReadBudget = HEADER_READ_BUDGET,
     ) -> None:
         """
         Initialise, opening the file
@@ -465,18 +674,10 @@ class LocalFileSource(BlockCache):
         path
             The file to read
 
-        block_bytes
-            The least to read whenever a read misses what is held
-
-        max_bytes
-            The most to read from the file in total
-
-        max_requests
-            The most separate reads to make of the file
+        budget
+            How much may be read from the file
         """
-        super().__init__(
-            block_bytes=block_bytes, max_bytes=max_bytes, max_requests=max_requests
-        )
+        super().__init__(budget=budget)
         self.path = path
         self._handle = open(path, "rb")
         self._size = os.fstat(self._handle.fileno()).st_size
