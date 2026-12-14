@@ -47,6 +47,7 @@ from esmporium.headers import (
     DEFAULT_MAX_REQUESTS,
     DEFAULT_PER_DATA_NODE,
     HeaderParseError,
+    HeaderReaderUnavailableError,
     HeaderRequest,
     LocalFileSource,
     fan_out,
@@ -468,6 +469,10 @@ def _read_a_local_copy(  # noqa: PLR0913 - the read's budget, passed through
                 max_requests=max_requests,
             ) as source:
                 header = read_file_header(source, time_bounds=time_bounds)
+        except HeaderReaderUnavailableError:
+            # A missing install, not a bad copy: no other copy or data node will read
+            # this either, so stop with the message saying what to install.
+            raise
         except (OSError, HeaderParseError) as error:
             logger.warning(
                 "could not read the downloaded copy of %s at %s: %s",

@@ -295,7 +295,8 @@ class HeaderReaderUnavailableError(UnsupportedHeaderFormatError):
             self,
             "this file is netCDF-4/HDF5, and reading it needs h5netcdf, which is "
             "not installed. Install the optional extra with "
-            "`pip install esmporium[headers]` (or `uv add 'esmporium[headers]'`). "
+            "`pip install esmporium[headers]` (or `uv add 'esmporium[headers]'`), "
+            "or, in a checkout of esmporium, run `make virtual-environment`. "
             "Classic netCDF files need nothing installed, which is why h5netcdf is "
             "an extra rather than a dependency.",
         )
