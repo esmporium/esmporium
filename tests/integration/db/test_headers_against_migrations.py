@@ -24,6 +24,7 @@ from esmporium.db.schema import (
     DatasetVersionParentInfo,
     File,
     HeaderReadCallRecord,
+    LocalHeaderReadRecord,
     ParentResolution,
 )
 
@@ -90,6 +91,44 @@ def test_a_header_read_call_row_round_trips(migrated):
     assert row.bytes_requested == 65536
     assert row.bytes_transferred == 6364
     assert row.range_honoured
+    assert row.created_at is not None
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"),
+    [
+        pytest.param(HeaderReadOutcome.SUCCESS, None, id="read"),
+        pytest.param(
+            HeaderReadOutcome.TRUNCATED_HEADER,
+            "TruncatedHeaderError: over budget",
+            id="bad-bytes",
+        ),
+        pytest.param(None, "PermissionError: denied", id="not-opened"),
+    ],
+)
+def test_a_local_header_read_row_round_trips(migrated, outcome, error):
+    """Every column survives, including an outcome of `None` for a copy not opened"""
+    with Session(migrated) as session:
+        file_id, _, _ = _a_file(session)
+
+        session.add(
+            LocalHeaderReadRecord(
+                file_id=file_id,
+                local_path="/data/tas.nc",
+                outcome=outcome,
+                error=error,
+                bytes_read=3_000_000_000,
+                n_reads=3,
+                seconds=0.05,
+            )
+        )
+        session.commit()
+
+        row = session.exec(select(LocalHeaderReadRecord)).one()
+
+    assert row.outcome == outcome
+    assert row.error == error
+    assert (row.bytes_read, row.n_reads) == (3_000_000_000, 3)
     assert row.created_at is not None
 
 

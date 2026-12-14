@@ -516,7 +516,7 @@ class TestTheProvider:
                 build_header_facts_provider(
                     client=client,
                     # One attempt, so the test does not wait out a backoff.
-                    max_workers=None,
+                    executors=None,
                 )(session, version_ids)
                 session.commit()
 

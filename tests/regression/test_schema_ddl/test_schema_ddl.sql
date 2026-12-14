@@ -308,6 +308,26 @@ CREATE TABLE filetimerange (
 
 CREATE INDEX ix_filetimerange_file_id ON filetimerange (file_id);
 
+CREATE TABLE localheaderreadrecord (
+	id INTEGER NOT NULL,
+	created_at DATETIME NOT NULL,
+	file_id INTEGER NOT NULL,
+	local_path VARCHAR NOT NULL,
+	outcome VARCHAR,
+	error VARCHAR,
+	bytes_read BIGINT NOT NULL,
+	n_reads INTEGER NOT NULL,
+	seconds FLOAT NOT NULL,
+	CONSTRAINT pk_localheaderreadrecord PRIMARY KEY (id),
+	CONSTRAINT fk_localheaderreadrecord_file_id_file FOREIGN KEY(file_id) REFERENCES file (id)
+);
+
+CREATE INDEX ix_localheaderreadrecord_created_at ON localheaderreadrecord (created_at);
+
+CREATE INDEX ix_localheaderreadrecord_file_id ON localheaderreadrecord (file_id);
+
+CREATE INDEX ix_localheaderreadrecord_outcome ON localheaderreadrecord (outcome);
+
 CREATE TABLE datanodecallrecord (
 	id INTEGER NOT NULL,
 	created_at DATETIME NOT NULL,
@@ -434,8 +454,6 @@ CREATE TABLE filemetadatadoc (
 	variable_attributes VARCHAR NOT NULL,
 	layout VARCHAR NOT NULL,
 	file_size BIGINT NOT NULL,
-	bytes_read INTEGER NOT NULL,
-	n_requests INTEGER NOT NULL,
 	data_node_id INTEGER,
 	data_access_id INTEGER,
 	url VARCHAR,

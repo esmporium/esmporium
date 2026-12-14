@@ -20,6 +20,7 @@ from esmporium.db.file_headers_to_database import (
     DEFAULT_MAX_FILE_CANDIDATES,
     FileCandidate,
     HeaderRead,
+    ReadLocation,
     file_candidates,
     read_first_headers,
     record_file_header,
@@ -36,11 +37,7 @@ from esmporium.downloads import DEFAULT_DATA_NODE_SELECTOR
 from esmporium.enrich.global_attributes import (
     GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
 )
-from esmporium.headers import (
-    DEFAULT_BLOCK_BYTES,
-    DEFAULT_MAX_BYTES,
-    DEFAULT_PER_DATA_NODE,
-)
+from esmporium.headers import DEFAULT_PER_DATA_NODE
 from esmporium.search import (
     ParentInfo,
     build_parent_dataset_request,
@@ -50,6 +47,7 @@ from esmporium.search.search_api_facade.selectors import DEFAULT_SEARCH_API_SELE
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
+    from concurrent.futures import Executor
 
     import httpx
 
@@ -61,9 +59,7 @@ if TYPE_CHECKING:
     from esmporium.downloads import DataNodeSelector
     from esmporium.enrich.global_attributes import GlobalAttributesParser
     from esmporium.fixes import ParentFixes
-    from esmporium.headers import (
-        HeaderReadCallObserver,
-    )
+    from esmporium.headers import HeaderReadCallObserver, ReadBudget
     from esmporium.search import SearchAPICallObserver
     from esmporium.search.search_api_facade.selectors import SearchAPIFacadeSelector
 
@@ -475,9 +471,8 @@ def _read_and_record(  # noqa: PLR0913 - one argument per injection seam
     selector: DataNodeSelector,
     observer: HeaderReadCallObserver | None,
     record_health: bool,
-    block_bytes: int,
-    max_bytes: int,
-    max_workers: int | None,
+    budget: ReadBudget | None,
+    executors: Mapping[ReadLocation, Executor] | None,
     per_data_node: int | None,
 ) -> tuple[HeaderReadPlanItem, ...]:
     """
@@ -500,18 +495,17 @@ def _read_and_record(  # noqa: PLR0913 - one argument per injection seam
         selector=selector,
         observer=observer,
         record_health=record_health,
-        block_bytes=block_bytes,
-        max_bytes=max_bytes,
-        max_workers=max_workers,
+        budget=budget,
+        executors=executors,
         per_data_node=per_data_node,
     )
 
-    for simulation, read in reads.items():
+    for simulation, read in reads.answered.items():
         record_header_parent_facts(
             session, by_simulation[simulation], read, parsers=parsers
         )
 
-    return tuple(item for item in items if item.simulation not in reads)
+    return tuple(item for item in items if item.simulation not in reads.answered)
 
 
 def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection seam
@@ -525,9 +519,8 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
     prefer_local: bool = True,
     observer: HeaderReadCallObserver | None = None,
     record_health: bool = True,
-    block_bytes: int = DEFAULT_BLOCK_BYTES,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    max_workers: int | None = None,
+    budget: ReadBudget | None = None,
+    executors: Mapping[ReadLocation, Executor] | None = None,
     per_data_node: int | None = DEFAULT_PER_DATA_NODE,
 ) -> ParentFactsProvider:
     """
@@ -589,14 +582,14 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
         which is worth having in a test but loses the only evidence a later run could
         rank data nodes by.
 
-    block_bytes
-        The least to fetch per request
+    budget
+        How much may be fetched from one file, or `None` for
+        [HEADER_READ_BUDGET][esmporium.headers.HEADER_READ_BUDGET]
 
-    max_bytes
-        The most to fetch from one file before giving up on it
-
-    max_workers
-        How many headers to read at once, or `None` to read them one at a time
+    executors
+        Where to run the reads from each
+        [ReadLocation][esmporium.db.ReadLocation], or `None` to read one file at a
+        time. See [read_first_headers][esmporium.db.read_first_headers].
 
     per_data_node
         How many reads may be in flight against one data node
@@ -659,9 +652,8 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
             selector=selector,
             observer=observer,
             record_health=record_health,
-            block_bytes=block_bytes,
-            max_bytes=max_bytes,
-            max_workers=max_workers,
+            budget=budget,
+            executors=executors,
             per_data_node=per_data_node,
         )
 

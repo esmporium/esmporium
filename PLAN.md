@@ -110,7 +110,7 @@ interpreted.
 | 11 | `Ancestors` lineage in requirements | 2 | 10 | done · [#67](https://github.com/esmporium/esmporium/pull/67) |
 | **12a** | The `Constraint` protocol, nothing shipped | 3 | 11 | done · [#69](https://github.com/esmporium/esmporium/pull/69) |
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
-| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · P next |
+| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · E left |
 | 13 | `any_of`, `optional` | 3 | — | ready |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
 | 15 | `Aux` | 3 | — | ready |
@@ -154,7 +154,7 @@ the constraint at once.
 | [#83](https://github.com/esmporium/esmporium/pull/83) | **PR C3** — storage: `FileMetadataDoc`, `FileTimeRange`, `DatasetVersionTimeAxis`, `DatasetVersionTimeRange` (with a `TimeRangeStatus`) and `DatasetVersionBranchPoint`, each with conversions to and from its value type; `DatasetVersionParent` renamed `DatasetVersionParentInfo`, its rows kept; `Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND` | 12c | done |
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_datasets`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
-| **P** | parallel enrichment: an executor per kind of retrieval; and the two things D's live run found, both `TODO PR P` in `esmporium.headers`: the 8-request budget is too small for some files' last time bounds, and a budget failure is retried on every mirror | 12c | after D |
+| [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_datasets` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
 | **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
@@ -221,7 +221,8 @@ source into a range with its source and assumption named, and so has the storage
 (C3), the tables those ranges are recorded in, and so has the enrich step (C4), which
 fills them. D, the catalogue reading them and the integration tests that finished 12b,
 has landed: a `Covers` requirement now goes from search to an answer against live ESGF.
-Parallel enrichment (P) is next; `download_by_id` can start beside it. Steps 13, 14, 15 and 18 are ready
+So has parallel enrichment (P), which also reads the time bounds D's live run could
+not. `download_by_id` (E) is what is left of 12c. Steps 13, 14, 15 and 18 are ready
 whenever we want them; 16 is waiting on 15. **Phase 4 has not started**, and step 17 (data loading)
 wants a design pass of its own before it is picked up.
 
@@ -1218,10 +1219,11 @@ work, and where we are up to.
 - **Fixes outrank every published source**, with a mandatory reason and evidence, and a
   branch-time fix is refused if it places the branch outside the parent's recorded
   range.
-- **Parallel enrichment is pluggable per kind of retrieval.** Retrieving is where the
-  time goes, and which retrievals are slow depends on the system — local reads
-  included. Fixed pools, configurable; adaptation only if a measurement asks for it,
-  which is step 8's lesson applied again.
+- **Parallel enrichment is pluggable per place the bytes come from** (a data node or a
+  local copy), and opt-in. Retrieving is where the time goes, and which retrievals are
+  slow depends on the system — local reads included. Fixed pools, configurable;
+  adaptation only if a measurement asks for it, which is step 8's lesson applied
+  again. Threads, not processes: built in P ([#87](https://github.com/esmporium/esmporium/pull/87)), see below.
 
 ### What R1 to C4 leave for the rest of the ladder
 
@@ -1371,18 +1373,22 @@ What the later rungs build on, as it now is in code:
   because no case has been met; a file with no calendar is logged and gets no axis
   row, and a wrong range shows up as a disagreement, so either is the case to build
   one from.
-- **Not done in C4**: a version whose files grew since its range was combined is not
-  planned again (`n_files` shows it; there is no refresh flag), and a local read
-  records no `HeaderReadCall`, only a DEBUG log (P's).
+- **Not done**: a version whose files grew since its range was combined is not
+  planned again (`n_files` shows it; there is no refresh flag).
 - **The first and last bounds cost 2 requests on the CMIP5 and CMIP7 files recorded,
-  and 6 on the CMIP6 one** (C1), whose time values sit 128 MB and 216 MB into the
-  file. The default budget is 8 requests and 1 MiB per file. The recordings are in
+  6 on the CMIP6 one** (C1), whose time values sit 128 MB and 216 MB into the file,
+  **and 11 on ACCESS-CM2 `piControl`** (one 449 MB file of 6,000 steps, measured in
+  P). What it costs follows the depth of the time variable's chunk index, not the
+  file's size. The budget is 8 requests and 1 MiB for a header alone and 32 requests
+  and 2 MiB with the time bounds (P). The recordings are in
   `tests/test-data/headers/`, made with `scripts/record_header_ranges.py`.
 - **The live header tests still do not pass**, and not because of the readers: run on
   2026-12-11, 8 of 10 failed because their helper asks
   `https://esgf.ceda.ac.uk/esg-search/search` for file URLs and that now answers 404,
   and one because CMIP5 BCC-CSM1.1(m)'s `piControl` is not in the search index. The
-  readers themselves read live CMIP6 files in D's end-to-end run.
+  readers themselves read live CMIP6 files in D's end-to-end run. Still so on
+  2026-12-14, after P: 7 of `test_header_read_live.py`'s tests fail on that 404,
+  while the three `find_parents` header tests and both end-to-end tests pass.
 - **Built in D** ([#85](https://github.com/esmporium/esmporium/pull/85), written up under "PR D" in part three): the entry carries its
   version's range rows and the lineage its branch points; why a version has no range
   decides what `Covers` asks for, so the solve and enrich loop always moves on
@@ -1392,6 +1398,23 @@ What the later rungs build on, as it now is in code:
   one kind of axis. That fixed a loop found while building it: six months of padding
   on yearly data asked for the calendar for ever. Requirements finer than a month are
   still refused; `wanted` already sends such a length to the dated rows.
+- **Built in P** ([#87](https://github.com/esmporium/esmporium/pull/87), written up under "PR P" in part three):
+  - **`h5py`'s lock had made threads read one at a time**, because our fetches ran
+    inside its calls. The netCDF-4 reader now runs over only the bytes held, and a
+    miss is fetched outside `h5py` before the read starts again: about 8 ms of parsing
+    per restart against a round trip of a second or two, and no extra requests.
+    Measured live, ten CMIP6 files with their time bounds on 8 threads: 70.7 s before,
+    21.7 s after, 90.7 s one at a time. At the default of 2 reads per data node, files
+    on one node go about twice as fast.
+  - **Two other ways round the lock were measured and turned down.** Processes, because
+    the session, the per-node limit, the selector and the health records would all
+    have had to cross a process boundary. `pyfive`, because it reads a chunked
+    variable's whole chunk index when it is opened: 63 requests for a CMIP6 header
+    `h5py` reads in one, with identical answers.
+  - **`executors` are keyed by `ReadLocation`** (`LOCAL`, `REMOTE`), not by header
+    versus time bounds: that difference is a budget, not a pool. Suggested worker
+    counts are in `enrich_datasets`' docstring, and both kinds of read record their
+    cost, `LocalHeaderReadRecord` being the local twin of `HeaderReadCallRecord`.
 
 ### The PR ladder
 
@@ -1410,8 +1433,8 @@ this step grew fifteen of them is that the goal is one and the work is not.
 
 Ordering, stated once: R1 before R2, because `Covers` uses R1's types; both have
 landed, and so has R3, which C3 is keyed on. C1 before C2 before C4; C1 to C4 have
-landed, and so has D. **P comes
-after D**, so that it changes how retrievals are run rather than what they return. **E
+landed, and so have D and P. **P came
+after D**, so that it changed how retrievals are run rather than what they return. **E
 is independent** and can land any time.
 
 ### What changed since this step was first written

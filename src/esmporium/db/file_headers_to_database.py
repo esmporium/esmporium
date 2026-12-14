@@ -12,14 +12,20 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
+from concurrent.futures import wait
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypeVar
+from enum import Enum
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from sqlmodel import Session, col, select
 
-from esmporium.datasets import InformationSource
+from esmporium.datasets import HeaderReadOutcome, InformationSource
 from esmporium.db.downloads_to_database import local_copy_for_file, routes_for_file
-from esmporium.db.header_health import write_header_read_calls
+from esmporium.db.header_health import (
+    write_header_read_calls,
+    write_local_header_reads,
+)
 from esmporium.db.results_to_database import (
     flushed_id,
     get_or_create,
@@ -42,14 +48,13 @@ from esmporium.enrich import (
     parse_variable_attributes,
 )
 from esmporium.headers import (
-    DEFAULT_BLOCK_BYTES,
-    DEFAULT_MAX_BYTES,
-    DEFAULT_MAX_REQUESTS,
     DEFAULT_PER_DATA_NODE,
     HeaderParseError,
     HeaderReaderUnavailableError,
     HeaderRequest,
     LocalFileSource,
+    LocalHeaderRead,
+    default_read_budget,
     fan_out,
     read_file_header,
     read_headers,
@@ -57,6 +62,7 @@ from esmporium.headers import (
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Hashable, Mapping, Sequence
+    from concurrent.futures import Executor
     from pathlib import Path
 
     import httpx
@@ -68,6 +74,7 @@ if TYPE_CHECKING:
         FileHeader,
         HeaderReadCall,
         HeaderReadCallObserver,
+        ReadBudget,
     )
 
 logger = logging.getLogger(__name__)
@@ -250,6 +257,42 @@ class HeaderRead:
     """The downloaded copy the bytes were read from, or `None` for a data node"""
 
 
+class ReadLocation(str, Enum):
+    """
+    Where a file's bytes are read from, which is what decides how a read is paced
+
+    Each has its own executor in [read_first_headers][(m).read_first_headers] and
+    [enrich_datasets][esmporium.db.enrich_datasets], because which one is slow depends
+    on the system: a data node is a round trip away, and a local copy is usually close
+    but, on some shared filesystems, slower still.
+    """
+
+    LOCAL = "local"
+    """A downloaded copy of the file"""
+
+    REMOTE = "remote"
+    """A data node, over HTTP range requests"""
+
+
+@dataclass(frozen=True)
+class FirstHeaderReads(Generic[_Key]):
+    """
+    What [read_first_headers][(m).read_first_headers] found for each key
+    """
+
+    answered: Mapping[_Key, HeaderRead]
+    """The header read for each key one of its files answered for"""
+
+    over_budget: frozenset[_Key]
+    """
+    The keys nothing answered for where a read ran out of its budget
+
+    [TRUNCATED_HEADER][esmporium.datasets.HeaderReadOutcome.TRUNCATED_HEADER]: the
+    file was there and could be read with a bigger budget, which is worth telling
+    whoever chose the budget.
+    """
+
+
 def read_first_headers(  # noqa: PLR0913 - one argument per injection seam
     session: Session,
     candidates: Mapping[_Key, Sequence[FileCandidate]],
@@ -260,27 +303,25 @@ def read_first_headers(  # noqa: PLR0913 - one argument per injection seam
     selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
     observer: HeaderReadCallObserver | None = None,
     record_health: bool = True,
-    block_bytes: int = DEFAULT_BLOCK_BYTES,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    max_requests: int = DEFAULT_MAX_REQUESTS,
-    max_workers: int | None = None,
+    budget: ReadBudget | None = None,
+    executors: Mapping[ReadLocation, Executor] | None = None,
     per_data_node: int | None = DEFAULT_PER_DATA_NODE,
-) -> dict[_Key, HeaderRead]:
+) -> FirstHeaderReads[_Key]:
     """
     Read one header for each key, from the first of its candidate files that answers
 
-    Downloaded copies are read first when `prefer_local` is set, and serially. Then
-    **one pass per candidate file, not one request per candidate**: the first pass asks
-    every key's best file at once, and only the keys that pass could not answer come
-    back for their second. So a run where everything works costs one read per key, and a
-    key whose best file lives on a dead node costs a bounded handful rather than being
+    Downloaded copies are read first when `prefer_local` is set. Then **one pass per
+    candidate file, not one request per candidate**: the first pass asks every key's
+    best file at once, and only the keys that pass could not answer come back for
+    their second. So a run where everything works costs one read per key, and a key
+    whose best file lives on a dead node costs a bounded handful rather than being
     given up on.
 
     Parameters
     ----------
     session
-        The session to read local copies' locations with, and to write the data nodes'
-        answers through. Does not commit.
+        The session to read local copies' locations with, and to write what each read
+        cost through. Does not commit. Used only from the calling thread.
 
     candidates
         The files to try for each key, best first
@@ -302,20 +343,21 @@ def read_first_headers(  # noqa: PLR0913 - one argument per injection seam
         Told about each HTTP attempt, as well as the health recorder
 
     record_health
-        Whether to record each HTTP attempt into
-        [HeaderReadCallRecord][esmporium.db.schema.HeaderReadCallRecord]
+        Whether to record what each read cost: each HTTP attempt into
+        [HeaderReadCallRecord][esmporium.db.schema.HeaderReadCallRecord], and each
+        read of a local copy into
+        [LocalHeaderReadRecord][esmporium.db.schema.LocalHeaderReadRecord]
 
-    block_bytes
-        The least to fetch per request
+    budget
+        How much may be fetched from one file, or `None` for the default for this
+        kind of read (see [default_read_budget][esmporium.headers.default_read_budget])
 
-    max_bytes
-        The most to fetch from one file before giving up on it
+    executors
+        Where to run the reads from each [ReadLocation][(m).ReadLocation], or `None`
+        to run every read one at a time in this thread
 
-    max_requests
-        The most separate fetches of one file before giving up on it
-
-    max_workers
-        How many headers to read from data nodes at once, or `None` for one at a time
+        A location missing from the mapping is read one at a time in this thread.
+        See [read_headers][esmporium.headers.read_headers] for what fits.
 
     per_data_node
         How many reads may be in flight against one data node
@@ -323,48 +365,53 @@ def read_first_headers(  # noqa: PLR0913 - one argument per injection seam
     Returns
     -------
     :
-        The header read for each key that one of its files answered for
+        The header read for each key that one of its files answered for, and which of
+        the others ran out of budget
 
-        A key nothing answered for is left out, so a caller can say which.
+        A key nothing answered for is left out of
+        [answered][(m).FirstHeaderReads.answered], so a caller can say which.
     """
+    executors = executors or {}
+    if budget is None:
+        budget = default_read_budget(time_bounds=time_bounds)
     answered: dict[_Key, HeaderRead] = {}
+    over_budget: set[_Key] = set()
 
     if prefer_local:
-        for key, files in candidates.items():
-            read = _read_a_local_copy(
-                session,
-                files,
-                time_bounds=time_bounds,
-                block_bytes=block_bytes,
-                max_bytes=max_bytes,
-                max_requests=max_requests,
-            )
-            if read is not None:
-                answered[key] = read
+        _read_local_copies(
+            session,
+            candidates,
+            time_bounds=time_bounds,
+            budget=budget,
+            executor=executors.get(ReadLocation.LOCAL),
+            record_health=record_health,
+            answered=answered,
+            over_budget=over_budget,
+        )
 
     remote = {
         key: tuple(each for each in files if each.routes)
         for key, files in candidates.items()
         if key not in answered
     }
-    answered.update(
-        _read_from_data_nodes(
-            session,
-            {key: files for key, files in remote.items() if files},
-            time_bounds=time_bounds,
-            client=client,
-            selector=selector,
-            observer=observer,
-            record_health=record_health,
-            block_bytes=block_bytes,
-            max_bytes=max_bytes,
-            max_requests=max_requests,
-            max_workers=max_workers,
-            per_data_node=per_data_node,
-        )
+    _read_from_data_nodes(
+        session,
+        {key: files for key, files in remote.items() if files},
+        time_bounds=time_bounds,
+        client=client,
+        selector=selector,
+        observer=observer,
+        record_health=record_health,
+        budget=budget,
+        executor=executors.get(ReadLocation.REMOTE),
+        per_data_node=per_data_node,
+        answered=answered,
+        over_budget=over_budget,
     )
 
-    return answered
+    return FirstHeaderReads(
+        answered=answered, over_budget=frozenset(over_budget - set(answered))
+    )
 
 
 def _read_from_data_nodes(  # noqa: PLR0913 - one argument per injection seam
@@ -376,16 +423,15 @@ def _read_from_data_nodes(  # noqa: PLR0913 - one argument per injection seam
     selector: DataNodeSelector,
     observer: HeaderReadCallObserver | None,
     record_health: bool,
-    block_bytes: int,
-    max_bytes: int,
-    max_requests: int,
-    max_workers: int | None,
+    budget: ReadBudget,
+    executor: Executor | None,
     per_data_node: int | None,
-) -> dict[_Key, HeaderRead]:
+    answered: dict[_Key, HeaderRead],
+    over_budget: set[_Key],
+) -> None:
     """Read one header per key from data nodes, one pass per candidate file."""
-    answered: dict[_Key, HeaderRead] = {}
     if not candidates:
-        return answered
+        return
 
     # Buffered rather than written as they happen. A `Session` must not be shared
     # between threads, and writing through a second connection would block on this
@@ -427,53 +473,131 @@ def _read_from_data_nodes(  # noqa: PLR0913 - one argument per injection seam
                 selector=selector,
                 observer=fan_out(*watching) if watching else None,
                 time_bounds=time_bounds,
-                block_bytes=block_bytes,
-                max_bytes=max_bytes,
-                max_requests=max_requests,
-                max_workers=max_workers,
+                budget=budget,
+                executor=executor,
                 per_data_node=per_data_node,
             )
 
             for (key, candidate), result in zip(asking, results, strict=True):
                 if result.header is not None:
                     answered[key] = HeaderRead(result.header, candidate.file_id)
+                elif any(
+                    each.outcome is HeaderReadOutcome.TRUNCATED_HEADER
+                    for each in result.failures
+                ):
+                    over_budget.add(key)
     finally:
         # In a `finally` so that a read which raises still leaves behind what the data
         # nodes did, which is the evidence needed to work out why.
         if collected:
             write_header_read_calls(session, collected)
 
-    return answered
 
-
-def _read_a_local_copy(  # noqa: PLR0913 - the read's budget, passed through
+def _read_local_copies(  # noqa: PLR0913 - the reads, and how to run them
     session: Session,
-    files: Sequence[FileCandidate],
+    candidates: Mapping[_Key, Sequence[FileCandidate]],
     *,
     time_bounds: bool,
-    block_bytes: int,
-    max_bytes: int,
-    max_requests: int,
-) -> HeaderRead | None:
-    """Read the header of the first of these files with a readable local copy."""
-    for candidate in files:
-        path = local_copy_for_file(session, candidate.file_id)
-        if path is None:
-            continue
+    budget: ReadBudget,
+    executor: Executor | None,
+    record_health: bool,
+    answered: dict[_Key, HeaderRead],
+    over_budget: set[_Key],
+) -> None:
+    """Read one header per key from the first of its files with a readable copy."""
+    # Where the copies are is a database question, so it is answered here, in the
+    # calling thread; only the reading goes to the executor.
+    copies = {
+        key: copies_of_key
+        for key, files in candidates.items()
+        if (
+            copies_of_key := tuple(
+                (candidate, path)
+                for candidate in files
+                if (path := local_copy_for_file(session, candidate.file_id)) is not None
+            )
+        )
+    }
+    if not copies:
+        return
 
+    keys = list(copies)
+    failure: BaseException | None = None
+    if executor is None:
+        finished = [
+            _read_first_local_copy(copies[key], time_bounds=time_bounds, budget=budget)
+            for key in keys
+        ]
+    else:
+        futures = [
+            executor.submit(
+                _read_first_local_copy,
+                copies[key],
+                time_bounds=time_bounds,
+                budget=budget,
+            )
+            for key in keys
+        ]
+        # Every read is waited for before any error is raised, so what the others
+        # cost is still recorded.
+        wait(futures)
+        failure = next(
+            (error for future in futures if (error := future.exception()) is not None),
+            None,
+        )
+        finished = [future.result() for future in futures if not future.exception()]
+
+    if record_health:
+        write_local_header_reads(
+            session, [each for _, reads in finished for each in reads]
+        )
+
+    if failure is not None:
+        raise failure
+
+    for key, (read, reads) in zip(keys, finished, strict=True):
+        if read is not None:
+            answered[key] = read
+        elif any(each.outcome is HeaderReadOutcome.TRUNCATED_HEADER for each in reads):
+            over_budget.add(key)
+
+
+def _read_first_local_copy(
+    copies: Sequence[tuple[FileCandidate, Path]],
+    *,
+    time_bounds: bool,
+    budget: ReadBudget,
+) -> tuple[HeaderRead | None, tuple[LocalHeaderRead, ...]]:
+    """
+    Read the header of the first of these copies that reads, and say what each cost
+
+    Touches no session, so it can run in any thread.
+    """
+    reads: list[LocalHeaderRead] = []
+    for candidate, path in copies:
+        started = time.monotonic()
+        source: LocalFileSource | None = None
         try:
-            with LocalFileSource(
-                path,
-                block_bytes=block_bytes,
-                max_bytes=max_bytes,
-                max_requests=max_requests,
-            ) as source:
+            with LocalFileSource(path, budget=budget) as source:
                 header = read_file_header(source, time_bounds=time_bounds)
         except HeaderReaderUnavailableError:
             # A missing install, not a bad copy: no other copy or data node will read
             # this either, so stop with the message saying what to install.
             raise
         except (OSError, HeaderParseError) as error:
+            reads.append(
+                LocalHeaderRead(
+                    file_id=candidate.file_id,
+                    local_path=str(path),
+                    outcome=(
+                        error.outcome if isinstance(error, HeaderParseError) else None
+                    ),
+                    error=f"{type(error).__name__}: {error}",
+                    bytes_read=source.bytes_read if source is not None else 0,
+                    n_reads=source.n_requests if source is not None else 0,
+                    seconds=time.monotonic() - started,
+                )
+            )
             logger.warning(
                 "could not read the downloaded copy of %s at %s: %s",
                 candidate.filename,
@@ -483,6 +607,17 @@ def _read_a_local_copy(  # noqa: PLR0913 - the read's budget, passed through
             )
             continue
 
+        reads.append(
+            LocalHeaderRead(
+                file_id=candidate.file_id,
+                local_path=str(path),
+                outcome=HeaderReadOutcome.SUCCESS,
+                error=None,
+                bytes_read=header.bytes_read,
+                n_reads=header.n_requests,
+                seconds=time.monotonic() - started,
+            )
+        )
         logger.debug(
             "read the header of %s from its downloaded copy",
             candidate.filename,
@@ -493,9 +628,9 @@ def _read_a_local_copy(  # noqa: PLR0913 - the read's budget, passed through
                 "n_requests": header.n_requests,
             },
         )
-        return HeaderRead(header, candidate.file_id, local_path=path)
+        return HeaderRead(header, candidate.file_id, local_path=path), tuple(reads)
 
-    return None
+    return None, tuple(reads)
 
 
 @dataclass(frozen=True)
@@ -624,8 +759,6 @@ def save_file_metadata(session: Session, read: HeaderRead) -> FileMetadataDoc:
             "variable_attributes",
             "layout",
             "file_size",
-            "bytes_read",
-            "n_requests",
             "data_node_id",
             "data_access_id",
             "url",

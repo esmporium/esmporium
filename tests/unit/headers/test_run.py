@@ -8,10 +8,11 @@ import builtins
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
-from tests.conftest import CMIP5_FILE_SIZE, CMIP6_FILE_SIZE
+from tests.conftest import CMIP5_FILE_SIZE, CMIP6_FILE_SIZE, recorded_pieces
 
 from esmporium.datasets import AccessService, ContainerFormat, HeaderReadOutcome
 from esmporium.downloads import (
@@ -23,9 +24,12 @@ from esmporium.headers import (
     HeaderReadCall,
     HeaderReaderUnavailableError,
     HeaderRequest,
+    ReadBudget,
     read_headers,
     read_one_header,
 )
+
+from .conftest import serving
 
 
 def route_on(node: str, name: str = "tas.nc") -> Route:
@@ -216,9 +220,9 @@ def test_results_come_back_in_the_order_they_were_asked_for(
     def handler(http_request: httpx.Request) -> httpx.Response:
         return served(cmip5_netcdf3_header)
 
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(4) as pool:
         results = read_headers(
-            requests, client=client, retrying=no_retry, max_workers=4
+            requests, client=client, retrying=no_retry, executor=pool
         )
 
     assert [result.request.file_id for result in results] == list(range(6))
@@ -239,9 +243,9 @@ def test_one_file_failing_does_not_stop_the_others(
 
         return served(cmip5_netcdf3_header)
 
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(3) as pool:
         results = read_headers(
-            requests, client=client, retrying=no_retry, max_workers=3
+            requests, client=client, retrying=no_retry, executor=pool
         )
 
     assert [result.succeeded for result in results] == [
@@ -271,12 +275,15 @@ def test_each_result_is_handed_over_as_it_finishes(
         for index in range(4)
     )
 
-    with client_for(lambda http_request: served(cmip5_netcdf3_header)) as client:
+    with (
+        client_for(lambda http_request: served(cmip5_netcdf3_header)) as client,
+        ThreadPoolExecutor(2) as pool,
+    ):
         read_headers(
             requests,
             client=client,
             retrying=no_retry,
-            max_workers=2,
+            executor=pool,
             on_result=on_result,
         )
 
@@ -322,14 +329,14 @@ def test_no_more_than_the_cap_runs_against_one_node_at_once(
     )
 
     results: list[tuple] = []
-    with client_for(handler) as client:
+    with client_for(handler) as client, ThreadPoolExecutor(6) as pool:
         worker = threading.Thread(
             target=lambda: results.append(
                 read_headers(
                     requests,
                     client=client,
                     retrying=no_retry,
-                    max_workers=6,
+                    executor=pool,
                     per_data_node=2,
                 )
             )
@@ -400,3 +407,75 @@ def test_a_missing_hdf5_reader_stops_the_read_rather_than_failing_the_route(
     assert asked == ["first.example.org"]
     # The node served the bytes, so its health record says so.
     assert [call.outcome for call in calls] == [HeaderReadOutcome.SUCCESS]
+
+
+class TestAFactAboutTheFileIsNotAskedOfItsOtherMirrors:
+    """
+    Every mirror holds the same bytes, so a failure that is about the bytes ends it
+
+    Measured live: one file over its budget went on to a second route, a 404, a 30 s
+    connect timeout and four 502s before giving up.
+    """
+
+    def test_a_format_we_cannot_read(self, client_for, no_retry):
+        asked: list[str] = []
+
+        def handler(http_request: httpx.Request) -> httpx.Response:
+            asked.append(http_request.url.host)
+            return served(b"GRIB" + bytes(60))
+
+        request = HeaderRequest(
+            routes=(route_on("a.example.org"), route_on("b.example.org"))
+        )
+        with client_for(handler) as client:
+            result = read_one_header(client, request, retrying=no_retry)
+
+        assert asked == ["a.example.org"]
+        assert [failure.outcome for failure in result.failures] == [
+            HeaderReadOutcome.UNSUPPORTED_FORMAT
+        ]
+        assert result.give_up
+
+    def test_a_read_over_its_budget(self, client_for, no_retry):
+        """The time bounds of the CMIP5 recording take two requests; one is allowed"""
+        pieces, size = recorded_pieces("cmip5-netcdf3-time-bounds")
+        asked: list[str] = []
+        answer = serving(pieces, size=size)
+
+        def handler(http_request: httpx.Request) -> httpx.Response:
+            asked.append(http_request.url.host)
+            return answer(http_request)
+
+        request = HeaderRequest(
+            routes=(route_on("a.example.org"), route_on("b.example.org"))
+        )
+        with client_for(handler) as client:
+            result = read_one_header(
+                client,
+                request,
+                time_bounds=True,
+                budget=ReadBudget(max_requests=1, max_bytes=1 << 20),
+                retrying=no_retry,
+            )
+
+        assert set(asked) == {"a.example.org"}
+        assert [failure.outcome for failure in result.failures] == [
+            HeaderReadOutcome.TRUNCATED_HEADER
+        ]
+
+    def test_a_fault_of_the_node_still_moves_on(
+        self, client_for, no_retry, cmip5_netcdf3_header
+    ):
+        def handler(http_request: httpx.Request) -> httpx.Response:
+            if http_request.url.host == "a.example.org":
+                return httpx.Response(502)
+
+            return served(cmip5_netcdf3_header)
+
+        request = HeaderRequest(
+            routes=(route_on("a.example.org"), route_on("b.example.org"))
+        )
+        with client_for(handler) as client:
+            result = read_one_header(client, request, retrying=no_retry)
+
+        assert result.succeeded

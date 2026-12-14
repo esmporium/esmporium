@@ -269,7 +269,7 @@ What we need from a reader:
 | `ncdata` | via netCDF4 | via netCDF4 | no: its file I/O *is* netCDF4-python | yes | no: an in-memory data model for moving between iris and xarray |
 | `kerchunk` | yes, through scipy | yes | yes, via fsspec | yes | no: built to emit Zarr references, and its classic path is scipy's |
 | `VirtualiZarr` | yes, its own parser | yes | yes, via obstore | yes | no as a dependency (see below); yes as prior art |
-| `pyfive` | no | yes | yes | as `h5py` | not now; a possible future swap for `h5py` (pure Python, thread-safe) |
+| `pyfive` | no | yes | **reads a variable's whole chunk index on open** — *measured*: 63 requests for a CMIP6 header that `h5py` reads in one | as `h5py` | no (see below) |
 
 Measured with `h5py` 3.16.0 (HDF5 2.0.0), `h5netcdf` 1.8.3, `scipy` 1.18.1 and
 `netCDF4` 1.7.5.1, in a throwaway environment.
@@ -349,11 +349,26 @@ both reading from one "byte source" that is either HTTP ranges or a local file.*
   and the format is simple enough that the specification is all that is needed.
   Nor is it used as a test oracle: the format is small enough that tests against
   our own fixtures and a synthetic file are enough.
-- **`h5py` threads do not parallelise.**
-  `h5py` serialises every call behind a global lock,
-  so threads speed up waiting on the network but not parsing.
-  That matters for [parallel enrichment](enrichment-storage.md#parallel-enrichment),
-  and is why `pyfive` is worth remembering.
+- **`h5py` threads do not parallelise unless the bytes are fetched outside it.**
+  `h5py` serialises every call behind a global lock, held for the whole call. Our
+  file object's reads run inside that call, so a fetch made there holds the lock for
+  the whole round trip, and threads wait on the network one at a time: *measured*,
+  four threads took as long as four reads in turn. So the netCDF-4 reader fetches
+  outside `h5py` instead: it runs `h5netcdf` over only the bytes already held, a read
+  of anything else raises at once, the bytes are fetched once the lock is free, and
+  the read starts again. A run is milliseconds of parsing (8 ms on the CMIP6
+  recording) against a round trip of a second or two, so the repeats cost nothing
+  worth counting and no extra requests. See
+  [parallel enrichment](enrichment-storage.md#parallel-enrichment).
+- **`pyfive` is thread-safe and gives the same answers, and is too expensive here.**
+  *Measured* on 2026-12-14, through `h5netcdf`'s `backend="pyfive"`, on the three
+  netCDF-4 recordings' source files: identical attributes and time bounds, and on the
+  two CMIP7 files the same requests as `h5py`; but on the CMIP6 one (`tas` chunked
+  over time) 63 requests and 110 s, against `h5py`'s 1 for the header and 6 with the
+  time bounds. `pyfive` reads a chunked variable's whole chunk index when the
+  variable is opened, and `h5netcdf` opens every variable to read its attributes;
+  `h5py` walks only the path to the chunk it needs. It also reads only the older
+  (version 1) chunk index.
 
 ## Retrieve once, parse everything
 

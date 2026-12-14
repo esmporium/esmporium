@@ -45,7 +45,9 @@ from esmporium.datasets import (
 )
 from esmporium.db.file_headers_to_database import (
     FileCandidate,
+    FirstHeaderReads,
     HeaderRead,
+    ReadLocation,
     RecordedHeader,
     file_candidate,
     file_candidates,
@@ -92,18 +94,23 @@ from esmporium.enrich import (
     parse_filename,
     parse_variable_values,
 )
-from esmporium.headers import DEFAULT_PER_DATA_NODE
+from esmporium.headers import (
+    DEFAULT_PER_DATA_NODE,
+    HEADER_READ_BUDGET,
+    TIME_BOUNDS_READ_BUDGET,
+)
 from esmporium.requirements import EnrichmentInput, MissingTimeFact
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
+    from concurrent.futures import Executor
 
     import httpx
 
     from esmporium.datasets import NoRangeReason
     from esmporium.downloads import DataNodeSelector
     from esmporium.enrich import GlobalAttributesParser, ParsedTimeVariable
-    from esmporium.headers import HeaderReadCallObserver
+    from esmporium.headers import HeaderReadCallObserver, ReadBudget
 
 logger = logging.getLogger(__name__)
 
@@ -329,8 +336,13 @@ class _Reading:
     selector: DataNodeSelector
     observer: HeaderReadCallObserver | None
     record_health: bool
-    max_workers: int | None
+    executors: Mapping[ReadLocation, Executor] | None
     per_data_node: int | None
+    header_budget: ReadBudget
+    time_bounds_budget: ReadBudget
+
+    def budget(self, *, time_bounds: bool) -> ReadBudget:
+        return self.time_bounds_budget if time_bounds else self.header_budget
 
     def read(
         self,
@@ -338,7 +350,7 @@ class _Reading:
         candidates: Mapping[_Key, Sequence[FileCandidate]],
         *,
         time_bounds: bool = False,
-    ) -> dict[_Key, HeaderRead]:
+    ) -> FirstHeaderReads[_Key]:
         return read_first_headers(
             session,
             candidates,
@@ -348,7 +360,8 @@ class _Reading:
             selector=self.selector,
             observer=self.observer,
             record_health=self.record_health,
-            max_workers=self.max_workers,
+            budget=self.budget(time_bounds=time_bounds),
+            executors=self.executors,
             per_data_node=self.per_data_node,
         )
 
@@ -608,8 +621,10 @@ def enrich_datasets(  # noqa: PLR0913 - one argument per injection seam
     parsers: Mapping[
         str, GlobalAttributesParser
     ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
-    max_workers: int | None = None,
+    executors: Mapping[ReadLocation, Executor] | None = None,
     per_data_node: int | None = DEFAULT_PER_DATA_NODE,
+    header_budget: ReadBudget = HEADER_READ_BUDGET,
+    time_bounds_budget: ReadBudget = TIME_BOUNDS_READ_BUDGET,
     batch_size: int = DEFAULT_ENRICHMENT_BATCH_SIZE,
 ) -> EnrichmentReport:
     """
@@ -676,11 +691,48 @@ def enrich_datasets(  # noqa: PLR0913 - one argument per injection seam
     parsers
         Which parser reads each project's global attributes
 
-    max_workers
-        How many headers to read from data nodes at once, or `None` for one at a time
+    executors
+        Where to run the reads from each [ReadLocation][esmporium.db.ReadLocation],
+        or `None` to read one file at a time in this thread
+
+        Serial by default; parallelism is opt-in. Pass a
+        `concurrent.futures.ThreadPoolExecutor` for each location to read from, and
+        size it from the recorded cost of earlier reads
+        ([HeaderReadCallRecord][esmporium.db.schema.HeaderReadCallRecord] for data
+        nodes, [LocalHeaderReadRecord][esmporium.db.schema.LocalHeaderReadRecord]
+        for local copies) rather than from these starting points, which are
+        judgements and not measurements:
+
+        - `REMOTE`: 8 threads, with `per_data_node` at its default of 2. A read is
+          almost all waiting on a data node, and the per-node limit keeps us a polite
+          guest however many threads there are, so more threads mostly help when the
+          files are spread over many nodes.
+        - `LOCAL`: 4 threads on a local disk. On a shared or network filesystem
+          (Lustre, GPFS, NFS) start at 4 and measure; such a filesystem can be slower
+          per read than a data node, and is where more threads help most. On some
+          it may be quicker to pass `prefer_local=False` instead.
+
+        Threads are what fits: the netCDF-4 reader waits for bytes outside `h5py`'s
+        lock, so threads wait on the network or the disk together, and the session,
+        the per-node limit and the health records stay in this process. The
+        executors are the caller's and are not shut down here; one executor may be
+        given for both locations.
 
     per_data_node
         How many reads may be in flight against one data node
+
+    header_budget
+        How much may be fetched from one file when reading its header alone
+
+    time_bounds_budget
+        How much may be fetched from one file when reading its first and last time
+        bounds as well
+
+        A file whose chunk index is deep needs more fetches to reach its last time
+        bounds; one which runs out is reported in
+        [cannot_enrich][(m).EnrichmentReport.cannot_enrich] as needing a larger
+        budget. See
+        [TIME_BOUNDS_READ_BUDGET][esmporium.headers.TIME_BOUNDS_READ_BUDGET].
 
     batch_size
         How many versions to enrich between commits
@@ -720,8 +772,10 @@ def enrich_datasets(  # noqa: PLR0913 - one argument per injection seam
         selector=selector,
         observer=observer,
         record_health=record_health,
-        max_workers=max_workers,
+        executors=executors,
         per_data_node=per_data_node,
+        header_budget=header_budget,
+        time_bounds_budget=time_bounds_budget,
     )
 
     logger.info(
@@ -1022,10 +1076,17 @@ def _record_headers(  # noqa: PLR0913 - versions, and how to read for them
         session, {simulation: each[0] for simulation, each in to_read.items()}
     )
     for simulation, (_, ids, wanted, record_parent) in to_read.items():
-        read = reads.get(simulation)
+        read = reads.answered.get(simulation)
         if read is None:
+            reason = (
+                _over_budget_reason(
+                    "reading a header", reading.header_budget, "header_budget"
+                )
+                if simulation in reads.over_budget
+                else "no downloaded copy or data node served a header"
+            )
             for source in wanted:
-                run.cannot(ids, source, "no data node served a header")
+                run.cannot(ids, source, reason)
             continue
 
         recorded = record_file_header(
@@ -1039,6 +1100,28 @@ def _record_headers(  # noqa: PLR0913 - versions, and how to read for them
         )
         run.wrote("filemetadatadoc")
         _count_header(run, recorded, ids, wanted)
+
+
+def _unread_reason(
+    n_unread: int, n_files: int, n_over_budget: int, budget: ReadBudget
+) -> str:
+    """Say how many of a version's files could not be read, and why if it is known."""
+    reason = f"{n_unread} of {n_files} files could not be read"
+    if n_over_budget:
+        reason += f", {n_over_budget} of them because " + _over_budget_reason(
+            "reading their time bounds", budget, "time_bounds_budget"
+        )
+
+    return reason
+
+
+def _over_budget_reason(what: str, budget: ReadBudget, argument: str) -> str:
+    """Say that a read ran out of budget, and which argument raises it."""
+    return (
+        f"{what} needed more than the {budget.max_requests} requests and "
+        f"{budget.max_bytes} bytes allowed per file; pass a larger `{argument}` "
+        "to enrich_datasets"
+    )
 
 
 def _count_header(
@@ -1129,10 +1212,12 @@ def _record_time_values(
         dated: list[SourcedTimeRange] = []
         no_range: NoRangeReason | TimeRangeStatus | None = None
         n_unread = 0
+        n_over_budget = 0
         for file in files:
-            read = reads.get(flushed_id(file))
+            read = reads.answered.get(flushed_id(file))
             if read is None:
                 n_unread += 1
+                n_over_budget += flushed_id(file) in reads.over_budget
                 continue
 
             parsed = _record_file_values(
@@ -1147,7 +1232,9 @@ def _record_time_values(
             run.cannot(
                 [version_id],
                 source,
-                f"{n_unread} of {len(files)} files could not be read",
+                _unread_reason(
+                    n_unread, len(files), n_over_budget, reading.time_bounds_budget
+                ),
             )
             continue
 

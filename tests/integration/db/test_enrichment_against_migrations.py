@@ -139,8 +139,6 @@ def test_every_enrichment_table_round_trips(migrated):
                 variable_attributes=json.dumps({"time": {"calendar": "noleap"}}),
                 layout="netcdf4_hdf5",
                 file_size=3_000_000_000,
-                bytes_read=65536,
-                n_requests=1,
                 data_node_id=flushed_id(node),
                 url="https://esgf.example.org/tas_185001-201412.nc",
             )

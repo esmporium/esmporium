@@ -36,11 +36,11 @@ from esmporium.headers.health import HeaderReadCall
 from esmporium.headers.reading import read_file_header
 from esmporium.headers.retry import build_header_retrying
 from esmporium.headers.sources import (
-    DEFAULT_BLOCK_BYTES,
-    DEFAULT_MAX_BYTES,
-    DEFAULT_MAX_REQUESTS,
+    HEADER_READ_BUDGET,
     BlockCache,
+    ReadBudget,
     check_within_file,
+    default_read_budget,
 )
 from esmporium.http import log_request_as_url_and_curl
 
@@ -501,9 +501,7 @@ class RangeSource(BlockCache):
         client: httpx.Client,
         route: Route,
         *,
-        block_bytes: int = DEFAULT_BLOCK_BYTES,
-        max_bytes: int = DEFAULT_MAX_BYTES,
-        max_requests: int = DEFAULT_MAX_REQUESTS,
+        budget: ReadBudget = HEADER_READ_BUDGET,
         published_size: int | None = None,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
@@ -529,17 +527,8 @@ class RangeSource(BlockCache):
             Expected to be HTTPS to actual bytes. Filter with
             [is_fetchable][esmporium.downloads.is_fetchable] first.
 
-        block_bytes
-            The least to fetch whenever a read misses what is held
-
-        max_bytes
-            The most to fetch from the file in total
-
-            Without a ceiling, a pathological file could be fetched in full, one
-            request at a time, which is the cost reading a header exists to avoid.
-
-        max_requests
-            The most range requests to make of the file
+        budget
+            How much may be fetched from the file
 
         published_size
             How long the search index says the file is, if known
@@ -571,9 +560,7 @@ class RangeSource(BlockCache):
         file_id
             Which [File][esmporium.db.schema.File] this is, recorded on each call
         """
-        super().__init__(
-            block_bytes=block_bytes, max_bytes=max_bytes, max_requests=max_requests
-        )
+        super().__init__(budget=budget)
         self.client = client
         self.route = route
         self.published_size = published_size
@@ -853,9 +840,7 @@ def read_header(  # noqa: PLR0913 - the keyword-only extras are deliberate injec
     *,
     time_bounds: bool = False,
     time_variable: str = DEFAULT_TIME_VARIABLE,
-    block_bytes: int = DEFAULT_BLOCK_BYTES,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    max_requests: int = DEFAULT_MAX_REQUESTS,
+    budget: ReadBudget | None = None,
     published_size: int | None = None,
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
@@ -893,14 +878,9 @@ def read_header(  # noqa: PLR0913 - the keyword-only extras are deliberate injec
     time_variable
         Which variable is the time coordinate
 
-    block_bytes
-        The least to fetch per request
-
-    max_bytes
-        The most to fetch from the file in total
-
-    max_requests
-        The most range requests to make of the file
+    budget
+        How much may be fetched from the file, or `None` for the default for this
+        kind of read (see [default_read_budget][esmporium.headers.default_read_budget])
 
     published_size
         How long the search index says the file is, used only if the node does not say
@@ -936,14 +916,16 @@ def read_header(  # noqa: PLR0913 - the keyword-only extras are deliberate injec
     esmporium.headers.HeaderParseError
         The bytes are not a header we can read. A
         [TruncatedHeaderError][esmporium.headers.TruncatedHeaderError] here means the
-        read needed more than `max_bytes` or `max_requests` allow.
+        read needed more than `budget` allows.
     """
     with RangeSource(
         client,
         route,
-        block_bytes=block_bytes,
-        max_bytes=max_bytes,
-        max_requests=max_requests,
+        budget=(
+            budget
+            if budget is not None
+            else default_read_budget(time_bounds=time_bounds)
+        ),
         published_size=published_size,
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
