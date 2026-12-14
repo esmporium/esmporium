@@ -4,13 +4,14 @@ Tests of reading many headers, across routes, nodes and threads
 
 from __future__ import annotations
 
+import builtins
 import socket
 import threading
 import time
 
 import httpx
 import pytest
-from tests.conftest import CMIP5_FILE_SIZE
+from tests.conftest import CMIP5_FILE_SIZE, CMIP6_FILE_SIZE
 
 from esmporium.datasets import AccessService, ContainerFormat, HeaderReadOutcome
 from esmporium.downloads import (
@@ -19,6 +20,8 @@ from esmporium.downloads import (
     build_list_selector,
 )
 from esmporium.headers import (
+    HeaderReadCall,
+    HeaderReaderUnavailableError,
     HeaderRequest,
     read_headers,
     read_one_header,
@@ -347,3 +350,53 @@ def test_no_more_than_the_cap_runs_against_one_node_at_once(
 
 def test_no_requests_is_an_empty_answer():
     assert read_headers(()) == ()
+
+
+def test_a_missing_hdf5_reader_stops_the_read_rather_than_failing_the_route(
+    client_for, no_retry, cmip6_netcdf4_prefix, monkeypatch
+):
+    """
+    Without `h5netcdf`, a netCDF-4 file raises instead of coming back unread
+
+    Coming back unread would report it as every data node failing, which sends the
+    person running this to look at the hosts. Nothing is wrong with them: something is
+    missing locally, no other route can fix that, and the error says what to install.
+    """
+    real_import = builtins.__import__
+
+    def refuse_h5netcdf(name, *args, **kwargs):
+        if name == "h5netcdf":
+            msg = "No module named 'h5netcdf'"
+            raise ImportError(msg)
+
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", refuse_h5netcdf)
+
+    request = HeaderRequest(
+        routes=(route_on("first.example.org"), route_on("second.example.org")),
+        filename="tas.nc",
+    )
+    asked: list[str] = []
+
+    def handler(http_request: httpx.Request) -> httpx.Response:
+        asked.append(http_request.url.host)
+        return httpx.Response(
+            206,
+            content=cmip6_netcdf4_prefix,
+            headers={
+                "Content-Range": (
+                    f"bytes 0-{len(cmip6_netcdf4_prefix) - 1}/{CMIP6_FILE_SIZE}"
+                )
+            },
+        )
+
+    calls: list[HeaderReadCall] = []
+    with client_for(handler) as client:
+        with pytest.raises(HeaderReaderUnavailableError) as caught:
+            read_one_header(client, request, retrying=no_retry, observer=calls.append)
+
+    assert "make virtual-environment" in str(caught.value)
+    assert asked == ["first.example.org"]
+    # The node served the bytes, so its health record says so.
+    assert [call.outcome for call in calls] == [HeaderReadOutcome.SUCCESS]
