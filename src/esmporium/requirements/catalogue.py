@@ -1082,8 +1082,8 @@ class ParentLookup:
     """
     Where the child branched from this parent, once per pair of axes it was placed on
 
-    A fact about the link rather than about either version (settled decision 14 of
-    the enrichment notes), so it is carried with the answer that found the link.
+    A fact about the link rather than about either version,
+    so it is carried with the answer that found the link.
     [branch_point_on][esmporium.datasets.branch_point_on] picks the one on the axes a
     check compares.
 

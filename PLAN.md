@@ -2,7 +2,7 @@
 
 What we are building, in the order we mean to build it.
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
 ## What changed about this document
 
@@ -109,8 +109,8 @@ interpreted.
 | 10 | Dataset ancestry | 2 | 6, 7 | done · [#65](https://github.com/esmporium/esmporium/pull/65), [#66](https://github.com/esmporium/esmporium/pull/66) |
 | 11 | `Ancestors` lineage in requirements | 2 | 10 | done · [#67](https://github.com/esmporium/esmporium/pull/67) |
 | **12a** | The `Constraint` protocol, nothing shipped | 3 | 11 | done · [#69](https://github.com/esmporium/esmporium/pull/69) |
-| **12b** | `Covers`: the constraint itself | 3 | 12c PR D | finished by D, PR to open · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73) |
-| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · D built, P next |
+| **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
+| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · P next |
 | 13 | `any_of`, `optional` | 3 | — | ready |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
 | 15 | `Aux` | 3 | — | ready |
@@ -153,7 +153,7 @@ the constraint at once.
 | [#82](https://github.com/esmporium/esmporium/pull/82) | **PR C2** — parsers, pure, one per source: `parse_search_record_time`, `parse_filename`, `parse_global_attributes`, `parse_variable_attributes`, `parse_variable_values`, each returning a `SourcedTimeRange` or a `NoRangeReason`; `compare_time_ranges` and `compare_branch_time_in_child`; the readers follow `climatology` bounds; parent parsing moved into `esmporium.enrich`; search records' time values on `ParsedDocument.time_values` | 12c | done |
 | [#83](https://github.com/esmporium/esmporium/pull/83) | **PR C3** — storage: `FileMetadataDoc`, `FileTimeRange`, `DatasetVersionTimeAxis`, `DatasetVersionTimeRange` (with a `TimeRangeStatus`) and `DatasetVersionBranchPoint`, each with conversions to and from its value type; `DatasetVersionParent` renamed `DatasetVersionParentInfo`, its rows kept; `Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND` | 12c | done |
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_datasets`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
-| **D** | the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | built, PR to open — **this finishes 12b** |
+| [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
 | **P** | parallel enrichment: an executor per kind of retrieval; and the two things D's live run found, both `TODO PR P` in `esmporium.headers`: the 8-request budget is too small for some files' last time bounds, and a budget failure is retried on every mirror | 12c | after D |
 | **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
 
@@ -219,8 +219,8 @@ have landed too, so a file's variable attributes and first and last time bounds 
 read from a data node or a local file, and so have the parsers (C2), which turn every
 source into a range with its source and assumption named, and so has the storage
 (C3), the tables those ranges are recorded in, and so has the enrich step (C4), which
-fills them. D, the catalogue reading them and the integration tests that finish 12b,
-is built: a `Covers` requirement now goes from search to an answer against live ESGF.
+fills them. D, the catalogue reading them and the integration tests that finished 12b,
+has landed: a `Covers` requirement now goes from search to an answer against live ESGF.
 Parallel enrichment (P) is next; `download_by_id` can start beside it. Steps 13, 14, 15 and 18 are ready
 whenever we want them; 16 is waiting on 15. **Phase 4 has not started**, and step 17 (data loading)
 wants a design pass of its own before it is picked up.
@@ -1041,8 +1041,8 @@ What landed differently from the sketch above, and why:
 
 ## 12b. `Covers`
 
-FINISHED BY D, PR TO OPEN: the constraint landed across #69, #72 and #73, and
-**12c's PR D**, which runs it against `DatabaseCatalogue` on enriched data, is built.
+DONE: the constraint landed across #69, #72 and #73, and was finished by
+**12c's PR D** ([#85](https://github.com/esmporium/esmporium/pull/85)), which runs it against `DatabaseCatalogue` on enriched data.
 12c's R1 ([#77](https://github.com/esmporium/esmporium/pull/77)) and R2
 ([#78](https://github.com/esmporium/esmporium/pull/78)) have already passed through
 `covers.py`.
@@ -1061,14 +1061,15 @@ Tests: `test_covers_calendar`, `test_covers_branch_needs_ancestor`, `test_covers
 Use cases: `01-tcr`, `03-tcre-flat10`, `04-tcre-1pct`, `05-zec-flat10`,
 `11-tas-scenario-anomalies`, plus `TO_CONTROL`, `CONTROL_COVERS` and `CONTROL_IDEALLY_COVERS`.
 
-**The constraint has shipped; what is left is the data under it.** `Covers` landed
+**The constraint and the data under it have both shipped.** `Covers` landed
 with [#69](https://github.com/esmporium/esmporium/pull/69), was rewritten by
 [#72](https://github.com/esmporium/esmporium/pull/72) and learned the chain in
-[#73](https://github.com/esmporium/esmporium/pull/73). It has still only ever run
-against a 35-line test-only catalogue answering from two hand-written dicts, so this
-step is finished not by writing a constraint but by
-[step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR D**,
-which runs it against `DatabaseCatalogue`. Two of 12c's corrective PRs have landed
+[#73](https://github.com/esmporium/esmporium/pull/73). Until then it had only run
+against a test-only catalogue answering from hand-written dicts, so this step was
+finished not by writing a constraint but by
+[step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR D**
+([#85](https://github.com/esmporium/esmporium/pull/85)), which runs it against
+`DatabaseCatalogue`. Two of 12c's corrective PRs have landed
 here: **R1** gave the value types their units, and **R2** checks those units at every
 computation, maps through `branch_time_in_child` rather than the child's own start, and
 removed `align`.
@@ -1195,7 +1196,7 @@ work, and where we are up to.
   chose and climbed from; `parent_of`'s filter only checks it, and a refused release is
   `NO_USABLE_VERSION` with no fallback. Built in
   [#79](https://github.com/esmporium/esmporium/pull/79).
-- **Constraints switch from asking the catalogue to asking the entry.** Built in D:
+- **Constraints switch from asking the catalogue to asking the entry.** Built in D ([#85](https://github.com/esmporium/esmporium/pull/85)):
   the generic `Constraint[CatalogueT]` stays for anything that is a *lookup* rather
   than a dataset fact, such as an aggregate over the catalogue, and
   `CatalogueWithTimeInfo` itself is deleted, having nothing left on it.
@@ -1382,7 +1383,7 @@ What the later rungs build on, as it now is in code:
   `https://esgf.ceda.ac.uk/esg-search/search` for file URLs and that now answers 404,
   and one because CMIP5 BCC-CSM1.1(m)'s `piControl` is not in the search index. The
   readers themselves read live CMIP6 files in D's end-to-end run.
-- **Built in D** (written up under "PR D" in part three): the entry carries its
+- **Built in D** ([#85](https://github.com/esmporium/esmporium/pull/85), written up under "PR D" in part three): the entry carries its
   version's range rows and the lineage its branch points; why a version has no range
   decides what `Covers` asks for, so the solve and enrich loop always moves on
   (`TIME_RANGE`, then `TIME_BOUNDS`, never the same thing twice); a search record
@@ -1409,7 +1410,7 @@ this step grew fifteen of them is that the goal is one and the work is not.
 
 Ordering, stated once: R1 before R2, because `Covers` uses R1's types; both have
 landed, and so has R3, which C3 is keyed on. C1 before C2 before C4; C1 to C4 have
-landed, and D is built. **P comes
+landed, and so has D. **P comes
 after D**, so that it changes how retrievals are run rather than what they return. **E
 is independent** and can land any time.
 
