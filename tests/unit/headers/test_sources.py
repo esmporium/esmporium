@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from esmporium.headers import (
+    BytesNotHeldError,
     HeldBytesSource,
     LocalFileSource,
     ReadBudget,
@@ -138,3 +139,78 @@ class TestTheBudget:
             source.read(16 * 1024 - 10, 10)
 
             assert source.bytes_read == 10
+
+
+class TestHeldOnly:
+    """
+    Serving only what is held, so a reader under a lock leaves it before any fetch
+
+    See `esmporium.headers.hdf5`: this is what lets threads read netCDF-4 together.
+    """
+
+    @pytest.fixture
+    def path(self, tmp_path):
+        path = tmp_path / "data.bin"
+        path.write_bytes(bytes(range(256)) * 64)
+
+        return path
+
+    def test_bytes_not_held_raise_and_nothing_is_fetched(self, path):
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
+            source.read(0, 1)
+
+            with source.held_only(), pytest.raises(BytesNotHeldError) as raised:
+                source.read(4096, 10)
+
+            assert (raised.value.offset, raised.value.count) == (4096, 10)
+            assert source.n_requests == 1
+
+    def test_bytes_held_are_served(self, path):
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
+            source.read(0, 1)
+
+            with source.held_only():
+                assert source.read(10, 4) == bytes(range(10, 14))
+
+    def test_fetched_bytes_are_then_served(self, path):
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
+            source.read(0, 1)
+            source.fetch(4096, 10)
+
+            with source.held_only():
+                assert source.read(4096, 10) == bytes(range(10))
+
+            assert source.n_requests == 2
+
+    def test_fetching_what_is_held_costs_nothing(self, path):
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
+            source.read(0, 1)
+            source.fetch(10, 4)
+
+            assert source.n_requests == 1
+
+    def test_a_fetch_stays_within_the_budget(self, path):
+        budget = ReadBudget(max_requests=1, max_bytes=1 << 20, block_bytes=1024)
+        with LocalFileSource(path, budget=budget) as source:
+            source.read(0, 1)
+
+            with pytest.raises(TruncatedHeaderError, match="beyond the 1"):
+                source.fetch(4096, 10)
+
+    def test_reads_fetch_again_once_it_ends(self, path):
+        with LocalFileSource(path, budget=blocks_of(1024)) as source:
+            source.read(0, 1)
+            with source.held_only(), pytest.raises(BytesNotHeldError):
+                source.read(4096, 10)
+
+            assert source.read(4096, 1) == bytes([0])
+            assert source.n_requests == 2
+
+    def test_held_bytes_change_nothing_and_cannot_fetch(self):
+        source = HeldBytesSource(b"abcd", size=200)
+
+        with source.held_only(), pytest.raises(TruncatedHeaderError):
+            source.read(100, 4)
+
+        with pytest.raises(TruncatedHeaderError):
+            source.fetch(100, 4)

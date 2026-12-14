@@ -5,7 +5,10 @@ Tests of reading a netCDF-4/HDF5 file's header, and its first and last time valu
 from __future__ import annotations
 
 import builtins
-from typing import ClassVar
+import io
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 from tests.conftest import CMIP6_FILE_SIZE
@@ -15,12 +18,18 @@ from esmporium.headers import (
     HeaderLayout,
     HeaderReaderUnavailableError,
     HeldBytesSource,
+    LocalFileSource,
+    ReadBudget,
     TruncatedHeaderError,
     UnreadableHeaderError,
     read_hdf5_file_header,
 )
 
+from .conftest import blocks_of
 from .netcdf4_files import monthly_time_file
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_a_real_cmip6_header_reads_its_parent_facts(
@@ -345,3 +354,133 @@ class TestClimatologyBoundsByHowTheyAreStored:
         assert bounds.bounds_attribute is BoundsAttribute.CLIMATOLOGY
         assert bounds.bounds_variable == "climatology_bnds"
         assert bounds.first_bounds == (-1000.0, 30.0)
+
+
+def _on_disk(source: HeldBytesSource, directory: Path) -> Path:
+    """Write a whole file held in memory out to disk, to be read in small blocks"""
+    path = directory / "file.nc"
+    path.write_bytes(source.read(0, source.size))
+
+    return path
+
+
+class TestFetchingOutsideTheLock:
+    """
+    Bytes are fetched outside `h5py`, whose lock is held for the whole of each call
+
+    A fetch made inside `h5py` would hold that lock for as long as a data node takes
+    to answer, so threads would read one at a time.
+    """
+
+    TIME: ClassVar[dict[str, str]] = {
+        "units": "days since 1850-01-01",
+        "calendar": "360_day",
+        "bounds": "time_bnds",
+    }
+
+    def test_a_read_in_many_small_fetches_finds_what_a_whole_file_does(
+        self, needs_h5netcdf, tmp_path
+    ):
+        whole = monthly_time_file(24, steps_per_chunk=1, time_attributes=self.TIME)
+        expected = read_hdf5_file_header(whole, time_variable="time")
+
+        budget = blocks_of(512, max_requests=200)
+        with LocalFileSource(_on_disk(whole, tmp_path), budget=budget) as source:
+            header = read_hdf5_file_header(source, time_variable="time")
+
+        assert source.n_requests > 1
+        assert header.global_attributes == expected.global_attributes
+        assert header.variable_attributes == expected.variable_attributes
+        assert header.time_bounds == expected.time_bounds
+
+    def test_two_threads_wait_for_bytes_at_the_same_time(
+        self, needs_h5netcdf, tmp_path
+    ):
+        """
+        Each read stops at its second fetch until the other read reaches its own
+
+        If a fetch were made inside `h5py`, the first read would wait there holding
+        the lock, the second could never reach its fetch, and the meeting would time
+        out.
+        """
+        path = _on_disk(
+            monthly_time_file(24, steps_per_chunk=1, time_attributes=self.TIME),
+            tmp_path,
+        )
+        meeting = threading.Barrier(2, timeout=5.0)
+
+        class MeetingSource(LocalFileSource):
+            met = False
+
+            def _fetch(self, start: int, end: int) -> bytes:
+                if start > 0 and not self.met:
+                    self.met = True
+                    meeting.wait()
+
+                return super()._fetch(start, end)
+
+        def read() -> object:
+            budget = blocks_of(512, max_requests=200)
+            with MeetingSource(path, budget=budget) as source:
+                return read_hdf5_file_header(source, time_variable="time").time_bounds
+
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(read) for _ in range(2)]
+            first, second = (each.result() for each in futures)
+
+        assert first == second
+        assert first is not None
+
+
+def _contiguous_climatology_file(n_steps: int) -> HeldBytesSource:
+    """
+    Build a netCDF-4 file whose climatology bounds are stored contiguously
+
+    So that reading the first and last pairs fetches only those pairs, and reading
+    every pair costs a fetch of its own.
+    """
+    import h5netcdf  # noqa: PLC0415 - the optional `headers` extra
+    import numpy as np  # noqa: PLC0415 - comes with it
+
+    starts = np.arange(n_steps) * 30.0
+    held = io.BytesIO()
+    with h5netcdf.File(held, "w") as handle:
+        handle.dimensions = {"time": n_steps, "bnds": 2}
+        time = handle.create_variable("time", ("time",), "f8")
+        time[:] = starts + 15
+        time.attrs["units"] = "days since 1850-01-01"
+        time.attrs["calendar"] = "360_day"
+        time.attrs["climatology"] = "climatology_bnds"
+        bounds = handle.create_variable("climatology_bnds", ("time", "bnds"), "f8")
+        bounds[:] = np.stack([starts, starts + 30], axis=1)
+
+    raw = held.getvalue()
+
+    return HeldBytesSource(raw, size=len(raw))
+
+
+def test_climatology_pairs_beyond_the_budget_are_left_unread(needs_h5netcdf, tmp_path):
+    """
+    Every pair is a bonus: when the budget will not stretch to them, the read goes on
+
+    The same file is read twice, once with room for every pair and once with one byte
+    less than that read took.
+    """
+    path = _on_disk(_contiguous_climatology_file(2000), tmp_path)
+    roomy = ReadBudget(max_requests=200, max_bytes=1 << 20, block_bytes=512)
+    with LocalFileSource(path, budget=roomy) as source:
+        everything = read_hdf5_file_header(source, time_variable="time")
+
+    assert everything.time_bounds is not None
+    assert everything.time_bounds.climatology_bounds is not None
+
+    tight = ReadBudget(
+        max_requests=200, max_bytes=everything.bytes_read - 1, block_bytes=512
+    )
+    with LocalFileSource(path, budget=tight) as source:
+        header = read_hdf5_file_header(source, time_variable="time")
+
+    assert header.time_bounds is not None
+    assert header.time_bounds.climatology_bounds is None
+    assert header.time_bounds.first_bounds == everything.time_bounds.first_bounds
+    assert header.time_bounds.last_bounds == everything.time_bounds.last_bounds

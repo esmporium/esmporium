@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import httpx
@@ -17,6 +18,7 @@ from esmporium.datasets import (
     AccessService,
     Assumption,
     ContainerFormat,
+    HeaderReadOutcome,
     InformationSource,
     TimeAxis,
     TimeStep,
@@ -38,9 +40,12 @@ from esmporium.db import (
     File,
     FileMetadataDoc,
     FileTimeRange,
+    HeaderReadCallRecord,
+    LocalHeaderReadRecord,
     NotAnEnrichmentSourceError,
     ParentResolution,
     ParentVersionChoice,
+    ReadLocation,
     TimeRangeStatus,
     UnknownDatasetVersionError,
     build_header_facts_provider,
@@ -50,6 +55,7 @@ from esmporium.db import (
     sources_for,
 )
 from esmporium.db.results_to_database import flushed_id
+from esmporium.headers import ReadBudget
 from esmporium.requirements import EnrichmentInput, MissingTimeFact
 
 if TYPE_CHECKING:
@@ -183,6 +189,18 @@ def _a_cmip5_version(session: Session, a_dataset_version) -> int:
         grid_label=None,
         processing_id="Amon",
     )
+
+
+class _CountingExecutor(ThreadPoolExecutor):
+    """A thread pool which counts what it is handed"""
+
+    def __init__(self) -> None:
+        super().__init__(max_workers=2)
+        self.submitted = 0
+
+    def submit(self, *args, **kwargs):
+        self.submitted += 1
+        return super().submit(*args, **kwargs)
 
 
 def _rows(session: Session, table, **where):
@@ -485,6 +503,161 @@ class TestHeaders:
         # Both versions' axes name the one file that was read.
         assert {axis.dataset_version_id for axis in axes} == {tas, rsut}
         assert len({axis.file_id for axis in axes}) == 1
+
+
+class TestExecutors:
+    """
+    Reads run where the caller says, one executor per place the bytes come from
+    """
+
+    def test_a_downloaded_copy_is_read_through_the_local_executor_and_recorded(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        path, filename, size = _recording_as_a_file(CMIP5_RECORDING, tmp_path)
+        with Session(engine) as session, _CountingExecutor() as local:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            file_id = _a_file(session, version_id, filename, size=size)
+            _downloaded(session, file_id, path)
+            session.commit()
+
+            enrich_datasets(
+                session,
+                [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
+                client=_refusing(),
+                executors={ReadLocation.LOCAL: local},
+            )
+            (read,) = _rows(session, LocalHeaderReadRecord)
+
+        assert local.submitted == 1
+        assert (read.file_id, read.local_path) == (file_id, str(path))
+        assert read.outcome == HeaderReadOutcome.SUCCESS
+        assert read.error is None
+        assert read.bytes_read > 0
+        assert read.n_reads >= 1
+        assert read.seconds >= 0
+
+    def test_a_copy_which_does_not_read_is_recorded_with_why(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        path = tmp_path / "tas_Amon_bcc-csm1-1-m_abrupt4xCO2_r1i1p1_024001-038912.nc"
+        path.write_bytes(b"GRIB" + bytes(60))
+        with Session(engine) as session:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            file_id = _a_file(
+                session, version_id, path.name, size=path.stat().st_size, route=False
+            )
+            _downloaded(session, file_id, path)
+            session.commit()
+
+            report = enrich_datasets(
+                session,
+                [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
+                client=_refusing(),
+            )
+            (read,) = _rows(session, LocalHeaderReadRecord)
+
+        assert read.outcome == HeaderReadOutcome.UNSUPPORTED_FORMAT
+        assert read.error is not None
+        assert "UnsupportedHeaderFormatError" in read.error
+        assert report.cannot_enrich
+
+    def test_a_data_node_is_read_through_the_remote_executor(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        path, filename, size = _recording_as_a_file(CMIP5_RECORDING, tmp_path)
+        with Session(engine) as session, _CountingExecutor() as remote:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            _a_file(session, version_id, filename, size=size)
+            session.commit()
+
+            with _serving_file(path) as client:
+                enrich_datasets(
+                    session,
+                    [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
+                    client=client,
+                    executors={ReadLocation.REMOTE: remote},
+                )
+            (axis,) = _rows(session, DatasetVersionTimeAxis)
+
+            assert _rows(session, HeaderReadCallRecord)
+            assert not _rows(session, LocalHeaderReadRecord)
+
+        assert remote.submitted == 1
+        assert axis.calendar == "noleap"
+
+
+class TestBudgets:
+    """
+    A read which runs out of budget says which argument would give it more
+    """
+
+    def test_a_header_over_its_budget_names_header_budget(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        path, filename, size = _recording_as_a_file(CMIP5_RECORDING, tmp_path)
+        with Session(engine) as session:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            file_id = _a_file(session, version_id, filename, size=size, route=False)
+            _downloaded(session, file_id, path)
+            session.commit()
+
+            report = enrich_datasets(
+                session,
+                [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
+                client=_refusing(),
+                header_budget=ReadBudget(
+                    max_requests=1, max_bytes=1 << 20, block_bytes=64
+                ),
+            )
+
+        (cannot,) = report.cannot_enrich
+        assert cannot.source == InformationSource.VARIABLE_ATTRIBUTES
+        assert "`header_budget`" in cannot.reason
+
+    def test_time_bounds_over_their_budget_name_time_bounds_budget(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        """The recording's last time bounds take a second request; one is allowed"""
+        path, filename, size = _recording_as_a_file(CMIP5_RECORDING, tmp_path)
+        with Session(engine) as session:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            file_id = _a_file(session, version_id, filename, size=size, route=False)
+            _downloaded(session, file_id, path)
+            session.commit()
+
+            report = enrich_datasets(
+                session,
+                [version_id],
+                sources={InformationSource.VARIABLE_VALUES},
+                client=_refusing(),
+                time_bounds_budget=ReadBudget(max_requests=1, max_bytes=1 << 20),
+            )
+
+        (cannot,) = report.cannot_enrich
+        assert cannot.source == InformationSource.VARIABLE_VALUES
+        assert cannot.reason.startswith("1 of 1 files could not be read, 1 of them")
+        assert "`time_bounds_budget`" in cannot.reason
+
+    def test_a_data_node_read_over_its_budget_names_it_too(
+        self, engine, a_dataset_version, tmp_path
+    ):
+        path, filename, size = _recording_as_a_file(CMIP5_RECORDING, tmp_path)
+        with Session(engine) as session:
+            version_id = _a_cmip5_version(session, a_dataset_version)
+            _a_file(session, version_id, filename, size=size)
+            session.commit()
+
+            with _serving_file(path) as client:
+                report = enrich_datasets(
+                    session,
+                    [version_id],
+                    sources={InformationSource.VARIABLE_VALUES},
+                    client=client,
+                    time_bounds_budget=ReadBudget(max_requests=1, max_bytes=1 << 20),
+                )
+
+        (cannot,) = report.cannot_enrich
+        assert "`time_bounds_budget`" in cannot.reason
 
 
 @pytest.mark.usefixtures("needs_cftime")
