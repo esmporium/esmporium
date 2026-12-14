@@ -21,7 +21,11 @@ from esmporium.downloads import (
     no_data_node_limit,
 )
 from esmporium.headers.contents import DEFAULT_TIME_VARIABLE
-from esmporium.headers.errors import HeaderParseError, HeaderReadError
+from esmporium.headers.errors import (
+    HeaderParseError,
+    HeaderReadError,
+    HeaderReaderUnavailableError,
+)
 from esmporium.headers.fetching import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
     DEFAULT_READ_TIMEOUT_SECONDS,
@@ -281,6 +285,12 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
         The selector offered nothing at all, so nothing was tried. Asking for a header
         is asking for it to be read, and "we tried and nobody had it" is a different
         answer from "nobody was asked" -- so this one is loud.
+
+    esmporium.headers.HeaderReaderUnavailableError
+        The file is netCDF-4/HDF5 and `h5netcdf` is not installed. This is a fact about
+        this machine, not the file or the data node, so no other route or file will
+        do better, and the run stops here rather than reporting the data nodes as
+        having failed.
     """
     failures: list[RouteFailure] = []
     abandoned_nodes: set[str] = set()
@@ -325,6 +335,10 @@ def read_one_header(  # noqa: PLR0913 - the keyword-only extras are deliberate i
                     observer=observer,
                     file_id=request.file_id,
                 )
+        except HeaderReaderUnavailableError:
+            # A missing install, not a failed route: let it out as itself, with the
+            # message saying what to install.
+            raise
         except (HeaderReadError, HeaderParseError) as error:
             failures.append(
                 RouteFailure(route=route, outcome=error.outcome, error=error)

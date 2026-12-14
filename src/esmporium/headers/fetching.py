@@ -25,6 +25,7 @@ from esmporium.headers.errors import (
     HeaderNodeHostFaultError,
     HeaderParseError,
     HeaderReadError,
+    HeaderReaderUnavailableError,
     HeaderReadTimeoutError,
     HeaderRouteMissingError,
     HeaderTransportError,
@@ -814,9 +815,13 @@ class RangeSource(BlockCache):
             [HeaderParseError][esmporium.headers.HeaderParseError], or a
             [RangesNotHonouredError][esmporium.headers.RangesNotHonouredError] raised
             without making a request -- becomes the last call's outcome. Anything
-            else leaves it a success, because its bytes did arrive.
+            else leaves it a success, because its bytes did arrive. That includes
+            [HeaderReaderUnavailableError][esmporium.headers.HeaderReaderUnavailableError]:
+            a missing install says nothing about the file or the node.
         """
-        if isinstance(error, HeaderParseError | RangesNotHonouredError):
+        if isinstance(
+            error, HeaderParseError | RangesNotHonouredError
+        ) and not isinstance(error, HeaderReaderUnavailableError):
             self._tell_pending(error)
         else:
             self._tell_pending(None)
