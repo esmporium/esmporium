@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from esmporium.datasets import (
-    NO_SPAN_STATUSES,
     Assumption,
     BranchTimeInChild,
     DeltaCalendarMismatchError,
@@ -65,6 +64,13 @@ from esmporium.requirements.constraints import (
     NeedsEnrichment,
     Outcome,
     Pass,
+)
+from esmporium.requirements.recorded_ranges import (
+    bounds_were_read,
+    is_natural,
+    joined_messages,
+    needs_enrichment,
+    no_judgeable_range,
 )
 
 if TYPE_CHECKING:
@@ -661,16 +667,8 @@ class Covers(BaseModel):
         Get the range which answers for every dataset involved, or say why one does not
 
         Two passes. The first asks whether each dataset has any range a check could be
-        judged on at all, and where one has none, *why* decides what to say, because
-        asking the enricher for what it has already recorded would go round in a
-        circle:
-
-        - a status saying the data has no span (`fx`, a climatology): `Fail`;
-        - its time bounds were read and gave nothing usable: `MissingFeature`;
-        - its filenames were read and gave nothing usable (daily data):
-          `NeedsEnrichment` for [TIME_BOUNDS][esmporium.requirements.MissingTimeFact];
-        - nothing, or only its search record, was read:
-          `NeedsEnrichment` for [TIME_RANGE][esmporium.requirements.MissingTimeFact].
+        judged on at all, and says why not where one has none: see
+        [no_judgeable_range][(m).no_judgeable_range].
 
         The second chooses **one kind of axis for the whole chain**, because a count of
         months cannot be lined up with a date. Natural axes when every dataset has a
@@ -698,103 +696,13 @@ class Covers(BaseModel):
             kind of axis, or the worst of the outcomes above, naming every dataset it
             applies to
         """
+        unjudgeable = no_judgeable_range(
+            involved, subject, question="whether it is covered"
+        )
+        if unjudgeable is not None:
+            return unjudgeable
+
         records_of = [entry.recorded_time_ranges() for entry in involved]
-        no_span: list[tuple[CatalogueEntry, str]] = []
-        bounds_gave_nothing: list[tuple[CatalogueEntry, str]] = []
-        needs_bounds: list[CatalogueEntry] = []
-        unrecorded: list[CatalogueEntry] = []
-        for entry, records in zip(involved, records_of, strict=True):
-            # With no lengths, any range which could be judged at all.
-            if preferred_time_range(records, wanted=()) is not None:
-                continue
-
-            terminal = sorted(
-                status.value
-                for status in {each.status for each in records} & NO_SPAN_STATUSES
-            )
-            read_bounds = sorted(
-                each.status.value
-                for each in records
-                if each.source
-                in (InformationSource.VARIABLE_VALUES, InformationSource.FIX)
-            )
-            if terminal:
-                no_span.append((entry, readable_list(terminal)))
-            elif read_bounds:
-                bounds_gave_nothing.append((entry, readable_list(read_bounds)))
-            elif any(each.source is InformationSource.FILENAME for each in records):
-                needs_bounds.append(entry)
-            else:
-                unrecorded.append(entry)
-
-        if no_span:
-            return Fail(
-                f"{subject}: "
-                + "; ".join(
-                    f"#{entry.id} was recorded as {statuses}"
-                    for entry, statuses in no_span
-                )
-                + ", so there is no span to cover or be covered. A fixed field or a "
-                "multi-year climatology describes a typical period rather than a run "
-                "of data."
-            )
-
-        if bounds_gave_nothing:
-            return MissingFeature(
-                f"{subject}: "
-                + "; ".join(
-                    f"#{entry.id}'s time bounds were read and gave no range ({why})"
-                    for entry, why in bounds_gave_nothing
-                )
-                + ". There is no cheaper source left to read, so this cannot be judged "
-                f"yet. Please say you wanted it at {ISSUE_TRACKER_URL}, quoting the "
-                "dataset."
-            )
-
-        needed: list[NeedsEnrichment] = []
-        # Every one which is missing rather than the first, so that one run of the
-        # enricher clears the lot.
-        if unrecorded:
-            unrecorded.sort(key=lambda entry: entry.id)
-            listed = readable_list(
-                [f"#{entry.id}" for entry in unrecorded], quote=False
-            )
-            needed.append(
-                _needs(
-                    subject,
-                    f"nothing has recorded when {listed} "
-                    f"{'is' if len(unrecorded) == 1 else 'are'}",
-                    "its start and end come off its filenames, so this costs nothing "
-                    "but has to be done once. A search record alone does not answer, "
-                    "because it cannot see a gap between files",
-                    unrecorded,
-                    MissingTimeFact.TIME_RANGE,
-                )
-            )
-
-        if needs_bounds:
-            needs_bounds.sort(key=lambda entry: entry.id)
-            listed = readable_list(
-                [f"#{entry.id}" for entry in needs_bounds], quote=False
-            )
-            needed.append(
-                _needs(
-                    subject,
-                    f"the filenames of {listed} give no count of months or years to "
-                    "judge coverage on",
-                    "the first and last time bounds of each file give one, for a few "
-                    "requests per file",
-                    needs_bounds,
-                    MissingTimeFact.TIME_BOUNDS,
-                )
-            )
-
-        if needed:
-            return NeedsEnrichment(
-                _joined(needed),
-                inputs=tuple(each for outcome in needed for each in outcome.inputs),
-            )
-
         return self._on_one_kind_of_axis(involved, records_of, subject)
 
     def _on_one_kind_of_axis(
@@ -829,7 +737,7 @@ class Covers(BaseModel):
         wanted = self._thresholds()
         natural = [
             preferred_time_range(
-                [each for each in records if _is_natural(each)], wanted=wanted
+                [each for each in records if is_natural(each)], wanted=wanted
             )
             for records in records_of
         ]
@@ -844,7 +752,7 @@ class Covers(BaseModel):
 
         dated = [
             preferred_time_range(
-                [each for each in records if not _is_natural(each)], wanted=wanted
+                [each for each in records if not is_natural(each)], wanted=wanted
             )
             for records in records_of
         ]
@@ -858,7 +766,7 @@ class Covers(BaseModel):
             if each is None
         ]
         read = sorted(
-            (entry for entry, records in missing if _bounds_were_read(records)),
+            (entry for entry, records in missing if bounds_were_read(records)),
             key=lambda entry: entry.id,
         )
         if read:
@@ -872,7 +780,7 @@ class Covers(BaseModel):
 
         unread = sorted((entry for entry, _ in missing), key=lambda entry: entry.id)
         listed = readable_list([f"#{entry.id}" for entry in unread], quote=False)
-        return _needs(
+        return needs_enrichment(
             subject,
             f"this has to be judged on dated axes, because {why}, and nothing has "
             f"recorded {listed} on one",
@@ -1047,7 +955,7 @@ class Covers(BaseModel):
                 [f"#{entry.id}" for entry in unrecorded], quote=False
             )
 
-            return _needs(
+            return needs_enrichment(
                 subject,
                 f"nothing has recorded where {listed} branched from "
                 f"{'its parent' if len(unrecorded) == 1 else 'their parents'}",
@@ -1263,7 +1171,7 @@ def _why_dated(
     no_natural = [
         f"#{entry.id}"
         for entry, records in zip(involved, records_of, strict=True)
-        if not any(_is_natural(each) and each.can_answer(()) for each in records)
+        if not any(is_natural(each) and each.can_answer(()) for each in records)
     ]
     if no_natural:
         one = len(no_natural) == 1
@@ -1280,7 +1188,7 @@ def _why_dated(
 
         unfit.append(f"#{entry.id}")
         counted = preferred_time_range(
-            [each for each in records if _is_natural(each)], wanted=()
+            [each for each in records if is_natural(each)], wanted=()
         )
         if counted is not None and counted.range is not None:
             axis = counted.range.axis
@@ -1297,19 +1205,6 @@ def _why_dated(
         )
 
     return "the datasets count time in different steps"
-
-
-def _is_natural(record: TimeRangeRecord) -> bool:
-    """Determine whether a record's range is on a natural axis"""
-    return record.range is not None and record.range.axis.units.is_natural
-
-
-def _bounds_were_read(records: Iterable[TimeRangeRecord]) -> bool:
-    """Determine whether any of a version's records came off its time bounds or a fix"""
-    return any(
-        each.source in (InformationSource.VARIABLE_VALUES, InformationSource.FIX)
-        for each in records
-    )
 
 
 def _held(record: TimeRangeRecord) -> _Held:
@@ -2135,7 +2030,7 @@ def _not_judged(
         met would be: enriching will not change which calendar the data is in.
     """
     if isinstance(why, NeedsEnrichment):
-        return _needs(
+        return needs_enrichment(
             subject,
             why.message,
             "a file header gives the calendar and the time units, and the "
@@ -2203,53 +2098,6 @@ def _described_pad(pad: tuple[TimeDelta, TimeDelta]) -> str:
     return f"({pad[0]}, {pad[1]})"
 
 
-def _needs(
-    subject: str,
-    what: str,
-    remedy: str,
-    entries: Iterable[CatalogueEntry],
-    missing: MissingTimeFact,
-) -> NeedsEnrichment:
-    """
-    Say that a fact has to be recorded before this can be judged
-
-    One spelling for all three facts, so that every `NeedsEnrichment` a `Covers`
-    produces reads the same way: what is not recorded, what recording it takes, and
-    then the inputs to hand the enricher.
-
-    Parameters
-    ----------
-    subject
-        Role path being judged
-
-    what
-        What is not recorded
-
-    remedy
-        What recording it would take, which is the actionable half
-
-    entries
-        The datasets which have to be enriched
-
-    missing
-        Which fact is missing
-
-    Returns
-    -------
-    :
-        The outcome, carrying one input per dataset
-    """
-    return NeedsEnrichment(
-        f"{subject}: {what}, so whether it is covered is not yet known rather than "
-        f"known to be no -- {remedy}. Run the enricher over "
-        "`result.enrich_by_id_inputs` and solve again.",
-        inputs=tuple(
-            EnrichmentInput(dataset_version_id=entry.id, missing=missing)
-            for entry in entries
-        ),
-    )
-
-
 # A note on precedence, which the function below spells out in order. `Fail` leads
 # because it is the only definite one: a lineage which definitely is not covered cannot
 # be made covered by enriching a different lineage, so the failure is the honest
@@ -2276,13 +2124,13 @@ def _worst(outcomes: Sequence[Outcome]) -> Outcome:
     """
     failed = [outcome for outcome in outcomes if isinstance(outcome, Fail)]
     if failed:
-        return Fail(_joined(failed))
+        return Fail(joined_messages(failed))
 
     unsupported = [
         outcome for outcome in outcomes if isinstance(outcome, MissingFeature)
     ]
     if unsupported:
-        return MissingFeature(_joined(unsupported))
+        return MissingFeature(joined_messages(unsupported))
 
     needed = [outcome for outcome in outcomes if isinstance(outcome, NeedsEnrichment)]
     if needed:
@@ -2290,34 +2138,15 @@ def _worst(outcomes: Sequence[Outcome]) -> Outcome:
         for outcome in needed:
             inputs.update(dict.fromkeys(outcome.inputs))
 
-        return NeedsEnrichment(_joined(needed), inputs=tuple(inputs))
+        return NeedsEnrichment(joined_messages(needed), inputs=tuple(inputs))
 
     degraded = [outcome for outcome in outcomes if isinstance(outcome, Degraded)]
     if degraded:
-        return Degraded(_joined(degraded))
+        return Degraded(joined_messages(degraded))
 
     # A pass can carry what it assumed, and that has to survive as well.
     commented = [
         outcome for outcome in outcomes if isinstance(outcome, Pass) and outcome.message
     ]
 
-    return Pass(_joined(commented))
-
-
-def _joined(
-    outcomes: Sequence[Pass | Degraded | Fail | MissingFeature | NeedsEnrichment],
-) -> str:
-    """
-    Join the messages of several outcomes of one kind
-
-    Parameters
-    ----------
-    outcomes
-        The outcomes
-
-    Returns
-    -------
-    :
-        Their messages, in the order the lineages were judged, or `""` for none
-    """
-    return "; ".join(outcome.message for outcome in outcomes)
+    return Pass(joined_messages(commented))

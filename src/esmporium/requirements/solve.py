@@ -66,7 +66,9 @@ from esmporium.requirements.tree import (
     NotANodeError,
     OptionalNode,
     Requirement,
+    Scope,
     effective_query,
+    walk_constraints,
     walk_leaves,
 )
 
@@ -834,8 +836,8 @@ class SolveResult:
     def _no_groups(self) -> str:
         where = self.requirement.where
         asked = "; ".join(
-            f"{leaf.role} ({describe_query(effective_query(leaf, where))})"
-            for _, leaf in walk_leaves(self.requirement.tree)
+            f"{role_prefix}{leaf.role} ({describe_query(effective_query(leaf, where))})"
+            for role_prefix, leaf in walk_leaves(self.requirement.tree)
         )
 
         return (
@@ -2003,6 +2005,11 @@ def _label(node: Node) -> str:
         # `optional(rlut & rsdt)` rather than `optional rlut & rsdt`.
         return f"optional({_label(node.child)})"
 
+    if isinstance(node, Scope):
+        # Its name, which is what it was given to say: `optional(abrupt2x)` rather
+        # than the roles inside it, which every scope of the same shape shares.
+        return node.name
+
     raise NotANodeError(node)
 
 
@@ -2214,6 +2221,42 @@ def _eval_optional(node: OptionalNode, ctx: _Context, role_prefix: str) -> NodeR
     )
 
 
+def _eval_scope(node: Scope, ctx: _Context, role_prefix: str) -> NodeResult:
+    path = f"{role_prefix}{node.name}"
+    inner_prefix = f"{path}{ROLE_SEPARATOR}"
+    result = _eval_tree(node.child, ctx, inner_prefix)
+    if isinstance(result, NodeResultNotOk):
+        return replace(
+            result,
+            explanation=Explanation(path, result.status, parts=(result.explanation,)),
+        )
+
+    scoped = replace(
+        result,
+        explanation=Explanation(
+            path, ExplanationStatusOk.SATISFIED, parts=(result.explanation,)
+        ),
+    )
+
+    # After the child, because a scope's checks compare what it chose. The view holds
+    # only the roles inside this scope, named relative to it, which is what makes a
+    # failure here local to the scope: an `optional` around it drops the whole part.
+    checked = _evaluate_constraints(node.constraints, scoped, ctx, path, inner_prefix)
+    if isinstance(checked, NodeResultNotOk):
+        # The failed check's line already names the scope, so the scope's own line
+        # beneath it would say the same thing twice; what was inside it goes there.
+        explanation = checked.explanation
+        return replace(
+            checked,
+            explanation=replace(
+                explanation,
+                parts=(*scoped.explanation.parts, *explanation.parts[1:]),
+            ),
+        )
+
+    return checked
+
+
 def _eval_tree(node: Node, ctx: _Context, role_prefix: str) -> NodeResult:
     if isinstance(node, Leaf):
         return _eval_leaf(node, ctx, role_prefix)
@@ -2226,6 +2269,9 @@ def _eval_tree(node: Node, ctx: _Context, role_prefix: str) -> NodeResult:
 
     if isinstance(node, OptionalNode):
         return _eval_optional(node, ctx, role_prefix)
+
+    if isinstance(node, Scope):
+        return _eval_scope(node, ctx, role_prefix)
 
     raise NotANodeError(node)
 
@@ -2361,18 +2407,11 @@ def time_info_read(requirement: Requirement) -> bool:
     Returns
     -------
     :
-        `True` if any constraint on it or on one of its leaves
+        `True` if any constraint on it, on one of its scopes or on one of its leaves
         [reads_time_info][esmporium.requirements.reads_time_info], in which case every
         lookup of the solve loads entries' time ranges and lineages' branch points
     """
-    constraints = [
-        *requirement.constraints,
-        *(
-            constraint
-            for _, each_leaf in walk_leaves(requirement.tree)
-            for constraint in each_leaf.constraints
-        ),
-    ]
+    constraints = [*requirement.constraints, *walk_constraints(requirement.tree)]
 
     return any(reads_time_info(constraint) for constraint in constraints)
 

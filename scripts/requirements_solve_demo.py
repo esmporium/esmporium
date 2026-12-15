@@ -5,7 +5,7 @@ Sits beside the search demos (`search_cmipx.py`, `check_query_values_demo.py`) a
 answers a different question. Those ask "what exists that matches these facets?". This
 asks "do I have everything one analysis needs, *together*, and for which models?".
 
-Eight scenes, each a use case the solver is built for:
+Nine scenes, each a use case the solver is built for:
 
 1. everything is there, for both models
 2. one leaf, several variables, `variable` in `group_by` -- one group per variable
@@ -13,9 +13,12 @@ Eight scenes, each a use case the solver is built for:
 4. two datasets fit one role and nothing chooses between them: ambiguous...
 5. ...and the same requirement with `prefer` set, which settles it...
 6. ...or with `cardinality=Cardinality.ALL`, which keeps every candidate instead
-7. `optional`: abrupt-4xCO2 is required, abrupt-2xCO2 and abrupt-0p5xCO2 are used
-   where a model has them and left out where it does not
+7. `optional` and `scope`: abrupt-4xCO2 is required, abrupt-2xCO2 and abrupt-0p5xCO2
+   are used where a model has them and left out where it does not, each experiment's
+   roles named by its scope
 8. `any_of`: wind speed, or failing that its two components, chosen model by model
+9. `SameTimeRange`: one variable ten years short, so the experiment is used but the
+   solution notes the period its datasets share
 
 Then two short epilogues:
 reading the datasets back out of a solution,
@@ -34,18 +37,30 @@ an [esmporium.db.DatabaseCatalogue][] over the same database;
 
 from __future__ import annotations
 
+from esmporium.datasets import (
+    InformationSource,
+    TimeAxis,
+    TimeRange,
+    TimeRangeRecord,
+    TimeRangeStatus,
+    TimeStep,
+    TimeUnits,
+    total_months,
+)
 from esmporium.query import Query, QueryCMIP6
 from esmporium.requirements import (
     Cardinality,
     CatalogueEntry,
     InMemoryCatalogue,
     Node,
+    SameTimeRange,
     SolveResult,
     all_of,
     any_of,
     leaf,
     optional,
     requirement,
+    scope,
     solve,
 )
 
@@ -73,6 +88,29 @@ def catalogue_entry(
         reporting_interval="mon",
         grid_label=grid_label,
         processing_id="Amon",
+    )
+
+
+MONTHLY = TimeAxis(TimeUnits(TimeStep.MONTHS))
+"""A count of months, the axis monthly data is recorded on"""
+
+
+def years(first: int, last: int) -> tuple[TimeRangeRecord, ...]:
+    """
+    Get what enrichment would have recorded for data from `first` to `last`, inclusive
+
+    As read off the time bounds, so no note about checking it comes with the answer.
+    """
+    return (
+        TimeRangeRecord(
+            source=InformationSource.VARIABLE_VALUES,
+            status=TimeRangeStatus.RECORDED,
+            range=TimeRange.from_values(
+                total_months(first, 1), total_months(last + 1, 1), MONTHLY
+            ),
+            is_contiguous=True,
+            n_files=1,
+        ),
     )
 
 
@@ -190,27 +228,38 @@ KEEPS_EVERY_GRID = requirement(
 )
 
 
-# ------------------------------------------------------------------- 7. optional
+# ------------------------------------------------------------ 7. optional and scope
 
 ABRUPT_4X = ("abrupt-4xCO2", "abrupt4xCO2")
 """Both spellings of abrupt-4xCO2, an alias: a model published one or the other"""
 
 
-def gregory_from(experiment: str | tuple[str, ...], label: str) -> Node:
+GREGORY_VARIABLES = ("tas", "rsdt", "rlut")
+"""What the Gregory regression regresses against each other"""
+
+
+def gregory_from(experiment: str | tuple[str, ...], name: str) -> Node:
     """
     Get the Gregory regression's three datasets, from one abrupt experiment
 
     Each experiment's roles need their own names, because all three experiments sit
-    in one group and a role names one dataset. Here that is done by hand, with
-    `label` in front of each role. Step 14's `scope` is what will do it properly,
-    giving `abrupt2x.tas` rather than `abrupt2x-tas`.
+    in one group and a role names one dataset. The scope gives them that: `tas`
+    inside `scope("abrupt2x", ...)` fills `abrupt2x.tas`.
+
+    The scope is also where the check comparing them goes. The regression uses the
+    three together, year by year, so they have to cover the same years; a scope which
+    fails that is left out, as an optional part is when its data is missing.
     """
-    return all_of(
-        *(
-            leaf(Query(variable=variable), f"{label}-{variable}")
-            for variable in ("tas", "rsdt", "rlut")
-        )
-    ).where(Query(experiment=experiment))
+    return scope(
+        name,
+        all_of(
+            *(
+                leaf(Query(variable=variable), variable)
+                for variable in GREGORY_VARIABLES
+            )
+        ).where(Query(experiment=experiment)),
+        constraints=[SameTimeRange(roles=GREGORY_VARIABLES)],
+    )
 
 
 # abrupt-4xCO2 is the experiment the method is built on, so it is required. The 2x and
@@ -230,29 +279,47 @@ GREGORY_WITH_OPTIONAL_EXPERIMENTS = requirement(
 # CanESM5 ran all three. ACCESS-CM2 ran abrupt-4xCO2 (as `abrupt4xCO2`, the other
 # spelling) and abrupt-2xCO2, but its abrupt-2xCO2 is missing rlut, and it never ran
 # abrupt-0p5xCO2. MIROC6 ran only abrupt-2xCO2, so it lacks the required experiment.
-ABRUPT_RUNS = InMemoryCatalogue(
-    entries=tuple(
-        catalogue_entry(200 + index, model, variable, experiment)
-        for index, (model, experiment, variable) in enumerate(
-            (
-                *(
-                    ("CanESM5", experiment, variable)
-                    for experiment in ("abrupt-4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
-                    for variable in ("tas", "rsdt", "rlut")
-                ),
-                *(
-                    ("ACCESS-CM2", "abrupt4xCO2", variable)
-                    for variable in ("tas", "rsdt", "rlut")
-                ),
-                ("ACCESS-CM2", "abrupt-2xCO2", "tas"),
-                ("ACCESS-CM2", "abrupt-2xCO2", "rsdt"),
-                *(
-                    ("MIROC6", "abrupt-2xCO2", variable)
-                    for variable in ("tas", "rsdt", "rlut")
-                ),
-            )
+# Every run is the usual 150 years.
+ABRUPT_ENTRIES = tuple(
+    catalogue_entry(200 + index, model, variable, experiment)
+    for index, (model, experiment, variable) in enumerate(
+        (
+            *(
+                ("CanESM5", experiment, variable)
+                for experiment in ("abrupt-4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
+                for variable in GREGORY_VARIABLES
+            ),
+            *(
+                ("ACCESS-CM2", "abrupt4xCO2", variable)
+                for variable in GREGORY_VARIABLES
+            ),
+            ("ACCESS-CM2", "abrupt-2xCO2", "tas"),
+            ("ACCESS-CM2", "abrupt-2xCO2", "rsdt"),
+            *(("MIROC6", "abrupt-2xCO2", variable) for variable in GREGORY_VARIABLES),
         )
     )
+)
+
+ABRUPT_RUNS = InMemoryCatalogue(
+    entries=ABRUPT_ENTRIES,
+    time_ranges={entry.id: years(1850, 1999) for entry in ABRUPT_ENTRIES},
+)
+
+
+# ------------------------------------------------------------ 9. SameTimeRange
+
+# The same archive, after ACCESS-CM2 published the abrupt-2xCO2 rlut it was missing --
+# but only its first 140 years. The experiment is no longer left out for want of a
+# dataset, and its three datasets still share 140 years, so it is used, and the
+# solution says which years those are: the regression has to be cut to them.
+SHORT_RLUT = catalogue_entry(299, "ACCESS-CM2", "rlut", "abrupt-2xCO2")
+
+ONE_SHORT_RUN = InMemoryCatalogue(
+    entries=(*ABRUPT_ENTRIES, SHORT_RLUT),
+    time_ranges={
+        **{entry.id: years(1850, 1999) for entry in ABRUPT_ENTRIES},
+        SHORT_RLUT.id: years(1850, 1989),
+    },
 )
 
 
@@ -336,6 +403,11 @@ def main() -> None:
     show(
         "8. sfcWind, or else uas and vas: each model takes the first it can",
         solve(WIND, WIND_RUNS),
+    )
+
+    show(
+        "9. ACCESS-CM2's abrupt-2xCO2 rlut is ten years short: used, and noted",
+        solve(GREGORY_WITH_OPTIONAL_EXPERIMENTS, ONE_SHORT_RUN),
     )
 
     # What a solution is actually *for*: the datasets to do the analysis with,

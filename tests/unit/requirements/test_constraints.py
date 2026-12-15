@@ -621,7 +621,8 @@ def test_nothing_in_the_package_names_a_constraint():
 def test_nothing_in_the_package_special_cases_covers():
     # `Covers` ships with the package, so it is named where it is defined,
     # where it is exported and where the protocol's documentation points to it
-    # as the worked example.
+    # as the worked example -- and in `SameTimeRange`'s documentation, which says
+    # how the two differ, but imports nothing from it.
     # Anywhere else, e.g. the solver, would mean it had been special-cased
     # rather than arriving as an implementation of the protocol.
     package = Path(esmporium.requirements.__file__).parent
@@ -629,7 +630,15 @@ def test_nothing_in_the_package_special_cases_covers():
         path.name for path in package.glob("*.py") if "Covers" in path.read_text()
     )
 
-    assert naming == ["__init__.py", "constraints.py", "covers.py"]
+    assert naming == [
+        "__init__.py",
+        "constraints.py",
+        "covers.py",
+        "same_time_range.py",
+    ]
+    assert (
+        "requirements.covers import" not in (package / "same_time_range.py").read_text()
+    )
 
 
 # ------------------------------------------------- the two ways of not answering

@@ -281,8 +281,9 @@ class ConstraintView:
     Named for who it is for rather than for what it holds,
     because what it holds depends on where the constraint was attached:
     a leaf's check sees that leaf's roles,
+    a scope's sees every role inside the scope,
     the requirement's sees every role in the group.
-    "What this constraint can see" is the one description which is true in both places.
+    "What this constraint can see" is the one description which is true in all three.
 
     Role names given to and returned by this view are relative to
     [prefix][(m).ConstraintView.prefix].
@@ -421,6 +422,61 @@ class ChecksItsLeaf(Protocol):
         Exception
             The leaf can only select datasets this constraint cannot judge. The type is
             the constraint's own to choose, and should be named for the mistake.
+        """
+        ...
+
+
+@runtime_checkable
+class ChecksItsRoles(Protocol):
+    """
+    A constraint which can refuse the roles it would see, before any data
+
+    Optional, like [ChecksItsLeaf][(m).ChecksItsLeaf]: implement `check_roles` and it
+    is called as the [Scope][esmporium.requirements.Scope] or
+    [Requirement][esmporium.requirements.Requirement] it is attached to is built; do
+    not, and nothing happens. For a check which names roles, this is where a role
+    which is not there is a mistake in the requirement rather than an unsatisfied
+    group.
+
+    Examples
+    --------
+    >>> class Compares:
+    ...     roles = ("tas", "rlut")
+    ...
+    ...     def check_roles(self, roles):
+    ...         missing = sorted(set(self.roles) - roles)
+    ...         if missing:
+    ...             msg = f"no role {missing} to compare"
+    ...             raise ValueError(msg)
+    ...
+    ...     def evaluate(self, view, catalogue):
+    ...         return Pass()
+
+    >>> Compares().check_roles(frozenset({"tas"}))
+    Traceback (most recent call last):
+    ...
+    ValueError: no role ['rlut'] to compare
+    """
+
+    def check_roles(self, roles: frozenset[str]) -> None:
+        """
+        Refuse the roles this constraint would see
+
+        Returns nothing: this is here to raise.
+
+        Parameters
+        ----------
+        roles
+            Every role path the scope or requirement may fill, relative to it, as
+            [role_paths][esmporium.requirements.role_paths] gives them: the paths of
+            every alternative of an `any_of` and of every `optional` part, since which
+            are filled depends on the data
+
+        Raises
+        ------
+        Exception
+            The roles cannot be what this constraint judges. The type is the
+            constraint's own to choose, and should be named for the mistake.
         """
         ...
 

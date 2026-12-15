@@ -257,7 +257,8 @@ read from search records, filenames and file headers, in parallel and within a b
 -- and `Covers` answers against it, from search to an answer against live ESGF.
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
 Step 13 is done too, so a requirement can say "this or else that" and "this if it is
-there". Next is step 14; the order from there is in the steps table, and the reasons are in
+there", and step 14 is built, so one role can be used in several named parts and their
+datasets checked for spanning the same period. Next is step 15; the order from there is in the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
 once `Aux` lands, and step 20 (data loading) wants a design pass of its own before it
@@ -1595,9 +1596,42 @@ Use cases: `02-ecs`, `16-carbon-closure`, `16a-carbon-calibration`.
 Lands just before `Sibling` (step 15), the first thing to need it.
 
 Scene 7 of `scripts/requirements_solve_demo.py` (abrupt-4xCO2 required, abrupt-2xCO2
-and abrupt-0p5xCO2 optional) names its roles by hand, `abrupt2x-tas`, because there
-is no `scope` yet. When this lands it becomes `scope("abrupt2x", ...)`, giving
-`abrupt2x.tas`, with a `SameTimeRange` on each scope.
+and abrupt-0p5xCO2 optional) named its roles by hand, `abrupt2x-tas`, because there
+was no `scope`. It is now `scope("abrupt2x", ...)`, giving `abrupt2x.tas`, with a
+`SameTimeRange` on each scope, and scene 9 shows one variable ten years short.
+
+What landed differently from the sketch above, and why:
+
+- **No `_eval_scope`-specific view.** The solver already threaded a role prefix
+  through every node and `ConstraintView` already named roles relative to it, so a
+  scope's checks see `tas`, not `abrupt4x.tas`, through the existing
+  `_evaluate_constraints`.
+- **A scope's own checks are its `constraints=`.** `.with_constraints()` on a scope
+  still pushes each check down to every leaf, as on every other node, so it means
+  one thing everywhere.
+- **`SameTimeRange` is refused on a leaf**, where it would see one dataset and pass
+  without comparing anything, and refused when built if it names a role its scope or
+  requirement cannot fill, through a new optional hook, `ChecksItsRoles`, beside
+  `ChecksItsLeaf`.
+- **What it cannot compare, and what that is.** No range recorded: `NeedsEnrichment`,
+  asking for the same fact `Covers` would. A gap, or two calendars: `Fail`. A count of
+  months against a count of years, or dated axes in different units: `MissingFeature`.
+  A role left unfilled (an absent `optional`, an unused alternative) is not compared,
+  and the pass says so. Ranges are half-open, so two runs which only touch are
+  disjoint.
+- **What `Covers` and `SameTimeRange` share is in `recorded_ranges.py`**: whether a
+  dataset has a range to judge, and how to ask the enricher for one. `SameTimeRange`
+  imports nothing from `covers.py`, so the guard that nothing special-cases `Covers`
+  still holds.
+- **`16a-carbon-calibration` is dropped for now.** It is the carbon-closure
+  requirement with the pools all required and `cLand` optional
+  (`esmporium-processing/tests/unit/requirements/use_cases.py`, `CARBON_CALIBRATION`),
+  so it is two lines to add beside `16-carbon-closure` when we want it.
+- **`16-carbon-closure` uses plain leaves**, as 04, 06, 07 and 08 do, until step 18
+  gives them their land fraction. It carries no `SameTimeRange`, as the prototype's
+  did not.
+- **No separate `test_round_trip_and_hash` over `ECS` and `CARBON_CLOSURE`**:
+  `test_use_case` round-trips and hashes every use case, those two included.
 
 ## 15. `Sibling`
 
@@ -1614,6 +1648,15 @@ arrived first, so the import goes the same way, just sooner.)
 Tests: `test_erf_control_found_as_sibling`, `test_lineage_kinds_round_trip`.
 
 Use cases: `09-erf-transient`, `10-erf-timeslice`.
+
+**Check a real pair before building this** (inferred on 2026-12-15, not measured).
+`SameTimeRange` suits the timeslice case: piClim-4xCO2 against piClim-control, both
+about 30 years. It may be the wrong check for the transient one, where piClim-histall
+runs about 1850 to 2014 against a 30-year piClim-control climatology, so their ranges
+would never match. And "the same period" compares year labels, so it relies on a model
+labelling a run and its sibling control alike; a centre counting the control from
+year 1 and the experiment from 1850 would fail a pair which is fine. Open one real
+ERF pair's ranges first and decide from those.
 
 ## 16. Version pinning
 
