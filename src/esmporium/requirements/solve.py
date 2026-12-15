@@ -198,6 +198,24 @@ _COULDNT_ANSWER_STATUSES: tuple[ExplanationStatusNotOk, ...] = (
 The statuses which mean we did not answer, rather than answering "no"
 """
 
+_STATUS_PHRASES: dict[ExplanationStatusNotOk, str] = {
+    ExplanationStatusNotOk.UNSATISFIED: "is unsatisfied",
+    ExplanationStatusNotOk.AMBIGUOUS: "is ambiguous",
+    ExplanationStatusNotOk.NEEDS_ENRICHMENT: "is waiting to be enriched",
+    ExplanationStatusNotOk.NEEDS_FIND_PARENTS: "is waiting for a parent to be recorded",
+    ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE: (
+        "needs something esmporium cannot check yet"
+    ),
+}
+"""
+How each status reads in a sentence, after the thing it is about
+
+For messages, e.g. "sfcWind (alternative 1 of 2) is waiting to be enriched". The raw
+value stays what an explanation line is tagged with (`[needs_enrichment]`), which is
+short and is what code compares against. Says nothing about what to do, because the
+group's own explanation already does.
+"""
+
 
 # A note for developers: these two raise rather than being reported as an unsolved
 # group, and the dividing line is worth stating because it is the same line
@@ -2045,6 +2063,9 @@ def _why(explanation: Explanation) -> str:
         if isinstance(part.status, ExplanationStatusNotOk):
             return _why(part)
 
+    if isinstance(explanation.status, ExplanationStatusNotOk):
+        return f"{explanation.subject} {_STATUS_PHRASES[explanation.status]}"
+
     return str(explanation.status.value)
 
 
@@ -2116,7 +2137,7 @@ def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
         # satisfied, but using it would be reading "we could not tell" as "no".
         if result.status is not ExplanationStatusNotOk.UNSATISFIED:
             enrich_inputs, find_parents_inputs = _failure_inputs(tried)
-            message = f"{ranked(index)} is {result.status.value}"
+            message = f"{ranked(index)} {_STATUS_PHRASES[result.status]}"
             untried = names[index + 1 :]
             if untried:
                 were = "was" if len(untried) == 1 else "were"

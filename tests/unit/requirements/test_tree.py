@@ -372,6 +372,40 @@ def test_alternatives_made_identical_by_where_are_refused():
         alternatives.where(Query(reporting_interval="day"))
 
 
+def test_constraints_reach_every_alternative_and_optional_part():
+    check = LongEnough()
+    tree = all_of(
+        any_of(a_leaf(role="one"), a_leaf(role="two")),
+        optional(a_leaf(role="three")),
+    ).with_constraints(check)
+
+    assert all(each.constraints == (check,) for _, each in walk_leaves(tree))
+
+
+def test_a_stored_requirement_with_identical_alternatives_is_refused_on_loading():
+    # The factory refuses it, so this is the model validator behind it: the guard for
+    # a requirement which was stored, or built without the factory.
+    stored = requirement(
+        name="stored",
+        tree=any_of(a_leaf(reporting_interval="day"), a_leaf()),
+        group_by=("model",),
+    ).model_dump(mode="json")
+    stored["tree"]["children"][1] = stored["tree"]["children"][0]
+
+    with pytest.raises(ValidationError, match="could never be used"):
+        Requirement.model_validate(stored)
+
+
+def test_a_stored_requirement_with_an_optional_root_is_refused_on_loading():
+    stored = requirement(name="stored", tree=a_leaf(), group_by=("model",)).model_dump(
+        mode="json"
+    )
+    stored["tree"] = {"kind": "optional", "child": stored["tree"]}
+
+    with pytest.raises(ValidationError, match="cannot be optional"):
+        Requirement.model_validate(stored)
+
+
 def test_an_optional_root_is_refused():
     with pytest.raises(ValueError, match="cannot be optional"):
         requirement(name="nothing", tree=optional(a_leaf()), group_by=("model",))

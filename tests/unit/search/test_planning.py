@@ -8,6 +8,7 @@ import pytest
 
 from esmporium.query import Query, QueryCMIP6, to_canonical
 from esmporium.requirements import (
+    Ancestors,
     ConflictingFacetsError,
     all_of,
     any_of,
@@ -231,3 +232,21 @@ def test_a_role_repeated_across_alternatives_asking_the_same_is_named_once():
         ("rtmt",),
         ("rlut",),
     ]
+
+
+def test_a_lineage_inside_an_optional_part_is_planned():
+    to_control = Ancestors(until=Query(experiment="piControl"), role="control")
+    req = a_requirement(
+        all_of(
+            leaf(Query(variable="tas", experiment="historical"), "tas"),
+            optional(
+                leaf(
+                    Query(variable="nbp", experiment="historical"), "nbp"
+                ).with_lineage(to_control)
+            ),
+        )
+    )
+
+    plan = to_search_plan(req)
+
+    assert [query.experiment for query in plan.ancestry_until] == [("piControl",)]

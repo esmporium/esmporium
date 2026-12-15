@@ -34,6 +34,7 @@ from esmporium.requirements import (
     solve,
 )
 from esmporium.requirements.solve import (
+    _STATUS_PHRASES,
     _Context,
     _eval_tree,
     _label,
@@ -1925,9 +1926,11 @@ def carbon_catalogue(dataset):
 
     Each run spans 1800 months, branching 1200 months into its control, so a control
     has to reach month 3000 to cover it. tas's control always does.
+
+    `nbp_enriched=False` leaves the nbp run's own range unrecorded.
     """
 
-    def factory(control_of_nbp_ends):
+    def factory(control_of_nbp_ends, *, nbp_enriched=True):
         entries = (
             dataset(1, experiment="1pctCO2"),
             dataset(2, experiment="1pctCO2", variable="nbp"),
@@ -1938,9 +1941,11 @@ def carbon_catalogue(dataset):
         return catalogue_with_time_info(
             entries=entries,
             parents={1: 3, 2: 4, 3: None, 4: None},
+            # Leaving nbp's range out is "nobody has enriched it yet", which is
+            # different from a range which falls short.
             time_ranges={
                 1: recorded_range(0, 1800),
-                2: recorded_range(0, 1800),
+                **({2: recorded_range(0, 1800)} if nbp_enriched else {}),
                 3: recorded_range(0, 12000),
                 4: recorded_range(0, control_of_nbp_ends),
             },
@@ -1968,3 +1973,147 @@ def test_optional_run_with_long_enough_control_is_used(carbon_catalogue):
 
     assert set(group.roles) == {"tas", "control.tas", "nbp", "control.nbp"}
     assert not group.notes
+
+
+def test_an_optional_part_waiting_on_enrichment_is_passed_on(carbon_catalogue):
+    # Whether nbp's control covers it cannot be told until nbp is enriched, so the
+    # group waits for that rather than being satisfied without nbp.
+    catalogue = carbon_catalogue(control_of_nbp_ends=12000, nbp_enriched=False)
+
+    result = solve(ZEC_WITH_OPTIONAL_NBP, catalogue)
+
+    assert not result.satisfied
+    group = result.couldnt_answer[ONLY_GROUP]
+    assert group.status is ExplanationStatusNotOk.NEEDS_ENRICHMENT
+    assert {each.dataset_version_id for each in result.enrich_by_id_inputs} == {2}
+
+
+def test_an_alternative_waiting_on_enrichment_stops_the_any_of(carbon_catalogue):
+    nbp_or_else_tas = requirement(
+        name="nbp-or-else-tas",
+        tree=any_of(
+            leaf(Query(variable="nbp"), "flux"), leaf(Query(variable="tas"), "flux")
+        )
+        .where(Query(experiment="1pctCO2"))
+        .with_lineage(TO_CONTROL)
+        .with_constraints(
+            Covers(role="control", mode="containment", pad=NO_PADDING_EITHER_SIDE)
+        ),
+        group_by=GROUP_BY,
+    )
+    catalogue = carbon_catalogue(control_of_nbp_ends=12000, nbp_enriched=False)
+
+    result = solve(nbp_or_else_tas, catalogue)
+
+    group = result.couldnt_answer[ONLY_GROUP]
+    assert group.status is ExplanationStatusNotOk.NEEDS_ENRICHMENT
+    (tree_explanation,) = group.explanation.parts
+    assert tree_explanation.message == (
+        "variable=nbp (alternative 1 of 2) is waiting to be enriched, "
+        "so variable=tas was not tried"
+    )
+
+
+def test_a_stopped_any_of_hands_on_what_every_tried_alternative_needs(dataset):
+    # The first alternative is unsatisfied, but only because one of its two datasets
+    # is missing: the other still needs its parent read. The second is waiting on a
+    # parent too. Both are worth looking up, because the next solve decides which
+    # alternative is used.
+    both_or_one = requirement(
+        name="both-or-one",
+        tree=any_of(
+            all_of(
+                leaf(Query(variable="tas"), "tas"),
+                leaf(Query(variable="rlut"), "rlut"),
+            ),
+            leaf(Query(variable="ts"), "tas"),
+        )
+        .where(Query(experiment="historical"))
+        .with_lineage(TO_CONTROL),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(entries=(dataset(1), dataset(2, variable="ts")))
+
+    result = solve(both_or_one, catalogue)
+
+    assert result.couldnt_answer[ONLY_GROUP].status is (
+        ExplanationStatusNotOk.NEEDS_FIND_PARENTS
+    )
+    assert result.find_parents_by_id_inputs == (1, 2)
+
+
+def test_a_group_only_optional_data_found_is_unsatisfied(dataset):
+    # MIROC6 published clt and nothing else. Groups are discovered from every leaf,
+    # optional ones included, so it is reported -- as missing the tas it needs.
+    tas_and_maybe_clt = requirement(
+        name="tas-and-maybe-clt",
+        tree=all_of(
+            leaf(Query(variable="tas"), "tas"),
+            optional(leaf(Query(variable="clt"), "clt")),
+        ),
+        group_by=("model",),
+    )
+    catalogue = InMemoryCatalogue(
+        entries=(dataset(1), dataset(2, model="MIROC6", variable="clt"))
+    )
+
+    result = solve(tas_and_maybe_clt, catalogue)
+
+    assert list(result.satisfied) == [(("model", "ModelA"),)]
+    assert list(result.unsatisfied) == [(("model", "MIROC6"),)]
+    assert "no dataset matches variable=tas" in result.explain()
+
+
+def test_download_inputs_are_only_what_was_used(dataset):
+    # sfcWind won, so uas and vas are not downloaded although they were found, and
+    # nothing is downloaded for an absent optional part.
+    tree = all_of(WIND, optional(leaf(Query(variable="clt"), "clt")))
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(1, variable="sfcWind"),
+            dataset(2, variable="uas"),
+            dataset(3, variable="vas"),
+        )
+    )
+
+    result = solve(requirement(name="wind", tree=tree, group_by=GROUP_BY), catalogue)
+
+    assert result.download_by_id_inputs == (1,)
+
+
+def test_time_is_loaded_for_a_check_inside_an_alternative_or_optional_part():
+    # Every leaf counts, whether or not a solve ends up using it: which one is used is
+    # decided by the data, after the lookups which load time have been made.
+    reads = leaf(Query(variable="tas"), "tas").with_constraints(ReadsTime())
+    plain = leaf(Query(variable="ts"), "tas")
+
+    assert time_info_read(tas_requirement(tree=any_of(plain, reads)))
+    assert time_info_read(
+        tas_requirement(tree=all_of(leaf(Query(variable="pr"), "pr"), optional(reads)))
+    )
+
+
+def test_every_status_reads_as_a_phrase():
+    # Every status, discovered from the enum, so one added later cannot fall back to
+    # its raw name in a sentence without this failing.
+    assert set(_STATUS_PHRASES) == set(ExplanationStatusNotOk)
+
+
+def test_a_stopped_any_of_names_why_in_words(dataset):
+    either_field = requirement(
+        name="either-field",
+        tree=any_of(
+            leaf(Query(variable="tas", experiment="historical"), "field"),
+            leaf(Query(variable="ts", experiment="historical"), "field"),
+        ).with_lineage(TO_CONTROL),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(entries=(dataset(1, variable="tas"),))
+
+    result = solve(either_field, catalogue)
+
+    (tree_explanation,) = result.couldnt_answer[ONLY_GROUP].explanation.parts
+    assert tree_explanation.message == (
+        "variable=tas (alternative 1 of 2) is waiting for a parent to be recorded, "
+        "so variable=ts was not tried"
+    )
