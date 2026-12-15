@@ -112,7 +112,7 @@ interpreted.
 | **12a** | The `Constraint` protocol, nothing shipped | 3 | 11 | done · [#69](https://github.com/esmporium/esmporium/pull/69) |
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
 | **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
-| 13 | `any_of`, `optional` | 3 | — | ready |
+| 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
 | 16 | Version pinning | 3 | — | ready |
@@ -179,6 +179,7 @@ the constraint at once.
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
+| [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -255,7 +256,8 @@ records the time information ESGF does not publish -- ranges, axes and branch po
 read from search records, filenames and file headers, in parallel and within a budget
 -- and `Covers` answers against it, from search to an answer against live ESGF.
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
-Next is step 13; the order from there is in the steps table, and the reasons are in
+Step 13 is done too, so a requirement can say "this or else that" and "this if it is
+there". Next is step 14; the order from there is in the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
 once `Aux` lands, and step 20 (data loading) wants a design pass of its own before it
@@ -985,8 +987,8 @@ This is the rest of the requirement language. Three things make these steps chea
 they are why the phase can *mostly* run as a straight line -- the exception being 12a,
 12b and 12c, which are one body of work split three ways and share their PRs:
 
-- **The node types are purely additive.** The `Node` union has two members today
-  (`Leaf`, `AllOf`). Each new node type is one more entry in that union plus one more
+- **The node types are purely additive.** The `Node` union had two members when this
+  was written (`Leaf`, `AllOf`), and step 13 made it four. Each new node type is one more entry in that union plus one more
   branch in four small dispatch functions (`apply_to_leaves`, `walk_leaves`,
   `role_paths`, `_eval`). Nothing already written gets reshaped.
 - **The design note is already in the docs** ([data-requirements.md](docs/further-background/data-requirements.md)),
@@ -1497,6 +1499,8 @@ comments written before 2026-11-16 still assume them:
 
 ## 13. `any_of`, `optional`
 
+DONE: See PR #90.
+
 *Was R8.*
 
 - `tree.py`: `AnyOf` (`min_length=2`), `OptionalNode`, `any_of`, `optional`, and the new
@@ -1520,6 +1524,35 @@ Tests: `test_alternative_chosen_in_order`, `test_alternative_applies_to_whole_li
 `test_duplicate_roles_allowed_across_alternatives`.
 
 Use cases: `06-zec-1pct`, `07-zec-bell`, `08-flat10-cdr`, `12-gcmagicc`, `18-amoc`.
+
+What landed differently from the sketch above, and why:
+
+- **No `choices`.** Which alternative an `any_of` used is in the explanation and the
+  notes, and an analysis can tell from which roles are filled. Nothing read a
+  structured field, so none was added.
+- **An absent optional part has no field of its own either.** Its explanation line is
+  `[absent]` (a new `ExplanationStatusOk.ABSENT`), a note says why, and its roles are
+  missing from `Solution.roles`.
+- **One thing already written was reshaped**, which "purely additive" above did not
+  foresee: the solver's candidates were keyed by role path, and two alternatives may
+  fill one role with different queries (GCMAGICC's daily and monthly `tas`, AMOC's
+  `msftmz` and `msftyz`). They are now keyed by the question asked, `LookupKey`.
+- **Alternatives are always named, never only numbered**: by their roles, or, where
+  two would share that name, by the facets which tell them apart
+  (`reporting_interval=day | reporting_interval=mon`), with the rank alongside
+  (`alternative 2 of 2`). A status in a sentence reads as words
+  (`is waiting to be enriched`), not as its raw value.
+- **Two requirements are refused when built**: an `any_of` with two identical
+  alternatives, since the second could never be used, and an `optional` as the whole
+  tree, which would be satisfied by finding nothing.
+- **Groups are still discovered from every leaf**, optional ones included, so a model
+  which published only optional data is reported unsatisfied rather than not at all.
+- **06, 07 and 08 use plain leaves** for `fgco2` and `nbp`, as 04 already did; step 18
+  gives them their land and sea fractions.
+- `role_paths` now means the paths a node *may* fill, and `test_use_case` checks that a
+  solved group fills no more than those.
+- Stored requirement hashes did not change: a tree without the new nodes serialises
+  exactly as before.
 
 ## 14. `scope` and `SameTimeRange`
 
@@ -1560,6 +1593,11 @@ round-tripping whole.
 Use cases: `02-ecs`, `16-carbon-closure`, `16a-carbon-calibration`.
 
 Lands just before `Sibling` (step 15), the first thing to need it.
+
+Scene 7 of `scripts/requirements_solve_demo.py` (abrupt-4xCO2 required, abrupt-2xCO2
+and abrupt-0p5xCO2 optional) names its roles by hand, `abrupt2x-tas`, because there
+is no `scope` yet. When this lands it becomes `scope("abrupt2x", ...)`, giving
+`abrupt2x.tas`, with a `SameTimeRange` on each scope.
 
 ## 15. `Sibling`
 
@@ -1757,7 +1795,9 @@ step's to close.
   required-versus-optional, and the fallback-level note.
 
 Switch the `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the
-twenty use cases are untouched. Record in the PR description that `via="link"` is where all of
+twenty use cases are untouched. `04-tcre-1pct`, `06-zec-1pct`, `07-zec-bell` and
+`08-flat10-cdr` use plain leaves for `fgco2` and `nbp` until then, and move on to the
+`ocean`/`land` helpers here. Record in the PR description that `via="link"` is where all of
 this should end up — esmporium links once at ingestion from each file's `cell_measures`
 attribute or a fix, so every analysis reads the same answer instead of redoing the matching — and that
 `via="match"` is the fallback for whatever is not linked yet. @claude I think I'd prefer to remove via="match" entirely. If there isn't a link, fail the solve and tell the user that they need to enrich this dataset to add the auxiliary links before solving again
