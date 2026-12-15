@@ -1701,15 +1701,41 @@ Concretely, that means:
       requirement's identity for change tracking (step 3), so what the hash covers when
       `prefer` is a named function needs stating, not assuming
 - [ ] `prefer_other_terms` keeps working on the same terms as now (unchecked,
-      applied after the modelled facets)
+      applied after the modelled facets), renamed `rank_other_terms`
+- [ ] `VersionFilter` replaced by `allow_retracted: bool = False`, and `prefer` renamed
+      `rank` (see below)
 
 This lands right after version pinning (step 16), which adds the filter half of
 "which version?"; this step adds the ranking half. It used to wait for `Aux`, so that
 we would know the candidate lists in every node type first, but every node type's
 candidates come from the same `find` as `CatalogueEntry`s, and `Aux` only adds more
-`find` calls. This is also the step that deletes `VersionFilter.LATEST_NOT_RETRACTED`,
-as the note above `VersionFilter` in `catalogue.py` says: once `prefer` can rank
-recency, "only what is current" is a preference rather than a filter. @claude Do we need version filter at all once we have prefer? If we can't see a good reason to keep it, then just get rid of version filter entirely and let prefer do all the same work. (In my head, prefer and filter are the same thing, so we might even rename prefer to rank or select so it's clear that this function is used for deciding which version to use, given an available set)
+`find` calls.
+
+**`VersionFilter` shrinks to one setting, and `prefer` becomes `rank`.**
+
+| Today | After this step |
+|---|---|
+| `versions=VersionFilter.ANY` | `allow_retracted=True` |
+| `versions=VersionFilter.NOT_RETRACTED` (default) | `allow_retracted=False` (default) |
+| `versions=VersionFilter.LATEST_NOT_RETRACTED` | deleted; "prefer the latest" is a ranking |
+| `prefer={...}` | `rank=...`, which can rank versions and be a named function |
+
+Ranking cannot replace the filter entirely, for three reasons:
+
+- **A ranking cannot refuse.** Ranked last, a retracted version still wins when it
+  is a dataset's only one. Never handing out retracted data unless asked is an
+  exclusion, so it stays one.
+- **They work at different levels.** The filter says which *versions* of a dataset
+  count before `find` chooses one; `rank` chooses between *datasets* (gn or gr).
+- **Exclusions reach the search and the database.** "Not retracted" and step 16's pin
+  become SQL in `find` and parameters in a search; an arbitrary ranking function
+  cannot.
+
+So the filter keeps only what must exclude, and everything that orders moves to `rank`.
+`allow_retracted` also reads as what it is in the docs: by default you never get
+retracted data, and `allow_retracted=True` is the opt-in. Step 16's `versions=ANY`
+becomes `allow_retracted=True` here. The same setting replaces `versions` on
+`find_datasets`, `enrich_by_query`, `plan_downloads_by_query` and `download_by_query`.
 
 One thing gets easier first: since step 12c's **PR R3**
 ([#79](https://github.com/esmporium/esmporium/pull/79)) a catalogue entry *is* one
