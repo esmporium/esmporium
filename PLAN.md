@@ -1739,7 +1739,7 @@ step's to close.
 Switch the `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the
 twenty use cases are untouched. Record in the PR description that `via="link"` is where all of
 this should end up — esmporium links once at ingestion from each file's `cell_measures`
-attribute, so every analysis reads the same answer instead of redoing the matching — and that
+attribute or a fix, so every analysis reads the same answer instead of redoing the matching — and that
 `via="match"` is the fallback for whatever is not linked yet. @claude I think I'd prefer to remove via="match" entirely. If there isn't a link, fail the solve and tell the user that they need to enrich this dataset to add the auxiliary links before solving again
 
 Tests: `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`,
