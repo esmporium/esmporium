@@ -5,9 +5,10 @@ The live version of `test_covers_against_database.py`: the same loop, with the s
 the parent search and the header reads all real.
 
 ```text
-search ─► solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-          solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)
-          solve ─► satisfied / unsatisfied
+search
+  └► solve ─► NEEDS_FIND_PARENTS ─► find_parents_by_id(result.find_parents_by_id_inputs)
+     solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrich_by_id_inputs)
+     solve ─► satisfied / unsatisfied
 ```
 
 ACCESS-CM2, because on 2026-12-11 it published one `tas` `Amon` file for each of
@@ -34,7 +35,7 @@ from esmporium.db import (
     build_parent_searcher_with_file_access,
     build_result_processor_with_file_access,
     enrich_by_id,
-    find_parents,
+    find_parents_by_id,
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import DatasetVersionTimeRange
@@ -146,20 +147,22 @@ def run_the_loop(engine, client) -> list:
     results = [solve(control_covers(), catalogue)]
     for _ in range(MAX_ROUNDS):
         result = results[-1]
-        if result.find_parents_inputs:
+        if result.find_parents_by_id_inputs:
             with Session(engine) as session:
-                find_parents(
+                find_parents_by_id(
                     session,
-                    result.find_parents_inputs,
+                    result.find_parents_by_id_inputs,
                     until_experiment=("piControl",),
                     searcher=build_parent_searcher_with_file_access(client=client),
                     facts_provider=build_header_facts_provider(client=client),
                     check_until_exists=False,
                 )
                 session.commit()
-        elif result.enrichment_inputs:
+        elif result.enrich_by_id_inputs:
             with Session(engine) as session:
-                report = enrich_by_id(session, result.enrichment_inputs, client=client)
+                report = enrich_by_id(
+                    session, result.enrich_by_id_inputs, client=client
+                )
             if not any(report.rows_written.values()):
                 pytest.skip(
                     "enriching wrote nothing, so a data node did not answer: "
@@ -183,7 +186,9 @@ def test_the_loop_reaches_an_answer_live(searched, client):
     statuses = [
         group.status for each in results for group in each.couldnt_answer.values()
     ]
-    assert first.find_parents_inputs, "the parent was found before anything looked"
+    assert first.find_parents_by_id_inputs, (
+        "the parent was found before anything looked"
+    )
     assert ExplanationStatusNotOk.NEEDS_ENRICHMENT in statuses
     # Nothing before the answer was a "no": an unenriched run is not one with no data.
     assert all(verdict(each) == "couldnt_answer" for each in (first, *between))
@@ -200,7 +205,7 @@ def test_reading_the_time_bounds_keeps_the_answer_live(searched, client):
         {
             each.dataset_version_id
             for result in results
-            for each in result.enrichment_inputs
+            for each in result.enrich_by_id_inputs
         }
     )
 

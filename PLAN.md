@@ -155,7 +155,7 @@ the constraint at once.
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_by_id`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
-| [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id`, beside a new `enrich_by_query`; `SolveResult.download_inputs`, the versions a solve chose, parents included | 7, 21, 12c | done — **this finished 12c** |
+| [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 21, 12c | done — **this finished 12c** |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -773,7 +773,7 @@ tells you how many files first, and `download_summary` tells you what is outstan
 One convenience this will want: **`download_by_id`**, which is
 [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR E**
 ([#88](https://github.com/esmporium/esmporium/pull/88), done): solve, then
-`download_by_id(engine, result.download_inputs, root)`.
+`download_by_id(engine, result.download_by_id_inputs, root)`.
 `plan_downloads_by_query` takes the same query object a search takes, and a facet query cannot
 name a list -- `facet_filters` refuses anything outside `DATASET_FACET_COLUMNS`, and a
 facet query is a cross-product, so asking for two specific datasets returns four. An
@@ -913,7 +913,7 @@ Use cases: `15-pattern-scaling`, `17-etccdi` — both have a lineage and no cons
 What landed differently from the sketch above, and why:
 
 - **The depth guard is `max_hops`, not `max_depth`**, defaulting to 16, matching
-  `find_parents` exactly. One walk records the links and the other walks the links which
+  `find_parents_by_id` exactly. One walk records the links and the other walks the links which
   were recorded, so one word and one number for one guard.
 - **`roles.py` is a new module**, holding `ROLE_SEPARATOR`, `RESERVED_ROLES` and
   `check_role`. Both a leaf and a relation name roles, and the relations are imported by
@@ -923,12 +923,12 @@ What landed differently from the sketch above, and why:
   (`ParentStatus`, `ParentLookup`). Step 10 was careful to distinguish "nobody has read
   a parent for this" from "this declares no parent", and collapsing the two here would
   have thrown that away -- a user told "no parent" would go looking for data rather than
-  running `find_parents`. Step 12c keeps that distinction rather than folding it into
+  running `find_parents_by_id`. Step 12c keeps that distinction rather than folding it into
   `NEEDS_ENRICHMENT`: by its decision 34, `NOT_LOOKED_FOR` and `UNRESOLVED` put a group
-  in `couldnt_answer` with a status pointing at `esmporium.db.find_parents`, the way
+  in `couldnt_answer` with a status pointing at `esmporium.db.find_parents_by_id`, the way
   `NEEDS_ENRICHMENT` points at the enricher. **PR R3
   ([#79](https://github.com/esmporium/esmporium/pull/79)) built it**: both report
-  `NEEDS_FIND_PARENTS`, and `SolveResult.find_parents_inputs` hands back the version
+  `NEEDS_FIND_PARENTS`, and `SolveResult.find_parents_by_id_inputs` hands back the version
   ids each lineage stopped at.
 - **A satisfied lineage says how it was resolved**, in its explanation only
   (`ParentLookup.provenance`). A chain which rests on a hand fix, or on our own rule for
@@ -936,7 +936,7 @@ What landed differently from the sketch above, and why:
   Nothing is modelled, so step 12b's `Covers` is still free to decide whether that counts
   as degraded.
 - **`SearchPlan.ancestry_until` landed here too**, which `planning.py`'s own note always
-  said belonged to this step. `search()` is deliberately *not* wired to `find_parents`:
+  said belonged to this step. `search()` is deliberately *not* wired to `find_parents_by_id`:
   populating the links stays an explicit call.
 - **Every stored requirement's hash changed**, because `Leaf` gained a field and
   `identity_json` is a complete dump. Accepted while there are no users; step 16 owns
@@ -1030,7 +1030,7 @@ What landed differently from the sketch above, and why:
   ([#72](https://github.com/esmporium/esmporium/pull/72)) closed it**, under a clearer
   name: `ExplanationStatusNotOk` gained `NEEDS_ENRICHMENT` and
   `MISSING_FEATURE_PLEASE_RAISE_ISSUE`, `SolveResult` gained its fourth mapping
-  `couldnt_answer` and `enrichment_inputs`, and `_evaluate_constraints` now catches
+  `couldnt_answer` and `enrich_by_id_inputs`, and `_evaluate_constraints` now catches
   `ConstraintNotEvaluableError` rather than every exception, so a typo inside a
   constraint is a bug again instead of an unsatisfied group. The parent half of it --
   an unresolved parent reported as "not yet", `NEEDS_FIND_PARENTS` -- landed in PR R3
@@ -1198,7 +1198,7 @@ work, and where we are up to.
 - **A catalogue entry is one *version* of a dataset**, chosen once by `find` with the
   requirement's `VersionFilter`, and `entry.id` is that version's id. A time lookup is
   handed no filter, so it could not otherwise know which version the rest of the solve
-  read. **The parent's version is the one its link records**, the one `find_parents`
+  read. **The parent's version is the one its link records**, the one `find_parents_by_id`
   chose and climbed from; `parent_of`'s filter only checks it, and a refused release is
   `NO_USABLE_VERSION` with no fallback. Built in
   [#79](https://github.com/esmporium/esmporium/pull/79).
@@ -1210,10 +1210,10 @@ work, and where we are up to.
   than quietly broken.
 - **`couldnt_answer` is the fourth `SolveResult` mapping**, which is what its docstring
   has always promised. It carries `NEEDS_ENRICHMENT` ("go and fetch it", with
-  `enrichment_inputs` ready to hand back to the enricher),
+  `enrich_by_id_inputs` ready to hand back to the enricher),
   `MISSING_FEATURE_PLEASE_RAISE_ISSUE` ("a fair thing to want, not supported yet") and
-  `NEEDS_FIND_PARENTS` ("nobody has run `find_parents` for this yet", for a parent
-  `NOT_LOOKED_FOR` or `UNRESOLVED`, with `find_parents_inputs` ready to hand back).
+  `NEEDS_FIND_PARENTS` ("nobody has run `find_parents_by_id` for this yet", for a parent
+  `NOT_LOOKED_FOR` or `UNRESOLVED`, with `find_parents_by_id_inputs` ready to hand back).
 - **The calendar is not a global attribute.** Measured against this repository's own
   captured header prefixes, not assumed: `calendar` and the time units are attributes
   of the *time variable*, which `esmporium.headers` reads since C1
@@ -1346,7 +1346,7 @@ What the later rungs build on, as it now is in code:
 - **Disagreements between sources are not stored** (C3). Every source's row is kept,
   so `compare_time_ranges` can recompute one at any time; C4 logs them.
 - **`enrich_by_id` fills the tables** (C4), in `db/enrichment_to_database.py`. It
-  takes version ids or `SolveResult.enrichment_inputs` unmodified; with no `sources`,
+  takes version ids or `SolveResult.enrich_by_id_inputs` unmodified; with no `sources`,
   each `MissingTimeFact` picks its cheapest source (`TIME_RANGE` the filenames, with no
   request; `CALENDAR` a header; `BRANCH_POINT` both, for the child and its resolved
   parent), and time bounds are read only when `VARIABLE_VALUES` is named.
@@ -1357,7 +1357,7 @@ What the later rungs build on, as it now is in code:
   `db/file_headers_to_database.py` reads a downloaded copy first (`prefer_local`,
   `local_copy_for_file`) and a data node otherwise, and `record_file_header` keeps
   everything a header says: the `FileMetadataDoc`, the parent and the time axis.
-  `find_parents`' header provider goes through it too, and a header already read is
+  `find_parents_by_id`'s header provider goes through it too, and a header already read is
   parsed again from its `FileMetadataDoc` rather than fetched. One file's axis is
   recorded for every version of its simulation; a version's own file replaces the copy,
   and a difference is logged.
@@ -1393,7 +1393,7 @@ What the later rungs build on, as it now is in code:
   and one because CMIP5 BCC-CSM1.1(m)'s `piControl` is not in the search index. The
   readers themselves read live CMIP6 files in D's end-to-end run. Still so on
   2026-12-14, after P: 7 of `test_header_read_live.py`'s tests fail on that 404,
-  while the three `find_parents` header tests and both end-to-end tests pass.
+  while the three `find_parents_by_id` header tests and both end-to-end tests pass.
 - **Built in D** ([#85](https://github.com/esmporium/esmporium/pull/85), written up under "PR D" in part three): the entry carries its
   version's range rows and the lineage its branch points; why a version has no range
   decides what `Covers` asks for, so the solve and enrich loop always moves on

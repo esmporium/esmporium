@@ -72,7 +72,7 @@ class TestParsingWhatCmip6Publishes:
 
         Checked on 2026-11-05 against TaiESM1 and AWI-CM-1-1-MR. So the chain does not
         stop at `piControl`, and reading one as a root would be wrong -- which is why
-        `find_parents` stops on a named experiment rather than on a guess.
+        `find_parents_by_id` stops on a named experiment rather than on a guess.
         """
         parent = parse_cmip6_global_attributes(
             {

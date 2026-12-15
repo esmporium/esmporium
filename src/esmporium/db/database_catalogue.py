@@ -941,9 +941,9 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
 
     The parent's version is the one its
     [DatasetParentLink][esmporium.db.schema.DatasetParentLink] records, i.e. the one
-    [find_parents][esmporium.db.find_parents] chose (with its `version_chooser`) and
-    then climbed from, so it is the release whose own parent is recorded. `versions`
-    is a check on that release rather than a choice of another.
+    [find_parents_by_id][esmporium.db.find_parents_by_id] chose (with its
+    `version_chooser`) and then climbed from, so it is the release whose own parent is
+    recorded. `versions` is a check on that release rather than a choice of another.
 
     The session-level primitive behind
     [DatabaseCatalogue.parent_of][(m).DatabaseCatalogue.parent_of], for a caller who

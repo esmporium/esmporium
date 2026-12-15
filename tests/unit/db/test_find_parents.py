@@ -32,8 +32,9 @@ from esmporium.db import (
     TooManyParentHopsError,
     VariableGap,
     VersionMatchOutcome,
-    find_parents,
+    find_parents_by_id,
     flushed_id,
+    get_ids_of_versions_with_parent_info,
     plan_parent_searches,
     preferred_parent_info,
     resolve_parent_links,
@@ -375,7 +376,7 @@ def test_a_walk_stops_at_the_target_without_chasing_its_parent(
         )
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -409,7 +410,7 @@ def test_a_walk_climbs_as_far_as_it_needs_to(engine, a_dataset_version):
         )
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -435,7 +436,7 @@ def test_a_chain_that_never_reaches_the_target_raises(engine, a_dataset_version)
         session.commit()
 
         with pytest.raises(ParentResolutionError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 [child],
                 until_experiment=PICONTROL,
@@ -462,7 +463,7 @@ def test_a_failed_walk_keeps_everything_it_learned(engine, a_dataset_version):
         session.commit()
 
         with pytest.raises(ParentResolutionError):
-            find_parents(
+            find_parents_by_id(
                 session,
                 [child],
                 until_experiment=PICONTROL,
@@ -489,7 +490,7 @@ def test_a_walk_with_no_target_accepts_a_root(engine, a_dataset_version):
         store(session, a_dataset_version, "amip", parent=NO_PARENT)
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=(),
@@ -513,7 +514,7 @@ def test_a_cycle_does_not_loop_forever(engine, a_dataset_version):
         store(session, a_dataset_version, "exp-b", parent=a_parent("exp-a"))
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [first],
             until_experiment=(),
@@ -537,7 +538,7 @@ def test_the_hop_guard_raises_rather_than_truncating(engine, a_dataset_version):
         session.commit()
 
         with pytest.raises(TooManyParentHopsError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 [first],
                 until_experiment=(),
@@ -571,7 +572,7 @@ def test_a_variable_a_parent_does_not_publish_is_settled_once(
         a_dataset_version(session, experiment="piControl", variable="tas")
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -590,7 +591,7 @@ def test_a_variable_a_parent_does_not_publish_is_settled_once(
         assert settled.resolved_at is not None
 
         # And it stays settled, so nothing is asked twice.
-        again = find_parents(
+        again = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -614,7 +615,7 @@ def test_a_sibling_inherits_a_known_variable_gap(engine, a_dataset_version):
         )
         a_dataset_version(session, experiment="piControl", variable="tas")
         session.commit()
-        find_parents(
+        find_parents_by_id(
             session,
             [first],
             until_experiment=PICONTROL,
@@ -671,7 +672,7 @@ def test_a_broken_chain_keeps_being_reported(engine, a_dataset_version):
         session.commit()
 
         with pytest.raises(ParentResolutionError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 [child],
                 until_experiment=PICONTROL,
@@ -763,7 +764,7 @@ def test_a_project_with_no_published_facts_refuses_rather_than_doing_nothing(
         session.commit()
 
         with pytest.raises(NoParentFactsProviderError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 [child],
                 until_experiment=PICONTROL,
@@ -797,7 +798,7 @@ def test_cmip6_walks_a_whole_chain_once_facts_are_provided(engine, a_dataset_ver
         )
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -835,7 +836,7 @@ def test_a_dataset_at_the_target_needs_no_facts(engine, a_dataset_version):
         a_cmip6_dataset(session, a_dataset_version, "piControl")
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -1231,7 +1232,7 @@ def test_a_walk_climbs_through_a_defaulted_version_and_warns_once(
         session.commit()
 
         with pytest.warns(ParentVersionDecidedWarning) as warned:
-            result = find_parents(
+            result = find_parents_by_id(
                 session,
                 children,
                 until_experiment=PICONTROL,
@@ -1280,7 +1281,7 @@ def test_a_walk_with_nothing_to_choose_does_not_warn(engine, a_dataset_version):
 
         with warnings.catch_warnings():
             warnings.simplefilter("error", ParentVersionDecidedWarning)
-            result = find_parents(
+            result = find_parents_by_id(
                 session,
                 [child],
                 until_experiment=PICONTROL,
@@ -1403,7 +1404,7 @@ def test_a_walk_over_no_versions_does_nothing(engine, a_dataset_version):
         store(session, a_dataset_version, "abrupt-4xCO2", parent=a_parent("piControl"))
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [],
             until_experiment=PICONTROL,
@@ -1415,10 +1416,10 @@ def test_a_walk_over_no_versions_does_nothing(engine, a_dataset_version):
         assert result.hops == 0
 
 
-def test_a_walk_given_no_versions_at_all_starts_from_every_assertion(
+def test_a_walk_from_every_version_with_parent_info_catches_up_on_everything(
     engine, a_dataset_version
 ):
-    """`None` is the default, and it means the whole work queue."""
+    """The whole work queue is every version with a parent assertion."""
     with Session(engine) as session:
         child = store(
             session, a_dataset_version, "abrupt-4xCO2", parent=a_parent("piControl")
@@ -1426,8 +1427,9 @@ def test_a_walk_given_no_versions_at_all_starts_from_every_assertion(
         store(session, a_dataset_version, "piControl", parent=NO_PARENT)
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
+            get_ids_of_versions_with_parent_info(session),
             until_experiment=PICONTROL,
             check_until_exists=False,
             searcher=no_search,
@@ -1457,7 +1459,7 @@ def test_a_walk_reports_an_ambiguity_it_could_not_resolve(engine, a_dataset_vers
             )
         session.commit()
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -1492,7 +1494,7 @@ def test_a_walk_reports_a_version_ambiguity_it_could_not_resolve(
                 candidates=tuple(candidates), reason="I will not guess"
             )
 
-        result = find_parents(
+        result = find_parents_by_id(
             session,
             [child],
             until_experiment=PICONTROL,
@@ -1539,7 +1541,7 @@ def test_the_decision_warning_summarises_more_simulations_than_it_names(
         session.commit()
 
         with pytest.warns(ParentVersionDecidedWarning) as warned:
-            result = find_parents(
+            result = find_parents_by_id(
                 session,
                 children,
                 until_experiment=PICONTROL,

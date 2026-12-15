@@ -120,7 +120,7 @@ list that can be passed straight back to the enricher.
 | 15 | **`Covers` does not apply to `fx` data at all, and says so explicitly** rather than relying on nobody ever attaching it to an `fx` leaf. |
 | 16 | **Keep the raw text beside the parsed value** (`start_raw`, `end_raw`). The string is the observation; the number is our parse of it. Different facts, and keeping the string lets a wrong parser be corrected without re-reading anything. *Revised 2026-11-24:* the raw text is kept **per file**, on `FileTimeRange`, because a version's range is combined from many files and no one pair of stamps is the raw form of it. |
 | 17 | An unsupported requirement unit is **reported as a group that failed to solve**, with a status along the lines of `MISSING_FEATURE_PLEASE_RAISE_ISSUE` pointing at the issue tracker — *not* an exception that aborts the solve. |
-| 18 | The actionable list is **`enrichment_inputs`** — it names what you pass to the enricher. |
+| 18 | The actionable list is **`enrich_by_id_inputs`** — it names what you pass to the enricher. |
 | 19 | `SolveResult` stays at **four mappings**: `satisfied`, `unsatisfied`, `ambiguous`, `couldnt_answer`. The fourth holds every group we could not answer, **with the reasoning** — each group carries which status applied and why. (`couldn't_answer` cannot be a Python identifier, so the apostrophe is dropped.) |
 | 20 | **Calendar arithmetic uses `cftime`, from a new optional extra. We do not roll our own.** Six CF calendars with six sets of leap rules is exactly the job that looks small and is not. It is an *extra* rather than a dependency, following `h5py`: monthly and yearly requirements never need it, because twelve months is a year in every calendar, so only the sub-monthly path pays. See "Where `cftime` can live" below for the one architectural consequence. *Revised 2026-11-24:* the conversions are done at enrich time and stored ([part three](enrichment-storage.md), decision 31), so no solve converts anything, not even a sub-monthly one. `cftime` is still an optional extra; it is enrichment that needs it. |
 | 21 | **The calendar and the time units are attributes of the *time variable*, not global attributes.** Measured, not assumed — see "Where the numbers come from". `esmporium.headers` reads globals only today, so reaching them is a new slice of that package rather than a call to `read_global_attributes`. |
@@ -900,11 +900,11 @@ status:
 
 | Status | Means | What to do |
 |---|---|---|
-| `NEEDS_ENRICHMENT` | the fact is not recorded yet | run `enrich_by_id(result.enrichment_inputs)` |
+| `NEEDS_ENRICHMENT` | the fact is not recorded yet | run `enrich_by_id(result.enrich_by_id_inputs)` |
 | `MISSING_FEATURE_PLEASE_RAISE_ISSUE` | the requirement is fair but unsupported, e.g. an overlap in years against daily data | raise an issue — the message carries the link |
-| `NOT_LOOKED_FOR` / `UNRESOLVED` | nobody has looked for this dataset's parent yet, so the lineage the check needs is not there | run `esmporium.db.find_parents` ([part three](enrichment-storage.md), decision 34, added 2026-11-24) |
+| `NOT_LOOKED_FOR` / `UNRESOLVED` | nobody has looked for this dataset's parent yet, so the lineage the check needs is not there | run `esmporium.db.find_parents_by_id` ([part three](enrichment-storage.md), decision 34, added 2026-11-24) |
 
-`enrichment_inputs` is the actionable extraction from that bucket: flat, deduplicated,
+`enrich_by_id_inputs` is the actionable extraction from that bucket: flat, deduplicated,
 and shaped to hand straight back to the enricher. It names *which* fact is missing —
 range, branch point, or calendar — so the enricher knows whether it needs a header
 read or only a filename parse. Both interfaces asked for are served over one body:
@@ -971,7 +971,7 @@ every previous piece of the requirements system: prove it in memory, then wire i
 - `src/esmporium/requirements/solve.py`: `ExplanationStatusNotOk` gains
   `NEEDS_ENRICHMENT` and `MISSING_FEATURE_PLEASE_RAISE_ISSUE`, each with a place in
   `_STATUS_PRIORITY`, plus the fourth `SolveResult` mapping `couldnt_answer` and
-  `enrichment_inputs`.
+  `enrich_by_id_inputs`.
 - Also worth doing here, though it is not strictly required once the above are
   outcomes rather than raises: **narrow the blanket `except Exception` in
   `_evaluate_constraints`**. Today it turns *any* bug inside a constraint — a typo, a

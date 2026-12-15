@@ -2,9 +2,10 @@
 A runnable example of the whole loop `Covers` needs, against live ESGF
 
 ```text
-search ─► solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-          solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)
-          solve ─► satisfied / unsatisfied
+search
+  └► solve ─► NEEDS_FIND_PARENTS ─► find_parents_by_id(result.find_parents_by_id_inputs)
+     solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrich_by_id_inputs)
+     solve ─► satisfied / unsatisfied
 ```
 
 The question is the one an anomaly from the control needs answered: does the
@@ -43,7 +44,7 @@ from esmporium.db import (
     build_result_processor_with_file_access,
     configure_sqlite_for_concurrency,
     enrich_by_id,
-    find_parents,
+    find_parents_by_id,
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import Dataset, DatasetVersionTimeRange
@@ -194,12 +195,12 @@ def run_the_loop(engine, model: str) -> list[SolveResult]:
         results.append(result)
         show(result)
 
-        if result.find_parents_inputs:
-            heading(f"find_parents{result.find_parents_inputs}")
+        if result.find_parents_by_id_inputs:
+            heading(f"find_parents_by_id{result.find_parents_by_id_inputs}")
             with Session(engine) as session:
-                walk = find_parents(
+                walk = find_parents_by_id(
                     session,
-                    result.find_parents_inputs,
+                    result.find_parents_by_id_inputs,
                     until_experiment=("piControl",),
                     searcher=build_parent_searcher_with_file_access(),
                     facts_provider=build_header_facts_provider(),
@@ -209,14 +210,14 @@ def run_the_loop(engine, model: str) -> list[SolveResult]:
             print(f"{len(walk.linked)} link(s), {len(walk.searched)} parent search(es)")
             continue
 
-        if result.enrichment_inputs:
+        if result.enrich_by_id_inputs:
             asked = ", ".join(
                 f"#{each.dataset_version_id} {each.missing.value}"
-                for each in result.enrichment_inputs
+                for each in result.enrich_by_id_inputs
             )
             heading(f"enrich_by_id({asked})")
             with Session(engine) as session:
-                report = enrich_by_id(session, result.enrichment_inputs)
+                report = enrich_by_id(session, result.enrich_by_id_inputs)
             print(f"rows written: {dict(report.rows_written)}")
             for each in report.cannot_enrich:
                 print(f"  could not enrich: {each}")
@@ -286,7 +287,7 @@ def main() -> None:
         {
             each.dataset_version_id
             for result in results
-            for each in result.enrichment_inputs
+            for each in result.enrich_by_id_inputs
         }
     )
     heading(f"enrich_by_id({ids}, sources={{VARIABLE_VALUES}})")

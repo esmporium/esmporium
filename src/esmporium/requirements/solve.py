@@ -124,7 +124,7 @@ class ExplanationStatusNotOk(str, Enum):
     looking for data which was there all along.
 
     The remedy is concrete: run the enricher over
-    [SolveResult.enrichment_inputs][(m).SolveResult.enrichment_inputs] and solve
+    [SolveResult.enrich_by_id_inputs][(m).SolveResult.enrich_by_id_inputs] and solve
     again.
     """
 
@@ -137,9 +137,9 @@ class ExplanationStatusNotOk(str, Enum):
     or the parent it names has not been matched to a dataset we hold
     ([ParentStatus.UNRESOLVED][esmporium.requirements.ParentStatus.UNRESOLVED]).
 
-    The remedy is concrete: run [esmporium.db.find_parents][] over
-    [SolveResult.find_parents_inputs][(m).SolveResult.find_parents_inputs] and solve
-    again.
+    The remedy is concrete: run [esmporium.db.find_parents_by_id][] over
+    [SolveResult.find_parents_by_id_inputs][(m).SolveResult.find_parents_by_id_inputs]
+    and solve again.
     """
 
     MISSING_FEATURE_PLEASE_RAISE_ISSUE = "missing_feature_please_raise_issue"
@@ -476,7 +476,7 @@ class NodeResultNotOk:
     explanation: Explanation
     """Explanation"""
 
-    enrichment_inputs: tuple[EnrichmentInput, ...] = ()
+    enrich_by_id_inputs: tuple[EnrichmentInput, ...] = ()
     """
     What has to be recorded before this node can be judged
 
@@ -484,16 +484,16 @@ class NodeResultNotOk:
     [NEEDS_ENRICHMENT][(m).ExplanationStatusNotOk], and carried flat rather than left
     in the explanation because the whole value of it is being handed to the enricher
     unread. See
-    [SolveResult.enrichment_inputs][(m).SolveResult.enrichment_inputs].
+    [SolveResult.enrich_by_id_inputs][(m).SolveResult.enrich_by_id_inputs].
     """
 
-    find_parents_inputs: tuple[int, ...] = ()
+    find_parents_by_id_inputs: tuple[int, ...] = ()
     """
     The dataset versions whose parents have to be recorded to judge this node
 
     Empty for every status but [NEEDS_FIND_PARENTS][(m).ExplanationStatusNotOk], and
     carried flat. See
-    [SolveResult.find_parents_inputs][(m).SolveResult.find_parents_inputs].
+    [SolveResult.find_parents_by_id_inputs][(m).SolveResult.find_parents_by_id_inputs].
     """
 
 
@@ -597,18 +597,19 @@ class UnsolvedGroup:
     explanation: Explanation
     """Explanation"""
 
-    enrichment_inputs: tuple[EnrichmentInput, ...] = ()
+    enrich_by_id_inputs: tuple[EnrichmentInput, ...] = ()
     """
     What has to be recorded before this group can be judged
 
-    See [NodeResultNotOk.enrichment_inputs][(m).NodeResultNotOk.enrichment_inputs].
+    See [NodeResultNotOk.enrich_by_id_inputs][(m).NodeResultNotOk.enrich_by_id_inputs].
     """
 
-    find_parents_inputs: tuple[int, ...] = ()
+    find_parents_by_id_inputs: tuple[int, ...] = ()
     """
     The dataset versions whose parents have to be recorded to judge this group
 
-    See [NodeResultNotOk.find_parents_inputs][(m).NodeResultNotOk.find_parents_inputs].
+    See
+    [NodeResultNotOk.find_parents_by_id_inputs][(m).NodeResultNotOk.find_parents_by_id_inputs].
     """
 
 
@@ -657,7 +658,7 @@ class SolveResult:
     """
 
     @property
-    def enrichment_inputs(self) -> tuple[EnrichmentInput, ...]:
+    def enrich_by_id_inputs(self) -> tuple[EnrichmentInput, ...]:
         """
         Get what to hand the enricher to clear every group we could not judge
 
@@ -677,21 +678,21 @@ class SolveResult:
 
         ```python
         result = solve(requirement, catalogue)
-        if result.enrichment_inputs:
-            enrich_by_id(result.enrichment_inputs)
+        if result.enrich_by_id_inputs:
+            enrich_by_id(result.enrich_by_id_inputs)
             result = solve(requirement, catalogue)
         ```
         """
         found: dict[EnrichmentInput, None] = {}
         for group in self.couldnt_answer.values():
-            found.update(dict.fromkeys(group.enrichment_inputs))
+            found.update(dict.fromkeys(group.enrich_by_id_inputs))
 
         return tuple(found)
 
     @property
-    def find_parents_inputs(self) -> tuple[int, ...]:
+    def find_parents_by_id_inputs(self) -> tuple[int, ...]:
         """
-        Get the versions to hand `find_parents`, to follow the lineages we could not
+        Get the version ids to hand `find_parents_by_id`, to follow stopped lineages
 
         Returns
         -------
@@ -699,21 +700,21 @@ class SolveResult:
             Dataset version ids, deduplicated, in group order
 
             Each is the version a lineage stopped at, which is the one to start
-            [esmporium.db.find_parents][] from, and they are ids of
+            [esmporium.db.find_parents_by_id][] from, and they are ids of
             [DatasetVersion][esmporium.db.schema.DatasetVersion] rows because that is
-            what `find_parents` takes.
+            what `find_parents_by_id` takes.
 
         Examples
         --------
-        `find_parents` also needs to be told where to stop, which is the experiment
-        the lineage's `until` names:
+        `find_parents_by_id` also needs to be told where to stop, which is the
+        experiment the lineage's `until` names:
 
         ```python
         result = solve(requirement, catalogue)
-        if result.find_parents_inputs:
-            find_parents(
+        if result.find_parents_by_id_inputs:
+            find_parents_by_id(
                 session,
-                result.find_parents_inputs,
+                result.find_parents_by_id_inputs,
                 until_experiment=("piControl",),
             )
             result = solve(requirement, catalogue)
@@ -721,12 +722,12 @@ class SolveResult:
         """
         found: dict[int, None] = {}
         for group in self.couldnt_answer.values():
-            found.update(dict.fromkeys(group.find_parents_inputs))
+            found.update(dict.fromkeys(group.find_parents_by_id_inputs))
 
         return tuple(found)
 
     @property
-    def download_inputs(self) -> tuple[int, ...]:
+    def download_by_id_inputs(self) -> tuple[int, ...]:
         """
         Get the versions to hand `download_by_id`, to download what the solve chose
 
@@ -745,7 +746,7 @@ class SolveResult:
         --------
         ```python
         result = solve(requirement, DatabaseCatalogue(session))
-        download_by_id(engine, result.download_inputs, root)
+        download_by_id(engine, result.download_by_id_inputs, root)
         ```
         """
         found: dict[int, None] = {}
@@ -1258,9 +1259,9 @@ def _no_parent_message(
         return (
             f"nothing has read a parent for {subject} yet, so the chain back to "
             f"{target} cannot be followed. This is work waiting to be done rather "
-            "than missing data: run `esmporium.db.find_parents` over this dataset, "
-            "with `until_experiment` naming the experiments `until` names, and solve "
-            "again."
+            "than missing data: run `esmporium.db.find_parents_by_id` over this "
+            "dataset, with `until_experiment` naming the experiments `until` names, "
+            "and solve again."
         )
 
     if status is ParentStatus.ROOT:
@@ -1274,8 +1275,9 @@ def _no_parent_message(
         return (
             f"{subject} names a parent which has not been matched to a dataset we "
             f"hold, so the chain back to {target} stops here. This is work waiting "
-            "to be done rather than missing data: run `esmporium.db.find_parents` "
-            "over this dataset, which searches for the parent, and solve again."
+            "to be done rather than missing data: run "
+            "`esmporium.db.find_parents_by_id` over this dataset, which searches for "
+            "the parent, and solve again."
         )
 
     if status is ParentStatus.PARENT_NOT_FOUND:
@@ -1297,7 +1299,7 @@ def _no_parent_message(
             f"the release of {subject}'s parent which the parent link records is not "
             "one the requirement's `versions` accepts, so the chain back to "
             f"{target} stops here. Solve with different `versions`, or record a "
-            "different release by running `esmporium.db.find_parents` with a "
+            "different release by running `esmporium.db.find_parents_by_id` with a "
             "`version_chooser`."
         )
 
@@ -1311,8 +1313,8 @@ _NOT_YET_PARENT_STATUSES: frozenset[ParentStatus] = frozenset(
 """
 The parent lookups which mean "not recorded yet" rather than "no"
 
-Both are cleared by [esmporium.db.find_parents][], so a lineage which stops at one is
-reported as [NEEDS_FIND_PARENTS][(m).ExplanationStatusNotOk] rather than as
+Both are cleared by [esmporium.db.find_parents_by_id][], so a lineage which stops at one
+is reported as [NEEDS_FIND_PARENTS][(m).ExplanationStatusNotOk] rather than as
 unsatisfied.
 """
 
@@ -1362,8 +1364,8 @@ def _ancestor_lineage(
                 f"{_describe_entry(entry)} already matches "
                 f"{describe_query(ancestors.until)}, which is where this lineage "
                 "says to stop, so there is no chain to walk back. "
-                "`esmporium.db.find_parents` stops at such a dataset and records no "
-                "parent for it, so nothing would resolve this lineage. Either this "
+                "`esmporium.db.find_parents_by_id` stops at such a dataset and records "
+                "no parent for it, so nothing would resolve this lineage. Either this "
                 "dataset is not one the requirement meant to select, or `until` "
                 "names the wrong place to stop.",
             ),
@@ -1387,7 +1389,7 @@ def _ancestor_lineage(
                         ExplanationStatusNotOk.NEEDS_FIND_PARENTS,
                         _no_parent_message(current, ancestors, lookup.status),
                     ),
-                    find_parents_inputs=(current.id,),
+                    find_parents_by_id_inputs=(current.id,),
                 )
 
             return NodeResultNotOk(
@@ -1689,7 +1691,7 @@ def _evaluate_constraints(
                     f"{name}: {outcome.message}",
                     parts=(result.explanation, *degraded),
                 ),
-                enrichment_inputs=(
+                enrich_by_id_inputs=(
                     outcome.inputs if isinstance(outcome, NeedsEnrichment) else ()
                 ),
             )
@@ -1891,11 +1893,13 @@ def _eval_all_of(node: AllOf, ctx: _Context, role_prefix: str) -> NodeResult:
         return NodeResultNotOk(
             status,
             Explanation(label, status, parts=explanations),
-            enrichment_inputs=tuple(
-                each for failure in failures for each in failure.enrichment_inputs
+            enrich_by_id_inputs=tuple(
+                each for failure in failures for each in failure.enrich_by_id_inputs
             ),
-            find_parents_inputs=tuple(
-                each for failure in failures for each in failure.find_parents_inputs
+            find_parents_by_id_inputs=tuple(
+                each
+                for failure in failures
+                for each in failure.find_parents_by_id_inputs
             ),
         )
 
@@ -2299,10 +2303,10 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
 
         A group in the fourth bucket is one we did not answer for rather than one we
         answered "no" about.
-        [SolveResult.enrichment_inputs][(m).SolveResult.enrichment_inputs] is what
+        [SolveResult.enrich_by_id_inputs][(m).SolveResult.enrich_by_id_inputs] is what
         clears the ones which are only waiting on facts nobody has recorded, and
-        [SolveResult.find_parents_inputs][(m).SolveResult.find_parents_inputs] the
-        ones waiting on a parent nobody has recorded.
+        [SolveResult.find_parents_by_id_inputs][(m).SolveResult.find_parents_by_id_inputs]
+        the ones waiting on a parent nobody has recorded.
 
     Raises
     ------
@@ -2374,8 +2378,8 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
                 explanation=Explanation(
                     subject, evaluated.status, parts=(evaluated.explanation,)
                 ),
-                enrichment_inputs=evaluated.enrichment_inputs,
-                find_parents_inputs=evaluated.find_parents_inputs,
+                enrich_by_id_inputs=evaluated.enrich_by_id_inputs,
+                find_parents_by_id_inputs=evaluated.find_parents_by_id_inputs,
             )
 
     return SolveResult(

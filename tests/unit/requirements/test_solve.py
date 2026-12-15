@@ -1265,9 +1265,9 @@ def test_a_lineage_stops_at_the_first_match(dataset):
 
 def test_a_lineage_cannot_start_where_it_says_to_stop():
     # A chain ends at a dataset matching `until`, so it cannot start at one:
-    # `find_parents` stops there and records no parent, so nothing would ever resolve
-    # it. Refused where it is written, because every dataset this leaf can select is
-    # already at the target.
+    # `find_parents_by_id` stops there and records no parent, so nothing would ever
+    # resolve it. Refused where it is written, because every dataset this leaf can
+    # select is already at the target.
     with pytest.raises(LineageStartsAtTargetError, match="selects only datasets"):
         traced(child=Query(variable="tas", experiment="piControl"))
 
@@ -1317,10 +1317,10 @@ def test_a_lineage_which_was_never_read_says_so(dataset):
     assert not result.unsatisfied
     group = result.couldnt_answer[ONLY_GROUP]
     assert group.status is ExplanationStatusNotOk.NEEDS_FIND_PARENTS
-    assert result.find_parents_inputs == (1,)
+    assert result.find_parents_by_id_inputs == (1,)
     rendered = result.explain()
     assert "nothing has read a parent for" in rendered
-    assert "esmporium.db.find_parents" in rendered
+    assert "esmporium.db.find_parents_by_id" in rendered
 
 
 def test_find_parents_starts_from_where_the_chain_stopped(dataset):
@@ -1335,7 +1335,7 @@ def test_find_parents_starts_from_where_the_chain_stopped(dataset):
     assert result.couldnt_answer[ONLY_GROUP].status is (
         ExplanationStatusNotOk.NEEDS_FIND_PARENTS
     )
-    assert result.find_parents_inputs == (2,)
+    assert result.find_parents_by_id_inputs == (2,)
 
 
 def test_download_inputs_are_every_satisfied_dataset_and_its_parents(dataset):
@@ -1362,7 +1362,7 @@ def test_download_inputs_are_every_satisfied_dataset_and_its_parents(dataset):
     assert len(result.satisfied) == 2
     assert len(result.couldnt_answer) == 1
     # In group order, the shared parents once each.
-    assert result.download_inputs == (1, 3, 4, 2)
+    assert result.download_by_id_inputs == (1, 3, 4, 2)
 
 
 def test_download_inputs_are_empty_when_nothing_is_satisfied(dataset):
@@ -1371,7 +1371,7 @@ def test_download_inputs_are_empty_when_nothing_is_satisfied(dataset):
     result = solve(traced(), InMemoryCatalogue(entries=(dataset(1),)))
 
     assert not result.satisfied
-    assert result.download_inputs == ()
+    assert result.download_by_id_inputs == ()
 
 
 def test_download_inputs_include_every_dataset_in_a_role(dataset):
@@ -1381,7 +1381,7 @@ def test_download_inputs_include_every_dataset_in_a_role(dataset):
 
     result = solve(tas_requirement(cardinality=Cardinality.ALL), catalogue)
 
-    assert result.download_inputs == (1, 2)
+    assert result.download_by_id_inputs == (1, 2)
 
 
 def test_a_parent_release_the_filter_refuses_says_so(dataset):

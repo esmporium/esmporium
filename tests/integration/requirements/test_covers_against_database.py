@@ -4,8 +4,8 @@
 The loop the enrichment step was built for, offline:
 
 ```text
-solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)   (repeated)
+solve ─► NEEDS_FIND_PARENTS ─► find_parents_by_id(result.find_parents_by_id_inputs)
+solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrich_by_id_inputs)   (repeated)
 solve ─► satisfied / unsatisfied
 ```
 
@@ -56,7 +56,7 @@ from esmporium.db import (
     ParentVersionChoice,
     build_header_facts_provider,
     enrich_by_id,
-    find_parents,
+    find_parents_by_id,
     plan_enrichment,
     sources_for,
 )
@@ -263,11 +263,11 @@ def run_the_loop(engine: Engine, child: int) -> list:
     results = [solve(control_covers(), catalogue)]
     for _ in range(5):
         result = results[-1]
-        if result.find_parents_inputs:
+        if result.find_parents_by_id_inputs:
             with Session(engine) as session:
-                find_parents(
+                find_parents_by_id(
                     session,
-                    result.find_parents_inputs,
+                    result.find_parents_by_id_inputs,
                     until_experiment=("piControl",),
                     check_until_exists=False,
                     searcher=no_search,
@@ -276,11 +276,11 @@ def run_the_loop(engine: Engine, child: int) -> list:
                     ),
                 )
                 session.commit()
-        elif result.enrichment_inputs:
+        elif result.enrich_by_id_inputs:
             with Session(engine) as session:
                 enrich_by_id(
                     session,
-                    result.enrichment_inputs,
+                    result.enrich_by_id_inputs,
                     client=refusing(),
                     record_health=False,
                 )
@@ -301,7 +301,7 @@ def test_a_control_which_covers_the_run_is_found_to(stored):
     assert statuses(first)["couldnt_answer"] == [
         ExplanationStatusNotOk.NEEDS_FIND_PARENTS
     ]
-    assert first.find_parents_inputs == (child,)
+    assert first.find_parents_by_id_inputs == (child,)
     # Every answer between was "not yet", never "no": an unenriched dataset is not one
     # with no data.
     assert all(
@@ -330,9 +330,9 @@ def test_the_first_enrichment_asks_for_both_ranges(stored):
     engine, child, control = stored(CONTROL_COVERS_THE_CHILD)
 
     results = run_the_loop(engine, child)
-    first_enrichment = next(each for each in results if each.enrichment_inputs)
+    first_enrichment = next(each for each in results if each.enrich_by_id_inputs)
 
-    assert set(first_enrichment.enrichment_inputs) == {
+    assert set(first_enrichment.enrich_by_id_inputs) == {
         EnrichmentInput(child, MissingTimeFact.TIME_RANGE),
         EnrichmentInput(control, MissingTimeFact.TIME_RANGE),
     }
@@ -341,7 +341,7 @@ def test_the_first_enrichment_asks_for_both_ranges(stored):
 def test_once_answered_there_is_nothing_left_to_enrich(stored):
     engine, child, _ = stored(CONTROL_COVERS_THE_CHILD)
     results = run_the_loop(engine, child)
-    asked = [input_ for each in results for input_ in each.enrichment_inputs]
+    asked = [input_ for each in results for input_ in each.enrich_by_id_inputs]
 
     with Session(engine) as session:
         assert plan_enrichment(session, sources_for(asked, None)) == {}
@@ -509,19 +509,21 @@ def test_months_of_padding_on_yearly_data_asks_for_something_new_each_time(migra
     first = solve(six_months_before, catalogue)
     with Session(migrated) as session:
         enrich_by_id(
-            session, first.enrichment_inputs, client=refusing(), record_health=False
+            session, first.enrich_by_id_inputs, client=refusing(), record_health=False
         )
     second = solve(six_months_before, catalogue)
 
-    assert {each.missing for each in first.enrichment_inputs} == {
+    assert {each.missing for each in first.enrich_by_id_inputs} == {
         MissingTimeFact.TIME_RANGE
     }
-    assert set(second.enrichment_inputs) == {
+    assert set(second.enrich_by_id_inputs) == {
         EnrichmentInput(child, MissingTimeFact.TIME_BOUNDS),
         EnrichmentInput(control, MissingTimeFact.TIME_BOUNDS),
     }
     with Session(migrated) as session:
-        planned = plan_enrichment(session, sources_for(second.enrichment_inputs, None))
+        planned = plan_enrichment(
+            session, sources_for(second.enrich_by_id_inputs, None)
+        )
     assert planned == {
         child: frozenset({InformationSource.VARIABLE_VALUES}),
         control: frozenset({InformationSource.VARIABLE_VALUES}),

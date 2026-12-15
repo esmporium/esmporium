@@ -19,7 +19,7 @@ from esmporium.db import (
     build_header_facts_provider,
     build_parent_searcher_with_file_access,
     build_result_processor_with_file_access,
-    find_parents,
+    find_parents_by_id,
     plan_header_reads,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -129,7 +129,7 @@ def walk(session, version_ids, *, until):
     :
         The walk's result
     """
-    return find_parents(
+    return find_parents_by_id(
         session,
         version_ids,
         until_experiment=until,

@@ -1091,7 +1091,7 @@ def test_an_unsupported_unit_does_not_stop_the_other_groups(dataset):
     assert group.status is ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE
     assert not result.unsatisfied
     # Nothing to enrich: no amount of fetching makes a feature exist.
-    assert result.enrichment_inputs == ()
+    assert result.enrich_by_id_inputs == ()
 
 
 # ------------------------------------------- where the child branched, on its axis
@@ -1587,14 +1587,14 @@ def test_a_group_which_needs_enrichment_is_not_unsatisfied(dataset):
     assert not result.satisfied
     (group,) = result.couldnt_answer.values()
     assert group.status is ExplanationStatusNotOk.NEEDS_ENRICHMENT
-    assert result.enrichment_inputs == (
+    assert result.enrich_by_id_inputs == (
         EnrichmentInput(dataset_version_id=1, missing=MissingTimeFact.TIME_RANGE),
         EnrichmentInput(dataset_version_id=2, missing=MissingTimeFact.TIME_RANGE),
     )
     assert ExplanationStatusNotOk.NEEDS_ENRICHMENT.value in result.explain()
 
 
-def test_enrichment_inputs_are_what_the_enricher_takes_back(dataset):
+def test_enrich_by_id_inputs_are_what_the_enricher_takes_back(dataset):
     # The round trip, in one test: enrich what the first solve asked for and the
     # second solve answers. "Enriching" here is recording the ranges, which is all the
     # enricher does to a catalogue.
@@ -1620,7 +1620,7 @@ def test_enrichment_inputs_are_what_the_enricher_takes_back(dataset):
         parents=before.parents,
         time_ranges={
             each.dataset_version_id: (enrichments[each.dataset_version_id],)
-            for each in first.enrichment_inputs
+            for each in first.enrich_by_id_inputs
         },
         branch_points=before.branch_points,
     )

@@ -140,9 +140,10 @@ class NoParentFactsProviderError(RuntimeError):
             f"No parent facts are recorded for some datasets ({counts}), and no "
             "facts provider was given to obtain them. Only CMIP7 publishes parent "
             "information in the search index, so for every other project the facts "
-            "come from a file header. Pass find_parents a facts_provider which reads "
-            "them -- esmporium.db.build_header_facts_provider(engine) is the one that "
-            "does -- or restrict the walk to datasets whose facts are already stored."
+            "come from a file header. Pass find_parents_by_id a facts_provider which "
+            "reads them -- esmporium.db.build_header_facts_provider(engine) is the one "
+            "that does -- or restrict the walk to datasets whose facts are already "
+            "stored."
         )
 
 
@@ -688,8 +689,9 @@ def plan_parent_searches(
         The session to read from
 
     dataset_version_ids
-        Which versions' parents to plan for. `None`, the default, plans for every
-        unresolved assertion in the database.
+        The ids of the [DatasetVersion][esmporium.db.schema.DatasetVersion]s whose
+        parents to plan for. `None`, the default, plans for every unresolved assertion
+        in the database.
 
     extra_variables
         Variables to ask every parent for on top of the ones its children need
@@ -786,15 +788,16 @@ def parent_simulation(
     ):
         raise IncompleteParentError(parent_info)
 
-    # TODO: this equality is what would have to go if a caller ever has facades for
-    # both projects. Three things would need settling, and only the first is here:
-    # `find_parents` takes one `selector` and uses it for every search, so a parent in
-    # another project would need one that covers that project too; a published MIP era
-    # would need mapping to a project, which is the identity for CMIP6Plus -> CMIP6 but
-    # not in general; and the opposite mistake -- a record asserting its own era for a
-    # parent published under another -- is invisible here, and surfaces as a parent the
-    # index has nothing for. `candidate_parent_datasets` and `matcher_for_project`
-    # already work off whatever project the parent names, so neither would change.
+    # TODO: this equality is what would have to go if a caller ever has facades for both
+    # projects. Three things would need settling, and only the first is here:
+    # `find_parents_by_id` takes one `selector` and uses it for every search, so a
+    # parent in another project would need one that covers that project too; a published
+    # MIP era would need mapping to a project, which is the identity for CMIP6Plus ->
+    # CMIP6 but not in general; and the opposite mistake -- a record asserting its own
+    # era for a parent published under another -- is invisible here, and surfaces as a
+    # parent the index has nothing for. `candidate_parent_datasets` and
+    # `matcher_for_project` already work off whatever project the parent names, so
+    # neither would change.
     if parent_info.parent_project != project:
         raise CrossProjectParentError(parent_info, project)
 
@@ -822,8 +825,9 @@ def resolve_parent_links(
         The session to read and write with
 
     dataset_version_ids
-        Which versions' parents to resolve. `None`, the default, tries every
-        unresolved assertion in the database.
+        The ids of the [DatasetVersion][esmporium.db.schema.DatasetVersion]s whose
+        parents to resolve. `None`, the default, tries every unresolved assertion in the
+        database.
 
     matchers
         Which parent-dataset matcher to use per project. Defaults to the pre-built
@@ -1260,9 +1264,40 @@ def check_until_experiments_exist(  # noqa: PLR0913 - the keyword-only extras ar
             raise UnknownUntilExperimentError(finding.value, finding.suggestions)
 
 
-def find_parents(  # noqa: PLR0913 - one argument per thing a walk has to be told
+def get_ids_of_versions_with_parent_info(session: Session) -> tuple[int, ...]:
+    """
+    Get the ids of every dataset version we hold a parent assertion for
+
+    The "catch up on everything" starting point for
+    [find_parents_by_id][(m).find_parents_by_id]: every version with a
+    [DatasetVersionParentInfo][esmporium.db.schema.DatasetVersionParentInfo] row.
+    Versions with no facts yet are not included, because a catch-up cannot demand
+    facts of datasets nobody asked about. Rows which are already terminal are included:
+    a walk which starts on a record declaring no parent has still failed to reach the
+    target, and leaving them out would make that silent.
+
+    Parameters
+    ----------
+    session
+        The session to read from
+
+    Returns
+    -------
+    :
+        [DatasetVersion][esmporium.db.schema.DatasetVersion] ids, sorted
+    """
+    return tuple(
+        sorted(
+            session.exec(
+                select(DatasetVersionParentInfo.dataset_version_id).distinct()
+            ).all()
+        )
+    )
+
+
+def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be told
     session: Session,
-    dataset_version_ids: Collection[int] | None = None,
+    dataset_version_ids: Collection[int],
     *,
     until_experiment: Sequence[str],
     extra_variables: Collection[str] = (),
@@ -1277,7 +1312,12 @@ def find_parents(  # noqa: PLR0913 - one argument per thing a walk has to be tol
     version_chooser: ParentVersionChooser = DEFAULT_PARENT_VERSION_CHOOSER,
 ) -> ParentWalkResult:
     """
-    Walk back up the parent chain of some datasets, searching for what is missing
+    Walk back up the parent chain of some dataset versions, given by id
+
+    The ids are [DatasetVersion][esmporium.db.schema.DatasetVersion] ids, e.g.
+    [SolveResult.find_parents_by_id_inputs][esmporium.requirements.SolveResult.find_parents_by_id_inputs].
+    To catch up on every version we hold a parent assertion for, pass
+    [get_ids_of_versions_with_parent_info][(m).get_ids_of_versions_with_parent_info].
 
     Each turn of the loop resolves what the database can answer for nothing, searches
     once per parent simulation still missing, and resolves again. A chain stops when it
@@ -1291,8 +1331,9 @@ def find_parents(  # noqa: PLR0913 - one argument per thing a walk has to be tol
         The session to read and write with
 
     dataset_version_ids
-        Which versions to start from. `None`, the default, starts from every unresolved
-        assertion in the database.
+        The ids of the [DatasetVersion][esmporium.db.schema.DatasetVersion]s to start
+        from. They are the walk's first frontier whether or not they carry parent facts
+        yet.
 
     extra_variables
         Variables to ask every ancestor for beyond the ones its children need. See
@@ -1539,7 +1580,7 @@ def ensure_parent_facts(
         The session to read and write with
 
     dataset_version_ids
-        The versions to see to
+        The ids of the [DatasetVersion][esmporium.db.schema.DatasetVersion]s to see to
 
     facts_provider
         How to obtain facts for a version which has none, or `None` to obtain nothing
@@ -1769,7 +1810,7 @@ def _record_search_outcomes(
 
 
 def _projects_to_check(
-    session: Session, dataset_version_ids: Collection[int] | None
+    session: Session, dataset_version_ids: Collection[int]
 ) -> tuple[str, ...]:
     """
     Find the distinct projects a walk will be searching in
@@ -1784,46 +1825,28 @@ def _projects_to_check(
             DatasetVersionParentInfo,
             col(DatasetVersionParentInfo.dataset_version_id) == col(DatasetVersion.id),
         )
-        .distinct()
-    )
-    if dataset_version_ids is not None:
-        statement = statement.where(
+        .where(
             col(DatasetVersionParentInfo.dataset_version_id).in_(
                 tuple(dataset_version_ids)
             )
         )
+        .distinct()
+    )
 
     return tuple(sorted(session.exec(statement).all()))
 
 
-def _starting_frontier(
-    session: Session, dataset_version_ids: Collection[int] | None
-) -> tuple[int, ...]:
+def _starting_frontier(dataset_version_ids: Collection[int]) -> tuple[int, ...]:
     """
     Work out which versions a walk begins from
 
-    When the caller names versions, **those are the frontier**, whether or not they
-    carry parent facts yet. That is what lets a walk start on a project whose facts have
-    to be fetched: a CMIP6 dataset has no assertion until a header has been read, and a
+    The versions the caller names **are the frontier**, whether or not they carry
+    parent facts yet. That is what lets a walk start on a project whose facts have to
+    be fetched: a CMIP6 dataset has no assertion until a header has been read, and a
     frontier built only from existing rows would never include it, so the walk would
     quietly do nothing.
-
-    `None` means every version we hold an assertion for, which is the "catch up on
-    everything" request and cannot demand facts of datasets nobody asked about. Rows
-    which are already terminal are included: a walk which starts on a record declaring
-    no parent has still failed to reach the target, and leaving them out would make that
-    silent.
     """
-    if dataset_version_ids is not None:
-        return tuple(sorted(set(dataset_version_ids)))
-
-    return tuple(
-        sorted(
-            session.exec(
-                select(DatasetVersionParentInfo.dataset_version_id).distinct()
-            ).all()
-        )
-    )
+    return tuple(sorted(set(dataset_version_ids)))
 
 
 def _frontier_needing_facts(
@@ -1850,9 +1873,9 @@ def _frontier_needing_facts(
     )
 
 
-def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_parents` was given, every branch is one state a frontier can be in, and every statement is one step of a turn
+def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_parents_by_id` was given, every branch is one state a frontier can be in, and every statement is one step of a turn
     session: Session,
-    dataset_version_ids: Collection[int] | None,
+    dataset_version_ids: Collection[int],
     *,
     until_experiment: tuple[str, ...],
     extra_variables: Collection[str],
@@ -1869,8 +1892,9 @@ def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_pare
     """
     Do the climbing, with the client already open
 
-    Split out from [find_parents][(m).find_parents] so the client is closed on every
-    path out, including the failures, without the walk itself sitting inside a `try`.
+    Split out from [find_parents_by_id][(m).find_parents_by_id] so the client is closed
+    on every path out, including the failures, without the walk itself sitting inside a
+    `try`.
     """
     result = ParentWalkResult()
     failures: list[ParentNotFound | ParentNotAncestor] = []
@@ -1915,7 +1939,7 @@ def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_pare
                 api_call_observer=api_call_observer,
             )
 
-    frontier = _starting_frontier(session, dataset_version_ids)
+    frontier = _starting_frontier(dataset_version_ids)
     # Every version which has been a frontier. A cycle in published metadata -- two
     # simulations each declaring the other as its parent -- would otherwise ping-pong
     # between them forever, because each turn's next frontier differs from this turn's
@@ -2056,7 +2080,7 @@ def _warn_if_a_version_was_decided(
         "centre's own disks before either end of it reached ESGF, and every release "
         "publishes that same run. Each link carries its ParentVersionChoice, and the "
         "details are on ParentWalkResult.version_decisions. To decide it yourself, "
-        "pass a version_chooser to find_parents.",
+        "pass a version_chooser to find_parents_by_id.",
         ParentVersionDecidedWarning,
         stacklevel=2,
     )

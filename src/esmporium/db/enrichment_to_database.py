@@ -376,7 +376,7 @@ class _Version:
 
 
 def sources_for(
-    inputs: Iterable[EnrichmentInput | int],
+    dataset_versions: Iterable[EnrichmentInput | int],
     sources: Collection[InformationSource] | None = None,
 ) -> dict[int, frozenset[InformationSource]]:
     """
@@ -384,10 +384,12 @@ def sources_for(
 
     Parameters
     ----------
-    inputs
-        The versions, by id or as
-        [SolveResult.enrichment_inputs][esmporium.requirements.SolveResult] hands them
-        back
+    dataset_versions
+        The versions, each as a [DatasetVersion][esmporium.db.schema.DatasetVersion] id
+        or as an [EnrichmentInput][esmporium.requirements.EnrichmentInput] (a version id
+        and the fact it is missing), which is how
+        [SolveResult.enrich_by_id_inputs][esmporium.requirements.SolveResult.enrich_by_id_inputs]
+        hands them back
 
     sources
         The sources to use for every version, or `None` to let each input say
@@ -413,7 +415,7 @@ def sources_for(
             raise NotAnEnrichmentSourceError(refused)
 
     wanted: dict[int, set[InformationSource]] = defaultdict(set)
-    for each in inputs:
+    for each in dataset_versions:
         if isinstance(each, EnrichmentInput):
             version_id = each.dataset_version_id
             implied = SOURCES_BY_MISSING_FACT[MissingTimeFact(each.missing)]
@@ -427,7 +429,7 @@ def sources_for(
 
 
 def _wants_branch_point(
-    inputs: Iterable[EnrichmentInput | int],
+    dataset_versions: Iterable[EnrichmentInput | int],
     sources: Collection[InformationSource] | None,
 ) -> set[int]:
     """Find the versions whose linked parent is to be enriched too."""
@@ -436,7 +438,7 @@ def _wants_branch_point(
 
     return {
         each.dataset_version_id if isinstance(each, EnrichmentInput) else each
-        for each in inputs
+        for each in dataset_versions
         if not isinstance(each, EnrichmentInput)
         or MissingTimeFact(each.missing) == MissingTimeFact.BRANCH_POINT
     }
@@ -452,7 +454,7 @@ def linked_parent_version(session: Session, dataset_version_id: int) -> int | No
         The session to read with
 
     dataset_version_id
-        The child version
+        The id of the child's [DatasetVersion][esmporium.db.schema.DatasetVersion]
 
     Returns
     -------
@@ -691,7 +693,7 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
 
 def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     session: Session,
-    inputs: Iterable[EnrichmentInput | int],
+    dataset_versions: Iterable[EnrichmentInput | int],
     *,
     sources: Collection[InformationSource] | None = None,
     prefer_local: bool = True,
@@ -709,7 +711,7 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     batch_size: int = DEFAULT_ENRICHMENT_BATCH_SIZE,
 ) -> EnrichmentReport:
     """
-    Record what dataset versions' files say about their time
+    Record what the files of some dataset versions, given by id, say about their time
 
     For each version, and each source it still needs (see
     [plan_enrichment][(m).plan_enrichment]):
@@ -739,10 +741,12 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
         The session to write with. Committed after every batch, so a long run that
         fails keeps what it learnt.
 
-    inputs
-        The versions, by id or as
-        [SolveResult.enrichment_inputs][esmporium.requirements.SolveResult] hands them
-        back
+    dataset_versions
+        The versions, each as a [DatasetVersion][esmporium.db.schema.DatasetVersion] id
+        or as an [EnrichmentInput][esmporium.requirements.EnrichmentInput] (a version id
+        and the fact it is missing), which is how
+        [SolveResult.enrich_by_id_inputs][esmporium.requirements.SolveResult.enrich_by_id_inputs]
+        hands them back
 
     sources
         The sources to retrieve for every version, or `None` to let each input say.
@@ -837,9 +841,9 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     MissingCalendarsExtraError
         Placing a date on a month needs `cftime`, which is not installed
     """
-    inputs = tuple(inputs)
-    wanted = sources_for(inputs, sources)
-    for child in sorted(_wants_branch_point(inputs, sources)):
+    dataset_versions = tuple(dataset_versions)
+    wanted = sources_for(dataset_versions, sources)
+    for child in sorted(_wants_branch_point(dataset_versions, sources)):
         parent = linked_parent_version(session, child)
         if parent is not None:
             wanted[parent] = wanted.get(parent, frozenset()) | wanted[child]
@@ -1712,7 +1716,7 @@ def derive_branch_points(  # noqa: PLR0911, PLR0912 - one return per missing inp
         The session to write into. Does not commit.
 
     child_dataset_version_id
-        The child version
+        The id of the child's [DatasetVersion][esmporium.db.schema.DatasetVersion]
 
     Returns
     -------

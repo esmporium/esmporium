@@ -29,7 +29,7 @@ from esmporium.db import (
     UnknownVersionFilterError,
     facet_filters,
     find_datasets,
-    find_parents,
+    find_parents_by_id,
     parent_of_version,
     resolve_parent_links,
     save_parent_info,
@@ -1194,7 +1194,7 @@ def test_a_parent_which_does_not_publish_the_variable(
     # gap to be settled: until something has looked, "we hold no such dataset" and
     # "this simulation does not publish it" are the same absence.
     with Session(engine) as session:
-        find_parents(
+        find_parents_by_id(
             session,
             [child],
             until_experiment=("piControl",),
@@ -1221,7 +1221,7 @@ def test_a_parent_the_archive_does_not_publish(engine, a_dataset_version, entry_
     # be recorded as not published: a chain can end in a parent which does not exist.
     with Session(engine) as session:
         with pytest.raises(ParentResolutionError):
-            find_parents(
+            find_parents_by_id(
                 session,
                 [child],
                 until_experiment=("piControl",),
@@ -1489,10 +1489,10 @@ def test_a_walk_writes_links_a_solve_can_read(engine, a_dataset_version, entry_o
     """
     The seam between recording ancestry and asking for it, tested end to end
 
-    Every other test here reads rows a test wrote. This one reads rows `find_parents`
-    wrote, which is the only way to catch the walk recording a shape the catalogue
-    misreads. No network: the walk is handed a search which finds nothing, and
-    everything it needs is already stored.
+    Every other test here reads rows a test wrote. This one reads rows
+    `find_parents_by_id` wrote, which is the only way to catch the walk recording a
+    shape the catalogue misreads. No network: the walk is handed a search which finds
+    nothing, and everything it needs is already stored.
     """
     with Session(engine) as session:
         scenario = a_dataset_version(session, experiment="ssp126")
@@ -1514,7 +1514,7 @@ def test_a_walk_writes_links_a_solve_can_read(engine, a_dataset_version, entry_o
         session.commit()
 
     with Session(engine) as session:
-        find_parents(
+        find_parents_by_id(
             session,
             [scenario],
             until_experiment=("piControl",),

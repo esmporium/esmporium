@@ -46,7 +46,7 @@ from esmporium.db import (
     build_parent_searcher_with_file_access,
     build_result_processor_with_file_access,
     configure_sqlite_for_concurrency,
-    find_parents,
+    find_parents_by_id,
     plan_header_reads,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -224,7 +224,7 @@ def main() -> None:
         heading("3. walking the ancestry")
         with ExitStack() as stack:
             executors = _header_executors(stack, arguments.max_workers)
-            result = find_parents(
+            result = find_parents_by_id(
                 session,
                 version_ids,
                 until_experiment=until,

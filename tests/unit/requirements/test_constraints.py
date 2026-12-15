@@ -665,10 +665,10 @@ def test_an_unsupported_check_is_in_the_same_bucket_for_a_different_reason(datas
     (group,) = result.couldnt_answer.values()
     assert group.status is ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE
     # Nothing to go and fetch: no amount of enriching makes a feature exist.
-    assert result.enrichment_inputs == ()
+    assert result.enrich_by_id_inputs == ()
 
 
-def test_enrichment_inputs_are_deduplicated(dataset):
+def test_enrich_by_id_inputs_are_deduplicated(dataset):
     """
     One dataset two checks both need enriched is named once
     """
@@ -690,14 +690,14 @@ def test_enrichment_inputs_are_deduplicated(dataset):
 
     (group,) = result.couldnt_answer.values()
     # Both checks reported it, and nothing threw either report away...
-    assert len(group.enrichment_inputs) == 2
+    assert len(group.enrich_by_id_inputs) == 2
     # ...but what you hand the enricher names it once.
-    assert result.enrichment_inputs == (
+    assert result.enrich_by_id_inputs == (
         EnrichmentInput(dataset_version_id=1, missing=MissingTimeFact.TIME_RANGE),
     )
 
 
-def test_enrichment_inputs_come_out_in_a_stable_order(dataset):
+def test_enrich_by_id_inputs_come_out_in_a_stable_order(dataset):
     # The order is the order of the groups, which is sorted, so the same solve twice
     # hands back the same list. A set would make it depend on `PYTHONHASHSEED`.
     over_two_models = requirement(
@@ -712,11 +712,11 @@ def test_enrichment_inputs_come_out_in_a_stable_order(dataset):
         years_on_record={},
     )
 
-    inputs = solve(over_two_models, catalogue).enrichment_inputs
+    inputs = solve(over_two_models, catalogue).enrich_by_id_inputs
 
     # ModelA's dataset first, because the groups are sorted and ModelA sorts first.
     assert [each.dataset_version_id for each in inputs] == [2, 1]
-    assert solve(over_two_models, catalogue).enrichment_inputs == inputs
+    assert solve(over_two_models, catalogue).enrich_by_id_inputs == inputs
 
 
 def test_a_definite_failure_outranks_something_we_could_not_answer(dataset):
@@ -750,6 +750,6 @@ def test_a_definite_failure_outranks_something_we_could_not_answer(dataset):
     assert not result.couldnt_answer
     # Still worth enriching, even though this group has a worse problem than that.
     (unsolved,) = result.unsatisfied.values()
-    assert unsolved.enrichment_inputs == (
+    assert unsolved.enrich_by_id_inputs == (
         EnrichmentInput(dataset_version_id=2, missing=MissingTimeFact.TIME_RANGE),
     )
