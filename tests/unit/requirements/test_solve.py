@@ -31,6 +31,7 @@ from esmporium.requirements import (
     leaf,
     optional,
     requirement,
+    scope,
     solve,
 )
 from esmporium.requirements.solve import (
@@ -1608,6 +1609,16 @@ def test_a_solve_loads_time_only_when_a_constraint_reads_it():
     assert time_info_read(
         tas_requirement(
             tree=leaf(Query(variable="tas"), "tas").with_constraints(ReadsTime())
+        )
+    )
+    # On a scope and nowhere else, which is where a check comparing leaves sits.
+    assert time_info_read(
+        tas_requirement(
+            tree=scope(
+                "abrupt4x",
+                leaf(Query(variable="tas"), "tas"),
+                constraints=[ReadsTime()],
+            )
         )
     )
 

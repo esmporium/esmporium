@@ -2076,6 +2076,23 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
+- **CF calendar aliases are treated as different calendars.** CF names some calendars
+  twice: `noleap` and `365_day`, `all_leap` and `366_day`, `standard` and
+  `gregorian`. `TimeAxis.is_comparable_with` compares the name as published, so one
+  calendar under its two names is "two calendars". Found running
+  `scripts/ecs_demo.py --model CESM2` (2026-12-16): its abrupt runs' time variables
+  say `365_day` and its piControl's says `noleap`. Nothing broke there, because those
+  comparisons were on natural axes (counts of months), which carry no calendar. On
+  dated axes it would, for data which is fine: `SameTimeRange` would `Fail` on
+  "different calendars", and `Covers` would answer `MissingFeature` for a child and
+  parent "in different calendars" (both read from the code -- `covers.py`'s
+  `child.calendar != parent.calendar` -- not seen in a run). The fix is to map each
+  alias to one name when a calendar is read or compared, rather than loosening the
+  strict same-calendar check, whose comment asks that any loosening say which case it
+  allows. Put that mapping beside `_DAYS_PER_NOMINAL_STEP_BY_CALENDAR` in
+  `esmporium/datasets/time.py`, which already lists `noleap`/`365_day` and
+  `all_leap`/`366_day` as separate keys, so there is one list of CF calendar names
+  rather than two which can drift apart.
 
 ## Out of scope, named as follow-ups
 

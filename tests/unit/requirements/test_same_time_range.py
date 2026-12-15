@@ -33,6 +33,7 @@ from esmporium.requirements import (
     SameTimeRangeOnALeafError,
     SameTimeRangeUnknownRolesError,
     all_of,
+    any_of,
     leaf,
     optional,
     requirement,
@@ -345,19 +346,12 @@ def test_an_unrecorded_range_needs_enrichment(entries):
 
 
 def test_different_calendars_fail(entries):
-    def dated(calendar):
-        axis = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), calendar)
-        return TimeRangeRecord(
-            source=InformationSource.VARIABLE_VALUES,
-            status=TimeRangeStatus.RECORDED,
-            range=TimeRange.from_values(0, 36500, axis),
-            is_contiguous=True,
-            n_files=1,
-        )
-
     catalogue = catalogue_with_time_info(
         abrupt4x(entries),
-        time_ranges={1: dated("noleap"), 2: dated("360_day")},
+        time_ranges={
+            1: dated(0, 36500, calendar="noleap"),
+            2: dated(0, 36500, calendar="360_day"),
+        },
     )
 
     result = solve(one_scope(), catalogue)
@@ -431,3 +425,239 @@ def test_round_trips_with_its_requirement():
 
     assert loaded == original
     assert loaded.requirement_hash() == original.requirement_hash()
+
+
+# ------------------------------------------------- not answered is not "absent"
+
+
+def test_not_answered_yet_inside_an_optional_scope_is_not_absent(entries):
+    # abrupt-2xCO2's rlut has no range recorded yet. Its scope is optional, but "we
+    # have not looked" is not "it is not there", so the group waits for the enricher
+    # rather than quietly going ahead without abrupt-2xCO2.
+    tree = all_of(
+        scope("abrupt4x", gregory("abrupt-4xCO2"), constraints=[TAS_AND_RLUT]),
+        optional(
+            scope("abrupt2x", gregory("abrupt-2xCO2"), constraints=[TAS_AND_RLUT])
+        ),
+    )
+    catalogue = catalogue_with_time_info(
+        entries(
+            ("tas", "abrupt-4xCO2"),
+            ("rlut", "abrupt-4xCO2"),
+            ("tas", "abrupt-2xCO2"),
+            ("rlut", "abrupt-2xCO2"),
+        ),
+        time_ranges={
+            entry_id: recorded_range(1850, 2000, YEARLY_AXIS) for entry_id in (1, 2, 3)
+        },
+    )
+
+    result = solve(requirement(name="gregory", tree=tree, group_by=GROUP_BY), catalogue)
+
+    assert not result.satisfied
+    (group,) = result.couldnt_answer.values()
+    assert group.status is ExplanationStatusNotOk.NEEDS_ENRICHMENT
+    assert result.enrich_by_id_inputs == (
+        EnrichmentInput(dataset_version_id=4, missing=MissingTimeFact.TIME_RANGE),
+    )
+
+
+# ------------------------------------------------------------------- dated axes
+
+
+def dated(
+    start: float,
+    end_exclusive: float,
+    *,
+    calendar: str = "noleap",
+    epoch: str = "1850-01-01",
+    source: InformationSource = InformationSource.VARIABLE_VALUES,
+) -> TimeRangeRecord:
+    """Get a range read off the time bounds, in days since `epoch`"""
+    axis = TimeAxis(TimeUnits(TimeStep.DAYS, epoch), calendar)
+    return TimeRangeRecord(
+        source=source,
+        status=TimeRangeStatus.RECORDED,
+        range=TimeRange.from_values(start, end_exclusive, axis),
+        is_contiguous=True,
+        n_files=1,
+    )
+
+
+def test_dated_ranges_which_agree_pass(entries):
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={1: dated(0, 36500), 2: dated(0, 36500)},
+    )
+
+    (solution,) = solve(one_scope(), catalogue).satisfied.values()
+
+    assert solution.notes == ()
+
+
+def test_dated_ranges_which_overlap_name_the_days_they_share(entries):
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={1: dated(0, 36500), 2: dated(365, 36500)},
+    )
+
+    (solution,) = solve(one_scope(), catalogue).satisfied.values()
+
+    assert solution.notes == (
+        "abrupt4x: SameTimeRange: they share only "
+        "[365, 36500) days since 1850-01-01, calendar 'noleap': "
+        "tas (#1) [0, 36500) days since 1850-01-01, calendar 'noleap'; "
+        "rlut (#2) [365, 36500) days since 1850-01-01, calendar 'noleap'",
+    )
+
+
+def test_dated_ranges_counted_from_different_dates_are_a_missing_feature(entries):
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={1: dated(0, 36500), 2: dated(0, 36500, epoch="0001-01-01")},
+    )
+
+    result = solve(one_scope(), catalogue)
+
+    (group,) = result.couldnt_answer.values()
+    assert group.status is ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE
+    assert "are recorded in different time units" in result.explain()
+    # A conversion we have not built, not data we lack: enriching would not help.
+    assert result.enrich_by_id_inputs == ()
+
+
+@pytest.mark.parametrize(
+    ("tas_source", "status", "expected"),
+    [
+        pytest.param(
+            InformationSource.FILENAME,
+            ExplanationStatusNotOk.NEEDS_ENRICHMENT,
+            "nothing has recorded tas (#1) on a dated axis",
+            id="bounds-not-read",
+        ),
+        pytest.param(
+            InformationSource.VARIABLE_VALUES,
+            ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE,
+            "tas (#1) has no dated range although the time bounds were read",
+            id="bounds-read",
+        ),
+    ],
+)
+def test_one_dataset_with_no_dated_range(entries, tas_source, status, expected):
+    # rlut has only a dated range, so the two can only be compared on dates, and tas
+    # has none. Whether its time bounds were already read decides what to ask for.
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={
+            1: recorded_range(22189, 23989, MONTHLY_AXIS, source=tas_source),
+            2: dated(0, 54750),
+        },
+    )
+
+    result = solve(one_scope(), catalogue)
+
+    (group,) = result.couldnt_answer.values()
+    assert group.status is status
+    assert expected in result.explain()
+    if status is ExplanationStatusNotOk.NEEDS_ENRICHMENT:
+        assert result.enrich_by_id_inputs == (
+            EnrichmentInput(dataset_version_id=1, missing=MissingTimeFact.TIME_BOUNDS),
+        )
+    else:
+        # The bounds were read already, so asking for them again would go round in
+        # a circle.
+        assert result.enrich_by_id_inputs == ()
+
+
+# ---------------------------------------------------------------- what it says
+
+
+def test_ranges_from_filenames_only_are_noted(entries):
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={
+            1: recorded_range(
+                1850, 2000, YEARLY_AXIS, source=InformationSource.FILENAME
+            ),
+            2: recorded_range(1850, 2000, YEARLY_AXIS),
+        },
+    )
+
+    (solution,) = solve(one_scope(), catalogue).satisfied.values()
+
+    assert solution.notes == (
+        "abrupt4x: SameTimeRange: the range of tas (#1) comes from filenames only; "
+        "enrich it with `sources={InformationSource.VARIABLE_VALUES}` to check "
+        "against the time bounds",
+    )
+
+
+def test_a_failed_scope_is_explained_once(entries):
+    # The failed check's line names the scope, and what was inside the scope sits
+    # directly under it, rather than under a second line saying "abrupt4x" again.
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={
+            1: recorded_range(1850, 1900, YEARLY_AXIS),
+            2: recorded_range(1900, 1950, YEARLY_AXIS),
+        },
+    )
+
+    (group,) = solve(one_scope(), catalogue).unsatisfied.values()
+
+    lines = group.explanation.parts[0].render().splitlines()
+
+    assert lines[:2] == [
+        "[unsatisfied] abrupt4x: SameTimeRange: no period is in all of them: "
+        "tas (#1) 1850 to 1899; rlut (#2) 1900 to 1949",
+        "  [satisfied] all_of(tas & rlut)",
+    ]
+    assert [line.split(":")[0] for line in lines[2:]] == [
+        "    [satisfied] abrupt4x.tas",
+        "    [satisfied] abrupt4x.rlut",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("published", "used", "line"),
+    [
+        pytest.param(
+            ("day", "mon"),
+            "daily.tas",
+            "any_of(daily | monthly): used daily (alternative 1 of 2)",
+            id="both-published",
+        ),
+        pytest.param(
+            ("mon",),
+            "monthly.tas",
+            "any_of(daily | monthly): used monthly (alternative 2 of 2)",
+            id="only-monthly",
+        ),
+    ],
+)
+def test_scopes_as_alternatives_are_named_by_their_names(
+    make_entry, published, used, line
+):
+    tas = leaf(Query(variable="tas", experiment="abrupt-4xCO2"), "tas")
+    tree = any_of(
+        scope("daily", tas.where(Query(reporting_interval="day"))),
+        scope("monthly", tas.where(Query(reporting_interval="mon"))),
+    )
+    catalogue = catalogue_with_time_info(
+        tuple(
+            make_entry(
+                index,
+                variable="tas",
+                experiment="abrupt-4xCO2",
+                label=f"tas.{interval}",
+                **{**FACETS, "reporting_interval": interval},
+            )
+            for index, interval in enumerate(published, start=1)
+        )
+    )
+
+    result = solve(requirement(name="either", tree=tree, group_by=GROUP_BY), catalogue)
+
+    (solution,) = result.satisfied.values()
+    assert set(solution.roles) == {used}
+    assert line in result.explain()
