@@ -1624,11 +1624,16 @@ What follows from that:
 
 - **A pin can be sent to every API**, as `version` on Solr and the bridge and as
   `properties.version` on STAC, with the leading `v` stripped.
-- **Old CMIP6 versions are only findable through Solr or the bridge.** A pinned CMIP6
-  search sent only to STAC will usually find nothing, and that should be said rather
-  than reported as an empty result.
-- **For CMIP7, an old version is almost always a retracted one.** So "pinned but
-  retracted" is the common case, not an edge case, and needs a deliberate answer.
+- **Today, old CMIP6 versions are only findable through Solr or the bridge.** A pinned
+  CMIP6 search sent only to STAC will usually find nothing, and esmporium reports that
+  as the empty result it is. What an index holds is the index's business, not ours:
+  we do not encode "STAC has no old CMIP6", which may stop being true (there is talk
+  of putting all of CMIP6 on STAC), and a user who wants old versions can search
+  another index.
+- **For CMIP7, an old version is today almost always a retracted one.** So "pinned but
+  retracted" is the common case, not an edge case, and needs a deliberate answer. This
+  is a measurement of 2026-12-15, not a rule: it will change as more CMIP7 versions
+  are published, and nothing should depend on it.
 - **Old versions' files are still served**, at least by NCI, so a pin does not end in
   a download that cannot happen. Worth re-checking on other nodes when we get here.
 
@@ -1638,38 +1643,45 @@ What follows from that:
   requirement may pin one dataset and not its neighbours. Whether it is a field on
   `Leaf` or a facet-like term is for the PR to decide. Both `20191112` and
   `v20191112` are accepted, and stored one way.
+- **A pin is one version or a set of them**, e.g.
+  `.where(version=("20191112", "20191214"))`. A set says which versions count; when a
+  dataset has more than one of them, `find` still chooses one, the newest, until
+  step 17 lets the requirement rank them.
+- **A pin never multiplies entries.** `find` gives one entry per dataset, whatever
+  is pinned, so `Cardinality` counts datasets exactly as it does now. A pinned leaf
+  which matches several datasets (no `member_id`, say) gives each of them at the
+  pinned version, and a dataset which has none of the pinned versions is not a
+  candidate.
 - **It is applied inside `find`, not as a `Constraint`.** `find` chooses an entry's
   version once (the newest that passes the `VersionFilter`), and a constraint only
   judges that choice afterwards: it would reject the newest version and never see
   the pinned one.
 - **`to_search_plan` sends it**, so the search asks for the version rather than
-  fetching every version and filtering locally.
+  fetching every version and filtering locally. It is sent to whichever APIs the
+  caller chose, unchanged: a pinned CMIP6 search to STAC goes to STAC, and is not
+  rerouted to Solr or refused.
 - **Ancestry: a pin on a child carries, a pin on a parent checks.** A parent's version
   is the one its link records, not one we choose (R3). Pinning a child's version
   therefore pins its parent's too, through the link. Pinning a parent's version can
   only check that link, and a mismatch is unsatisfied, naming both versions.
 - **Pinned but retracted fails**, with a reason naming the retraction; `versions=ANY`
-  is how a user says they want it anyway.
+  is how a user says they want it anyway. The docs must say this plainly: by default
+  esmporium never hands you retracted data, pinned or not, and getting it is an
+  explicit opt-in.
 - **The `by_query` helpers are left alone** (`enrich_by_query`, `plan_downloads_by_query`,
   `download_by_query`). They take a facet query, not a requirement; a requirement's
   pinned version reaches enrich and download through `download_by_id_inputs` and the
   `by_id` functions already.
 - **Every stored `requirement_hash` changes**, because `Leaf` gains a field. Accepted.
 
-### Still open
-
-- One version, or a set of them?
-- Does the pinned CMIP6 search go to Solr even when the caller asked for STAC, or does
-  it say "STAC does not keep old CMIP6 versions" and stop?
-- What `Cardinality.ALL` means for a pinned leaf: presumably still one entry per
-  dataset.
-
 Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
 `test_pinned_version_absent_is_unsatisfied`,
 `test_pinned_retracted_version_fails_with_reason`,
 `test_pinned_child_version_carries_to_parent`,
 `test_pinned_parent_version_mismatch_is_unsatisfied`,
-`test_pinned_version_reaches_search_plan_without_v`.
+`test_pinned_version_reaches_search_plan_without_v`,
+`test_pinned_version_set_chooses_newest_pinned`,
+`test_pinned_leaf_gives_one_entry_per_dataset`.
 
 ## 17. Rework `prefer`
 
@@ -1703,7 +1715,7 @@ we would know the candidate lists in every node type first, but every node type'
 candidates come from the same `find` as `CatalogueEntry`s, and `Aux` only adds more
 `find` calls. This is also the step that deletes `VersionFilter.LATEST_NOT_RETRACTED`,
 as the note above `VersionFilter` in `catalogue.py` says: once `prefer` can rank
-recency, "only what is current" is a preference rather than a filter.
+recency, "only what is current" is a preference rather than a filter. @claude Do we need version filter at all once we have prefer? If we can't see a good reason to keep it, then just get rid of version filter entirely and let prefer do all the same work. (In my head, prefer and filter are the same thing, so we might even rename prefer to rank or select so it's clear that this function is used for deciding which version to use, given an available set)
 
 One thing gets easier first: since step 12c's **PR R3**
 ([#79](https://github.com/esmporium/esmporium/pull/79)) a catalogue entry *is* one
@@ -1728,7 +1740,7 @@ Switch the `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the
 twenty use cases are untouched. Record in the PR description that `via="link"` is where all of
 this should end up — esmporium links once at ingestion from each file's `cell_measures`
 attribute, so every analysis reads the same answer instead of redoing the matching — and that
-`via="match"` is the fallback for whatever is not linked yet.
+`via="match"` is the fallback for whatever is not linked yet. @claude I think I'd prefer to remove via="match" entirely. If there isn't a link, fail the solve and tell the user that they need to enrich this dataset to add the auxiliary links before solving again
 
 Tests: `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`,
 `test_fallback_still_requires_same_grid`, `test_aux_via_link`, `test_fractions_are_not_linked`,
