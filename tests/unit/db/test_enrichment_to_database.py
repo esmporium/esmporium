@@ -58,7 +58,7 @@ from esmporium.db import (
 from esmporium.db.results_to_database import flushed_id
 from esmporium.headers import ReadBudget
 from esmporium.query import QueryCMIP6
-from esmporium.requirements import EnrichmentInput, MissingTimeFact
+from esmporium.requirements import EnrichmentInput, MissingTimeFact, VersionFilter
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -319,6 +319,61 @@ class TestFilenames:
             )
 
         assert [row.dataset_version_id for row in rows] == [ids["historical"]]
+
+    def test_a_query_takes_the_version_filter(self, engine, a_dataset_version):
+        """The filter chooses which version a query enriches, as it does for `find`"""
+        with Session(engine) as session:
+            old_id = _a_cmip6_version(
+                session, a_dataset_version, experiment="historical"
+            )
+            old = session.get(DatasetVersion, old_id)
+            new = DatasetVersion(
+                dataset_id=old.dataset_id,
+                version="20271008",
+                is_latest=True,
+                retracted=True,
+            )
+            session.add(new)
+            session.flush()
+            new_id = flushed_id(new)
+            for version_id in (old_id, new_id):
+                _a_file(
+                    session,
+                    version_id,
+                    "tas_Amon_M_historical_r1i1p1f1_gn_185001-194912.nc",
+                )
+            session.commit()
+
+            query = QueryCMIP6(experiment_id="historical", variable_id="tas")
+            by_default = enrich_by_query(
+                session, query, sources={InformationSource.FILENAME}, client=_refusing()
+            )
+            by_any = enrich_by_query(
+                session,
+                query,
+                versions=VersionFilter.ANY,
+                sources={InformationSource.FILENAME},
+                client=_refusing(),
+            )
+
+        assert by_default.dataset_version_ids == (old_id,)
+        assert by_any.dataset_version_ids == (new_id,)
+
+    def test_a_query_matching_nothing_enriches_nothing(self, engine, a_dataset_version):
+        with Session(engine) as session:
+            _a_cmip6_version(session, a_dataset_version, experiment="historical")
+            session.commit()
+
+            report = enrich_by_query(
+                session,
+                QueryCMIP6(experiment_id="ssp585", variable_id="tas"),
+                client=_refusing(),
+            )
+
+            rows = _rows(session, DatasetVersionTimeRange)
+
+        assert report.dataset_version_ids == ()
+        assert rows == []
 
     def test_a_missing_file_shows_as_a_gap(self, engine, a_dataset_version):
         with Session(engine) as session:

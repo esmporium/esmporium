@@ -810,6 +810,81 @@ def test_download_by_id_runs_the_whole_flow_offline(engine, stored, tmp_path):
     assert download_by_id(engine, [stored["version_id"]], root, client=client) == ()
 
 
+def test_a_plan_by_id_leaves_out_what_is_already_done(engine, stored, tmp_path):
+    """`skip_done` means the same by id as by query"""
+    with Session(engine) as session:
+        (first, _) = plan_downloads_by_id(session, [stored["version_id"]], tmp_path)
+        first.request.dest.parent.mkdir(parents=True, exist_ok=True)
+        first.request.dest.write_bytes(b"x" * 100)
+        session.add(
+            Download(
+                file_id=first.file_id,
+                status=DownloadStatus.DONE,
+                path=str(first.request.dest),
+                size_bytes=100,
+            )
+        )
+        session.commit()
+
+        plan = plan_downloads_by_id(session, [stored["version_id"]], tmp_path)
+        everything = plan_downloads_by_id(
+            session, [stored["version_id"]], tmp_path, skip_done=False
+        )
+
+    assert [item.request.dest.name for item in plan] == ["tas_b.nc"]
+    assert [(item.request.dest.name, item.already_here) for item in everything] == [
+        ("tas_a.nc", True),
+        ("tas_b.nc", False),
+    ]
+
+
+def test_download_by_id_refuses_an_unknown_version_before_queueing_anything(
+    engine, stored, tmp_path
+):
+    """One bad id stops the run before it starts, rather than part way through"""
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500)))
+
+    with pytest.raises(UnknownDatasetVersionError, match="999"):
+        download_by_id(engine, [stored["version_id"], 999], tmp_path, client=client)
+
+    with Session(engine) as session:
+        assert session.exec(select(Download)).all() == []
+
+
+def test_download_by_query_passes_the_version_filter_on(engine, stored, tmp_path):
+    """The engine-taking query entry point chooses versions as the plan does"""
+    with Session(engine) as session:
+        newer_id = add_newer_version(session, retracted=True)
+        new_file = session.exec(
+            select(File).where(File.dataset_version_id == newer_id)
+        ).one()
+        node = session.exec(select(DataNode)).one()
+        session.add(
+            DataAccess(
+                dataset_version_id=newer_id,
+                file_id=new_file.id,
+                data_node_id=node.id,
+                service=AccessService.HTTPS,
+                container_format=ContainerFormat.NETCDF,
+                url="https://esgf.example.org/tas_new.nc",
+                raw_json="{}",
+            )
+        )
+        session.commit()
+
+    def handler(request):
+        return httpx.Response(200, content=b"n" * 300)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    results = download_by_query(
+        engine, QUERY, tmp_path, versions=VersionFilter.ANY, client=client
+    )
+
+    assert [result.request.dest.name for result in results] == ["tas_new.nc"]
+    assert all(result.succeeded for result in results)
+
+
 def test_download_runs_the_whole_flow_offline(engine, stored, tmp_path):
     """
     Plan, queue, fetch, record -- through the real `download` entry point

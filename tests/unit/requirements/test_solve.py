@@ -1365,6 +1365,25 @@ def test_download_inputs_are_every_satisfied_dataset_and_its_parents(dataset):
     assert result.download_inputs == (1, 3, 4, 2)
 
 
+def test_download_inputs_are_empty_when_nothing_is_satisfied(dataset):
+    # A lineage nobody has followed: the group is not an answer, so nothing in it is
+    # worth downloading yet, not even the child the leaf did find.
+    result = solve(traced(), InMemoryCatalogue(entries=(dataset(1),)))
+
+    assert not result.satisfied
+    assert result.download_inputs == ()
+
+
+def test_download_inputs_include_every_dataset_in_a_role(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(dataset(1, grid_label="gn"), dataset(2, grid_label="gr"))
+    )
+
+    result = solve(tas_requirement(cardinality=Cardinality.ALL), catalogue)
+
+    assert result.download_inputs == (1, 2)
+
+
 def test_a_parent_release_the_filter_refuses_says_so(dataset):
     child = dataset(1)
     control = dataset(2, experiment="piControl", retracted=True)
