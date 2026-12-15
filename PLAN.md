@@ -1597,7 +1597,7 @@ Done alongside step 17, as the PR before it: a pin is the filter half of the que
 - **Everything after `solve` already works on versions.** Since PR R3
   ([#79](https://github.com/esmporium/esmporium/pull/79)) a catalogue entry *is* one
   version, and since PR E ([#88](https://github.com/esmporium/esmporium/pull/88))
-  `SolveResult.download_inputs` hands the versions a solve chose to `download_by_id`,
+  `SolveResult.download_by_id_inputs` hands the versions a solve chose to `download_by_id`,
   as `enrich_by_id` takes them. If `solve` picks v20191112, enrich and download follow
   with nothing new.
 
@@ -1652,7 +1652,7 @@ What follows from that:
   is how a user says they want it anyway.
 - **The `by_query` helpers are left alone** (`enrich_by_query`, `plan_downloads_by_query`,
   `download_by_query`). They take a facet query, not a requirement; a requirement's
-  pinned version reaches enrich and download through `download_inputs` and the
+  pinned version reaches enrich and download through `download_by_id_inputs` and the
   `by_id` functions already.
 - **Every stored `requirement_hash` changes**, because `Leaf` gains a field. Accepted.
 
@@ -1760,7 +1760,7 @@ need, so start downloading at scale: monthly CMIP7, and probably monthly CMIP6.
   already holds is downloaded again; that is accepted while monthly data is cheap, and
   if it turns out not to be, that is the case for doing step 22 first.
 - **Driven by requirements**: search, solve, then `enrich_by_id` and `download_by_id`
-  on `SolveResult.download_inputs`. This is the first run of the whole loop at scale,
+  on `SolveResult.download_by_id_inputs`. This is the first run of the whole loop at scale,
   so expect it to turn up the next round of loose ends -- how often ESGF's published
   sizes and checksums disagree with the files (the `SIZE_MISMATCH` loose end below)
   being the first we know of.
