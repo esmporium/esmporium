@@ -155,7 +155,7 @@ the constraint at once.
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_by_id`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
-| **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
+| [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id`, beside a new `enrich_by_query`; `SolveResult.download_inputs`, the versions a solve chose, parents included | 7, 21, 12c | done — **this finished 12c** |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -211,7 +211,7 @@ summarising it, data access routes, downloads with node health and ranking, ance
 and `Ancestors` in requirements all work -- and the watched searches and the nightly
 downloads off them run in `CMIP-Output-Tracking`, which is steps 5 and 9.
 
-**Phase 3 is the requirement language, and step 12c is the work in hand.** Its three
+**Phase 3 is the requirement language, and step 12c is done.** Its three
 design notes and its pure half are built, and all three of its corrective PRs have
 landed: R1 gave the values their units, R2 made `Covers` map through both ends of a
 branch point, and R3 made a catalogue entry one version, chosen once. The readers (C1)
@@ -222,7 +222,7 @@ source into a range with its source and assumption named, and so has the storage
 fills them. D, the catalogue reading them and the integration tests that finished 12b,
 has landed: a `Covers` requirement now goes from search to an answer against live ESGF.
 So has parallel enrichment (P), which also reads the time bounds D's live run could
-not. `download_by_id` (E) is what is left of 12c. Steps 13, 14, 15 and 18 are ready
+not, and so has downloading by id (E), which finished 12c. Steps 13, 14, 15 and 18 are ready
 whenever we want them; 16 is waiting on 15. **Phase 4 has not started**, and step 17 (data loading)
 wants a design pass of its own before it is picked up.
 
@@ -771,7 +771,9 @@ tells you how many files first, and `download_summary` tells you what is outstan
 ([#64](https://github.com/esmporium/esmporium/pull/64)) closed it.)
 
 One convenience this will want: **`download_by_id`**, which is
-[step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR E**.
+[step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR E**
+([#88](https://github.com/esmporium/esmporium/pull/88), done): solve, then
+`download_by_id(engine, result.download_inputs, root)`.
 `plan_downloads_by_query` takes the same query object a search takes, and a facet query cannot
 name a list -- `facet_filters` refuses anything outside `DATASET_FACET_COLUMNS`, and a
 facet query is a cross-product, so asking for two specific datasets returns four. An
@@ -1118,7 +1120,10 @@ a catalogue wrapper, so it is recorded once instead of re-applied every run.
 
 ## 12c. Enrichment: the time information ESGF does not publish
 
-*New step, and the one in progress.* Step 12b cannot be finished without a source of
+DONE: R1 to E landed across #77 to #88; the last was PR E
+([#88](https://github.com/esmporium/esmporium/pull/88)), downloading by id.
+
+*New step.* Step 12b cannot be finished without a source of
 start and end times, and step 12a left that open. This step is that source, and it is a
 new pipeline step rather than a piece of either neighbour:
 
@@ -1433,9 +1438,9 @@ this step grew fifteen of them is that the goal is one and the work is not.
 
 Ordering, stated once: R1 before R2, because `Covers` uses R1's types; both have
 landed, and so has R3, which C3 is keyed on. C1 before C2 before C4; C1 to C4 have
-landed, and so have D and P. **P came
+landed, and so have D, P and E. **P came
 after D**, so that it changed how retrievals are run rather than what they return. **E
-is independent** and can land any time.
+was independent**, and landed last.
 
 ### What changed since this step was first written
 
