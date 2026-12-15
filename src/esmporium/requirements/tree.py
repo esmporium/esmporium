@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from typing import Annotated, Literal, TypeVar, Union, cast
 
@@ -202,7 +202,9 @@ class DuplicateRoleError(ValueError):
             f"Roles {readable_list(self.roles)} are used more than once. "
             "A role names one dataset, so a repeat leaves no way to say which "
             "dataset is meant. "
-            "Give the leaves distinct roles, with `leaf(query=..., role=...)`."
+            "Give the leaves distinct roles, with `leaf(query=..., role=...)`. "
+            "A role may only repeat across the alternatives of an `any_of`, "
+            "because only one of those is ever used."
         )
 
 
@@ -805,7 +807,212 @@ class AllOf(BaseModel):
         )
 
 
-Node = Annotated[Union[Leaf, AllOf], Field(discriminator="kind")]
+class AnyOf(BaseModel):
+    """
+    Alternatives, in order of preference: the first child which is satisfied is used
+
+    Build one with [any_of][(m).any_of].
+
+    Only an alternative which is *unsatisfied* is passed over. One which is ambiguous,
+    or which we could not answer for yet, stops the search there and is reported, so
+    a question we have not answered is never read as "no" and quietly replaced by the
+    next alternative.
+
+    The alternatives may fill the same roles, because only one of them is ever used.
+    """
+
+    model_config = NODE_MODEL_CONFIG
+
+    kind: Literal["any_of"] = "any_of"
+
+    children: tuple[Node, ...] = Field(min_length=2)
+    """
+    The alternatives, most preferred first
+
+    At least two, because an alternative to nothing is just the node itself, and no
+    two the same, because the second of those could never be used.
+    """
+
+    @model_validator(mode="after")
+    def _alternatives_differ(self) -> AnyOf:
+        check_alternatives_differ(self.children)
+
+        return self
+
+    def where(self, query: QueryProtocol) -> AnyOf:
+        """
+        Add a query's facets to every leaf below this node, in every alternative
+
+        Parameters
+        ----------
+        query
+            Query whose facets to add, in any style
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingFacetsError
+            A leaf already sets one of these facets to a different value
+
+        ClashingFacetsError
+            A leaf already sets one of these facets to the same value, but in a
+            different home
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.where(query))
+
+    def with_lineage(self, lineage: Relation) -> AnyOf:
+        """
+        Set how every leaf below this node, in every alternative, finds its relations
+
+        A lineage is part of a leaf, so an alternative whose chain cannot be followed
+        to the end is an alternative which is not satisfied, and the next is tried.
+
+        Parameters
+        ----------
+        lineage
+            The relation to use
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingLineageError
+            A leaf below this node already has a different lineage
+
+        ValueError
+            `lineage`'s role is the role of a leaf below this node
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
+
+    def with_constraints(self, *constraints: AnyConstraint) -> AnyOf:
+        """
+        Add judgements every leaf below this node, in every alternative, has to pass
+
+        An alternative whose leaf fails one is unsatisfied, so the next is tried.
+
+        Parameters
+        ----------
+        constraints
+            The judgements to add
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        NotAConstraintError
+            One of `constraints` cannot act as one
+        """
+        return apply_to_leaves(
+            self, lambda each_leaf: each_leaf.with_constraints(*constraints)
+        )
+
+
+class OptionalNode(BaseModel):
+    """
+    Used if it is satisfied, absent otherwise
+
+    Build one with [optional][(m).optional]. Named `OptionalNode` rather than
+    `Optional` so that it cannot be confused with `typing.Optional`.
+
+    Only an *unsatisfied* child is treated as absent. One which is ambiguous, or
+    which we could not answer for yet, is passed on as it is: "we have not looked yet"
+    is not "it is not there".
+    """
+
+    model_config = NODE_MODEL_CONFIG
+
+    kind: Literal["optional"] = "optional"
+
+    child: Node
+    """What to use if it is there"""
+
+    def where(self, query: QueryProtocol) -> OptionalNode:
+        """
+        Add a query's facets to every leaf below this node
+
+        Parameters
+        ----------
+        query
+            Query whose facets to add, in any style
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingFacetsError
+            A leaf already sets one of these facets to a different value
+
+        ClashingFacetsError
+            A leaf already sets one of these facets to the same value, but in a
+            different home
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.where(query))
+
+    def with_lineage(self, lineage: Relation) -> OptionalNode:
+        """
+        Set how every leaf below this node finds its related datasets
+
+        Parameters
+        ----------
+        lineage
+            The relation to use
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingLineageError
+            A leaf below this node already has a different lineage
+
+        ValueError
+            `lineage`'s role is the role of a leaf below this node
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
+
+    def with_constraints(self, *constraints: AnyConstraint) -> OptionalNode:
+        """
+        Add judgements every leaf below this node has to pass
+
+        A leaf which fails one is unsatisfied, so the optional part is absent rather
+        than the group failing.
+
+        Parameters
+        ----------
+        constraints
+            The judgements to add
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        NotAConstraintError
+            One of `constraints` cannot act as one
+        """
+        return apply_to_leaves(
+            self, lambda each_leaf: each_leaf.with_constraints(*constraints)
+        )
+
+
+Node = Annotated[Union[Leaf, AllOf, AnyOf, OptionalNode], Field(discriminator="kind")]
 """
 Any node of a requirement tree
 
@@ -817,10 +1024,10 @@ specific, and is what lets a stored requirement load back into the right node cl
 LeafUpdate = Callable[[Leaf], Leaf]
 """An update applied to every leaf below a node"""
 
-NodeT = TypeVar("NodeT", bound=Union[Leaf, AllOf])
+NodeT = TypeVar("NodeT", bound=Union[Leaf, AllOf, AnyOf, OptionalNode])
 """Any node type, kept as itself by the helpers which update leaves"""
 
-NODE_TYPES: tuple[type, ...] = (Leaf, AllOf)
+NODE_TYPES: tuple[type, ...] = (Leaf, AllOf, AnyOf, OptionalNode)
 """
 The concrete node types, i.e. the members of [Node][(m).Node]
 
@@ -1045,6 +1252,7 @@ class Requirement(BaseModel):
 
     @model_validator(mode="after")
     def _check_tree(self) -> Requirement:
+        check_root_is_not_optional(self.tree)
         check_roles_are_distinct(self.tree)
         check_where_agrees_with_leaves(self.tree, self.where)
         check_lineages_do_not_start_at_their_target(self.tree, self.where)
@@ -1215,10 +1423,21 @@ def apply_to_leaves(node: NodeT, update: LeafUpdate) -> NodeT:
     if isinstance(node, Leaf):
         return cast(NodeT, update(node))
 
-    if isinstance(node, AllOf):
+    if isinstance(node, (AllOf, AnyOf)):
         children = tuple(apply_to_leaves(child, update) for child in node.children)
 
+        # Checked again here because `model_copy` runs no validators, and an update
+        # can make two alternatives the same: `.where()` adding to one leaf the facet
+        # which was all that told it from another.
+        if isinstance(node, AnyOf):
+            check_alternatives_differ(children)
+
         return cast(NodeT, node.model_copy(update={"children": children}))
+
+    if isinstance(node, OptionalNode):
+        child = apply_to_leaves(node.child, update)
+
+        return cast(NodeT, node.model_copy(update={"child": child}))
 
     raise NotANodeError(node)
 
@@ -1252,16 +1471,24 @@ def walk_leaves(node: Node, role_prefix: str = "") -> Iterator[tuple[str, Leaf]]
     """
     if isinstance(node, Leaf):
         yield role_prefix, node
-    elif isinstance(node, AllOf):
+    elif isinstance(node, (AllOf, AnyOf)):
+        # Every alternative, not only the one a solve ends up using: which that is
+        # depends on the data, so everything which plans or checks has to see them all.
         for child in node.children:
             yield from walk_leaves(child, role_prefix)
+    elif isinstance(node, OptionalNode):
+        yield from walk_leaves(node.child, role_prefix)
     else:
         raise NotANodeError(node)
 
 
 def role_paths(node: Node) -> frozenset[str]:
     """
-    Get the role paths a node fills
+    Get the role paths a node may fill
+
+    "May", because an `any_of` fills the roles of one alternative only and an
+    `optional` part may be absent, so a solved group can fill fewer than these. It
+    never fills a path which is not here.
 
     Parameters
     ----------
@@ -1293,6 +1520,14 @@ def role_paths(node: Node) -> frozenset[str]:
 
     if isinstance(node, AllOf):
         return distinct_role_paths(node.children)
+
+    if isinstance(node, AnyOf):
+        # Not checked for repeats between the children: only one alternative is ever
+        # used, so two of them filling the same role never puts two datasets in it.
+        return frozenset().union(*(role_paths(child) for child in node.children))
+
+    if isinstance(node, OptionalNode):
+        return role_paths(node.child)
 
     raise NotANodeError(node)
 
@@ -1362,6 +1597,61 @@ def check_roles_are_distinct(node: Node) -> None:
         `node` is not a node
     """
     role_paths(node)
+
+
+def check_alternatives_differ(alternatives: Sequence[Node]) -> None:
+    """
+    Check that no two alternatives of an `any_of` are the same
+
+    Parameters
+    ----------
+    alternatives
+        The alternatives, in order
+
+    Raises
+    ------
+    ValueError
+        Two of them are the same, so the later one could never be used: whenever it
+        would be satisfied, the earlier one already was
+    """
+    for later, alternative in enumerate(alternatives):
+        if alternative in alternatives[:later]:
+            earlier = alternatives.index(alternative)
+            msg = (
+                f"Alternatives {earlier + 1} and {later + 1} of an `any_of` are the "
+                f"same, so alternative {later + 1} could never be used. Remove it, or "
+                "say how it differs, e.g. with `.where()` on one of them."
+            )
+            raise ValueError(msg)
+
+
+def check_root_is_not_optional(tree: Node) -> None:
+    """
+    Check that a requirement's whole tree is not optional
+
+    An optional root would be satisfied by finding nothing at all, which is a group
+    with no datasets in it rather than an answer.
+
+    Parameters
+    ----------
+    tree
+        The requirement's tree
+
+    Raises
+    ------
+    ValueError
+        `tree` is an `optional`
+    """
+    if not isinstance(tree, OptionalNode):
+        return
+
+    msg = (
+        "The whole tree of a requirement cannot be optional: every group would be "
+        "satisfied, with no datasets in it, whenever the optional part is missing. "
+        "Make the part the analysis cannot do without required, and put `optional` "
+        "around the rest."
+    )
+    raise ValueError(msg)
 
 
 def check_lineage_role_differs(role: str, lineage: Relation) -> None:
@@ -1656,6 +1946,66 @@ def all_of(*nodes: Node) -> AllOf:
     return AllOf(children=nodes)
 
 
+def any_of(*nodes: Node) -> AnyOf:
+    """
+    Require one of the given nodes: the first, or failing that the next, and so on
+
+    Parameters
+    ----------
+    *nodes
+        The alternatives, most preferred first. At least two.
+
+    Returns
+    -------
+    :
+        Node
+
+    Raises
+    ------
+    NotANodeError
+        Something which is not a node was given
+
+    ValueError
+        Two of the alternatives are the same
+    """
+    for node in nodes:
+        if not isinstance(node, NODE_TYPES):
+            raise NotANodeError(node)
+
+    # No check for repeated roles: they may repeat between alternatives, and each
+    # alternative refused its own repeats when it was built.
+    # As with `all_of`, checked here so the error arrives as itself rather than wrapped
+    # in a `ValidationError` by the model validator which backs it up.
+    check_alternatives_differ(nodes)
+
+    return AnyOf(children=nodes)
+
+
+def optional(node: Node) -> OptionalNode:
+    """
+    Use a node if it is satisfied, and leave it out otherwise
+
+    Parameters
+    ----------
+    node
+        The node
+
+    Returns
+    -------
+    :
+        Node
+
+    Raises
+    ------
+    NotANodeError
+        `node` is not a node
+    """
+    if not isinstance(node, NODE_TYPES):
+        raise NotANodeError(node)
+
+    return OptionalNode(child=node)
+
+
 def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     name: str,
     tree: Node,
@@ -1836,6 +2186,7 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     # As with `all_of`, checked here so the errors arrive as themselves rather than
     # wrapped in a `ValidationError` by the model validator which backs them up.
     # Same order as that validator, so the two agree on which complaint comes first.
+    check_root_is_not_optional(tree)
     check_roles_are_distinct(tree)
     check_where_agrees_with_leaves(tree, canonical_where)
     check_grouping_facets_are_modelled(group_by, () if prefer is None else prefer)
@@ -1856,5 +2207,5 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     )
 
 
-for _model in (Leaf, AllOf, Requirement):
+for _model in (Leaf, AllOf, AnyOf, OptionalNode, Requirement):
     _model.model_rebuild()

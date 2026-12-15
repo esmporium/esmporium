@@ -21,6 +21,7 @@ from esmporium.requirements import (
     RESERVED_ROLES,
     AllOf,
     Ancestors,
+    AnyOf,
     Cardinality,
     ConflictingFacetsError,
     ConflictingLineageError,
@@ -29,9 +30,12 @@ from esmporium.requirements import (
     EmptyUntilError,
     Leaf,
     NotANodeError,
+    OptionalNode,
     Requirement,
     all_of,
+    any_of,
     leaf,
+    optional,
     requirement,
     set_facets,
 )
@@ -198,7 +202,8 @@ def test_all_of_needs_nodes_not_facet_values():
     with pytest.raises(
         NotANodeError,
         match=re.escape(
-            "Expected a node, i.e. one of 'Leaf' and 'AllOf', got str: 'tas'. "
+            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf' and 'OptionalNode', "
+            "got str: 'tas'. "
             "A leaf takes a query, everything else takes nodes."
         ),
     ) as excinfo:
@@ -268,11 +273,159 @@ def test_the_walkers_refuse_a_non_node(walker):
     with pytest.raises(
         NotANodeError,
         match=re.escape(
-            "Expected a node, i.e. one of 'Leaf' and 'AllOf', got str: 'tas'. "
+            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf' and 'OptionalNode', "
+            "got str: 'tas'. "
             "A leaf takes a query, everything else takes nodes."
         ),
     ):
         walker("tas")
+
+
+# ------------------------------------------------------------- any_of and optional
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda: any_of("tas", a_leaf()), id="any_of"),
+        pytest.param(lambda: optional("tas"), id="optional"),
+    ],
+)
+def test_any_of_and_optional_need_nodes_not_facet_values(build):
+    with pytest.raises(NotANodeError, match="got str: 'tas'"):
+        build()
+
+
+def test_any_of_needs_at_least_two_alternatives():
+    # An alternative to nothing is the node itself, so one is refused rather than
+    # quietly meaning the same thing.
+    with pytest.raises(
+        ValidationError,
+        match=(
+            r"children\s*\n\s*"
+            r"Tuple should have at least 2 items after validation, not 1"
+        ),
+    ):
+        any_of(a_leaf())
+
+
+def test_duplicate_roles_allowed_across_alternatives():
+    # Only one alternative is ever used, so two of them filling one role never put two
+    # datasets in it. This is how "daily, or else monthly" is written.
+    tree = any_of(a_leaf(reporting_interval="day"), a_leaf(reporting_interval="mon"))
+
+    assert role_paths(tree) == {"field"}
+
+
+def test_an_alternative_cannot_share_a_role_with_what_is_beside_the_any_of():
+    # The `any_of` is used, whichever alternative wins, so its roles sit beside the
+    # leaf next to it.
+    with pytest.raises(DuplicateRoleError):
+        all_of(a_leaf(), any_of(a_leaf(), a_leaf(role="other")))
+
+
+def test_role_paths_are_every_path_which_may_be_filled():
+    tree = all_of(
+        a_leaf(role="tas"),
+        any_of(a_leaf(role="rtmt"), all_of(a_leaf(role="rlut"), a_leaf(role="rsdt"))),
+        optional(a_leaf(role="clt")),
+    )
+
+    assert role_paths(tree) == {"tas", "rtmt", "rlut", "rsdt", "clt"}
+
+
+def test_where_and_lineage_reach_every_alternative_and_optional_part():
+    tree = (
+        all_of(
+            any_of(a_leaf(role="one"), a_leaf(role="two")),
+            optional(a_leaf(role="three")),
+        )
+        .where(Query(experiment="historical"))
+        .with_lineage(TO_CONTROL)
+    )
+
+    leaves = [each for _, each in walk_leaves(tree)]
+    assert [each.role for each in leaves] == ["one", "two", "three"]
+    assert all(each.query.experiment == ("historical",) for each in leaves)
+    assert all(each.lineage == TO_CONTROL for each in leaves)
+    assert isinstance(tree.children[0], AnyOf)
+    assert isinstance(tree.children[1], OptionalNode)
+
+
+def test_identical_alternatives_are_refused():
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "Alternatives 1 and 2 of an `any_of` are the same, so alternative 2 could "
+            "never be used."
+        ),
+    ):
+        any_of(a_leaf(), a_leaf())
+
+
+def test_alternatives_made_identical_by_where_are_refused():
+    # The only thing telling them apart was a facet the second did not set, and
+    # `.where()` sets it to the same value.
+    alternatives = any_of(a_leaf(reporting_interval="day"), a_leaf())
+
+    with pytest.raises(ValueError, match="could never be used"):
+        alternatives.where(Query(reporting_interval="day"))
+
+
+def test_constraints_reach_every_alternative_and_optional_part():
+    check = LongEnough()
+    tree = all_of(
+        any_of(a_leaf(role="one"), a_leaf(role="two")),
+        optional(a_leaf(role="three")),
+    ).with_constraints(check)
+
+    assert all(each.constraints == (check,) for _, each in walk_leaves(tree))
+
+
+def test_a_stored_requirement_with_identical_alternatives_is_refused_on_loading():
+    # The factory refuses it, so this is the model validator behind it: the guard for
+    # a requirement which was stored, or built without the factory.
+    stored = requirement(
+        name="stored",
+        tree=any_of(a_leaf(reporting_interval="day"), a_leaf()),
+        group_by=("model",),
+    ).model_dump(mode="json")
+    stored["tree"]["children"][1] = stored["tree"]["children"][0]
+
+    with pytest.raises(ValidationError, match="could never be used"):
+        Requirement.model_validate(stored)
+
+
+def test_a_stored_requirement_with_an_optional_root_is_refused_on_loading():
+    stored = requirement(name="stored", tree=a_leaf(), group_by=("model",)).model_dump(
+        mode="json"
+    )
+    stored["tree"] = {"kind": "optional", "child": stored["tree"]}
+
+    with pytest.raises(ValidationError, match="cannot be optional"):
+        Requirement.model_validate(stored)
+
+
+def test_an_optional_root_is_refused():
+    with pytest.raises(ValueError, match="cannot be optional"):
+        requirement(name="nothing", tree=optional(a_leaf()), group_by=("model",))
+
+
+def test_any_of_and_optional_survive_being_stored():
+    stored = requirement(
+        name="stored",
+        tree=all_of(
+            a_leaf(role="tas"),
+            any_of(a_leaf(role="one"), a_leaf(role="two")),
+            optional(a_leaf(role="clt")),
+        ),
+        group_by=("model",),
+    )
+
+    loaded = Requirement.model_validate_json(stored.model_dump_json())
+
+    assert loaded == stored
+    assert loaded.requirement_hash() == stored.requirement_hash()
 
 
 # ------------------------------------------------------------------------- .where()

@@ -539,10 +539,9 @@ class CatalogueEntry:
 #
 # What this cannot do is span the two. `matches_facets` is an `and` across facet names,
 # so naming one facet under both spellings matches nothing: no single document carries
-# both. An analysis which needs both has to solve once per spelling. The thing which
-# would lift that is an `any_of` node -- an "or" over leaves -- which
-# [Node][esmporium.requirements.Node] does not have (it is `Leaf | AllOf`), so this is
-# a limit of the tree rather than of `other_terms`.
+# both. An analysis which needs both writes one leaf per spelling, under the same
+# role, inside an [any_of][esmporium.requirements.any_of]: an "or" over leaves rather
+# than over the values of one facet.
 #
 # For anything longer-lived than a one-off, declare the facet on a query class of
 # your own instead: annotate it `QueryFacet(None)` the way CMIP5's `product` is,

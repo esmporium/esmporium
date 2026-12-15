@@ -17,9 +17,13 @@ from esmporium.query import Query
 from esmporium.requirements import (
     Ancestors,
     Covers,
+    Leaf,
+    Node,
     Requirement,
     all_of,
+    any_of,
     leaf,
+    optional,
     requirement,
 )
 
@@ -49,6 +53,19 @@ emissions-driven, and an analysis which wants the control wants whichever there 
 
 SCENARIOS = ("ssp126", "ssp245", "ssp370", "ssp585")
 """The core scenarios, which an analysis repeats over rather than needs together"""
+
+ZEC_1PCT_BRANCH = (
+    "esm-1pct-brch-750PgC",
+    "esm-1pct-brch-1000PgC",
+    "esm-1pct-brch-2000PgC",
+)
+"""The zero-emissions branches from 1pctCO2, one per cumulative emission"""
+
+ZEC_BELL = ("esm-bell-750PgC", "esm-bell-1000PgC", "esm-bell-2000PgC")
+"""The bell-shaped emissions pathways, one per cumulative emission"""
+
+ABRUPT = ("abrupt-4xCO2", "abrupt4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
+"""The abrupt CO2 experiments, both spellings of abrupt-4xCO2 included"""
 
 PATTERN_SCALING_FIELDS = (
     "tas",
@@ -107,6 +124,17 @@ MONTHLY = Query(reporting_interval="mon")
 
 FAN_OUT_OVER_EXPERIMENT = ("model", "variant_label", "experiment")
 """Grouping for an analysis which is repeated for each experiment"""
+
+
+def one_variable(variable: str) -> Leaf:
+    """
+    Get a leaf for one variable, in the role named after it
+
+    For the analyses which need many variables together, where the variable's own name
+    is the clearest name for its role.
+    """
+    return leaf(Query(variable=variable), variable)
+
 
 # -------------------------------------------------------------------- the use cases
 
@@ -274,15 +302,153 @@ it: each of the three is traced back to its own control, giving `control.tasmax`
 `control.tasmin` and `control.pr`, rather than the three sharing one.
 """
 
+
+def zec_with_optional_carbon(experiments: str | tuple[str, ...]) -> Node:
+    """
+    Get warming, and the carbon fluxes if they are there, each back to its control
+
+    The fluxes are optional *together*: an emissions budget needs both the ocean and
+    the land flux, so one without the other is no use. Each dataset's control has to
+    cover it, and fluxes whose control does not are left out rather than failing the
+    group.
+    """
+    return (
+        all_of(
+            leaf(Query(variable="tas"), "tas"),
+            optional(
+                all_of(
+                    leaf(Query(variable="fgco2"), "fgco2"),
+                    leaf(Query(variable="nbp"), "nbp"),
+                )
+            ),
+        )
+        .where(Query(experiment=experiments))
+        .with_lineage(TO_CONTROL)
+        .with_constraints(CONTROL_COVERS)
+    )
+
+
+ZEC_1PCT = requirement(
+    name="zec-1pct",
+    tree=zec_with_optional_carbon(ZEC_1PCT_BRANCH),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+Zero emissions commitment, from each zero-emissions branch of 1pctCO2
+
+The branches come off 1pctCO2, so the lineage passes through it on its way back to
+the control.
+"""
+
+ZEC_BELL_REQ = requirement(
+    name="zec-bell",
+    tree=zec_with_optional_carbon(ZEC_BELL),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""Zero emissions commitment, from each of the bell-shaped emissions pathways"""
+
+FLAT10_CDR = requirement(
+    name="flat10-cdr",
+    tree=zec_with_optional_carbon("esm-flat10-cdr"),
+    where=MONTHLY,
+    group_by=("model", "variant_label"),
+)
+"""The response to carbon dioxide removal, from esm-flat10-cdr"""
+
+GCMAGICC_VARIABLES = all_of(
+    one_variable("hurs"),
+    one_variable("huss"),
+    one_variable("pr"),
+    one_variable("psl"),
+    one_variable("rsds"),
+    any_of(
+        all_of(one_variable("rlut"), one_variable("rsdt"), one_variable("rsut")),
+        one_variable("rtmt"),
+    ),
+    any_of(
+        one_variable("sfcWind"),
+        all_of(one_variable("uas"), one_variable("vas")),
+    ),
+    one_variable("tas"),
+    one_variable("tasmax"),
+    one_variable("tasmin"),
+    one_variable("ts"),
+    optional(one_variable("clt")),
+    optional(one_variable("evspsbl")),
+    optional(one_variable("mrso")),
+)
+"""
+What GCMAGICC is calibrated on
+
+Two of the needs have alternatives: top-of-atmosphere radiation from its three
+components or from the net, and wind speed directly or from its two components.
+"""
+
+GCMAGICC_EXPERIMENTS = (
+    "historical",
+    "esm-hist",
+    *SCENARIOS,
+    *ABRUPT,
+    "1pctCO2",
+    "piControl",
+)
+"""The experiments GCMAGICC is calibrated against, each one on its own"""
+
+GCMAGICC = requirement(
+    name="gcmagicc",
+    tree=any_of(
+        GCMAGICC_VARIABLES.where(Query(reporting_interval="day")),
+        GCMAGICC_VARIABLES.where(Query(reporting_interval="mon")),
+    ).where(Query(experiment=GCMAGICC_EXPERIMENTS)),
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+Calibrating the GCMAGICC emulator, on daily data if there is any and monthly otherwise
+
+The `any_of` is at the top rather than around each variable, so that every variable
+comes at the same frequency: a group gets all of them daily, or all of them monthly.
+Which one is decided group by group, so one model can be calibrated on daily data and
+the next on monthly.
+"""
+
+AMOC = requirement(
+    name="amoc",
+    tree=(
+        any_of(
+            leaf(Query(variable="msftmz"), "amoc"),
+            leaf(Query(variable="msftyz"), "amoc"),
+        )
+        .where(Query(experiment=SCENARIOS))
+        .with_lineage(TO_CONTROL)
+    ),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+The Atlantic meridional overturning circulation in each scenario, against the control
+
+Models publish the overturning stream function as `msftmz` or `msftyz`. Either will
+do, so both alternatives fill the one role `amoc`, with `msftmz` preferred. An `any_of`
+rather than both variables in one leaf, so that a dataset whose control cannot be
+found is passed over for the other.
+"""
+
 USE_CASES: dict[str, Requirement] = {
     "01-tcr": TCR,
     "03-tcre-flat10": TCRE_FLAT10,
     "04-tcre-1pct": TCRE_1PCT,
     "05-zec-flat10": ZEC_FLAT10,
+    "06-zec-1pct": ZEC_1PCT,
+    "07-zec-bell": ZEC_BELL_REQ,
+    "08-flat10-cdr": FLAT10_CDR,
     "11-tas-scenario-anomalies": TAS_SCENARIO_ANOMALIES,
+    "12-gcmagicc": GCMAGICC,
     "14-pattern-effect": PATTERN_EFFECT,
     "15-pattern-scaling": PATTERN_SCALING,
     "17-etccdi": ETCCDI,
+    "18-amoc": AMOC,
 }
 """
 The use cases the tree can express, by their number in the requirements plan

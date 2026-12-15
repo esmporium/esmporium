@@ -8,9 +8,12 @@ import pytest
 
 from esmporium.query import Query, QueryCMIP6, to_canonical
 from esmporium.requirements import (
+    Ancestors,
     ConflictingFacetsError,
     all_of,
+    any_of,
     leaf,
+    optional,
     requirement,
     set_facets,
     walk_leaves,
@@ -180,3 +183,70 @@ def test_the_plan_is_project_agnostic():
     (only,) = to_search_plan(req).leaves
 
     assert only.query.project == ()
+
+
+def test_gcmagicc_includes_every_alternative_and_optional():
+    # Which alternative a group will use, and whether an optional part is there,
+    # depends on what exists, which is not known until it has been searched for. So
+    # everything is searched for: GCMAGICC's shape, cut down to one of each node.
+    variables = all_of(
+        leaf(Query(variable="tas"), "tas"),
+        any_of(
+            leaf(Query(variable="rtmt"), "rtmt"),
+            leaf(Query(variable="rlut"), "rlut"),
+        ),
+        optional(leaf(Query(variable="clt"), "clt")),
+    )
+    req = a_requirement(
+        any_of(
+            variables.where(Query(reporting_interval="day")),
+            variables.where(Query(reporting_interval="mon")),
+        )
+    )
+
+    searched = {
+        (leaf_search.query.variable, leaf_search.query.reporting_interval)
+        for leaf_search in to_search_plan(req).leaves
+    }
+
+    assert searched == {
+        ((variable,), (interval,))
+        for variable in ("tas", "rtmt", "rlut", "clt")
+        for interval in ("day", "mon")
+    }
+
+
+def test_a_role_repeated_across_alternatives_asking_the_same_is_named_once():
+    shared = leaf(Query(variable="tas"), "tas")
+    req = a_requirement(
+        any_of(
+            all_of(shared, leaf(Query(variable="rtmt"), "rtmt")),
+            all_of(shared, leaf(Query(variable="rlut"), "rlut")),
+        )
+    )
+
+    plan = to_search_plan(req)
+
+    assert [leaf_search.roles for leaf_search in plan.leaves] == [
+        ("tas",),
+        ("rtmt",),
+        ("rlut",),
+    ]
+
+
+def test_a_lineage_inside_an_optional_part_is_planned():
+    to_control = Ancestors(until=Query(experiment="piControl"), role="control")
+    req = a_requirement(
+        all_of(
+            leaf(Query(variable="tas", experiment="historical"), "tas"),
+            optional(
+                leaf(
+                    Query(variable="nbp", experiment="historical"), "nbp"
+                ).with_lineage(to_control)
+            ),
+        )
+    )
+
+    plan = to_search_plan(req)
+
+    assert [query.experiment for query in plan.ancestry_until] == [("piControl",)]

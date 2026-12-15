@@ -36,7 +36,9 @@ def test_use_case(requirement, satisfying_catalogue):
     # answered.
     assert not result.couldnt_answer, result.explain()
 
-    # Every role is filled: a requirement can be satisfied as a whole and still
-    # have left a role out if the roles and the merged result disagree.
+    # No role is filled which the requirement does not name. Not every role it names
+    # is filled: an `any_of` fills one alternative's roles and an `optional` part may
+    # be absent, so `role_paths` is what *may* be filled.
     (group,) = result.satisfied.values()
-    assert set(group.roles) == set(role_paths(requirement.tree))
+    assert group.roles
+    assert set(group.roles) <= role_paths(requirement.tree)
