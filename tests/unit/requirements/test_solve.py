@@ -1338,6 +1338,33 @@ def test_find_parents_starts_from_where_the_chain_stopped(dataset):
     assert result.find_parents_inputs == (2,)
 
 
+def test_download_inputs_are_every_satisfied_dataset_and_its_parents(dataset):
+    # Two scenarios share one historical and one control, and a third has no parent
+    # recorded yet, so its group is not an answer and is left out.
+    ssp126 = dataset(1, experiment="ssp126")
+    ssp585 = dataset(2, experiment="ssp585")
+    historical = dataset(3)
+    control = dataset(4, experiment="piControl")
+    ssp245 = dataset(5, experiment="ssp245")
+    catalogue = InMemoryCatalogue(
+        entries=(ssp126, ssp585, historical, control, ssp245),
+        parents={1: 3, 2: 3, 3: 4, 4: None},
+    )
+
+    result = solve(
+        traced(
+            child=Query(variable="tas", experiment=("ssp126", "ssp585", "ssp245")),
+            group_by=(*GROUP_BY, "experiment"),
+        ),
+        catalogue,
+    )
+
+    assert len(result.satisfied) == 2
+    assert len(result.couldnt_answer) == 1
+    # In group order, the shared parents once each.
+    assert result.download_inputs == (1, 3, 4, 2)
+
+
 def test_a_parent_release_the_filter_refuses_says_so(dataset):
     child = dataset(1)
     control = dataset(2, experiment="piControl", retracted=True)

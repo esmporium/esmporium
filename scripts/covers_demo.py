@@ -3,7 +3,7 @@ A runnable example of the whole loop `Covers` needs, against live ESGF
 
 ```text
 search ─► solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-          solve ─► NEEDS_ENRICHMENT   ─► enrich_datasets(result.enrichment_inputs)
+          solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)
           solve ─► satisfied / unsatisfied
 ```
 
@@ -42,7 +42,7 @@ from esmporium.db import (
     build_parent_searcher_with_file_access,
     build_result_processor_with_file_access,
     configure_sqlite_for_concurrency,
-    enrich_datasets,
+    enrich_by_id,
     find_parents,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -214,9 +214,9 @@ def run_the_loop(engine, model: str) -> list[SolveResult]:
                 f"#{each.dataset_version_id} {each.missing.value}"
                 for each in result.enrichment_inputs
             )
-            heading(f"enrich_datasets({asked})")
+            heading(f"enrich_by_id({asked})")
             with Session(engine) as session:
-                report = enrich_datasets(session, result.enrichment_inputs)
+                report = enrich_by_id(session, result.enrichment_inputs)
             print(f"rows written: {dict(report.rows_written)}")
             for each in report.cannot_enrich:
                 print(f"  could not enrich: {each}")
@@ -289,11 +289,9 @@ def main() -> None:
             for each in result.enrichment_inputs
         }
     )
-    heading(f"enrich_datasets({ids}, sources={{VARIABLE_VALUES}})")
+    heading(f"enrich_by_id({ids}, sources={{VARIABLE_VALUES}})")
     with Session(engine) as session:
-        report = enrich_datasets(
-            session, ids, sources={InformationSource.VARIABLE_VALUES}
-        )
+        report = enrich_by_id(session, ids, sources={InformationSource.VARIABLE_VALUES})
     print(f"rows written: {dict(report.rows_written)}")
     for each in report.cannot_enrich:
         print(f"  could not enrich: {each}")

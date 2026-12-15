@@ -28,7 +28,7 @@ a filename reader per project and a function combining a version's files into on
 and a `Covers` which answers `NeedsEnrichment` or `MissingFeature` into
 `SolveResult.couldnt_answer`, handing back `SolveResult.enrichment_inputs`.
 
-Nothing records a time range yet, so `enrich_datasets(...)` does not exist.
+Nothing records a time range yet, so `enrich_by_id(...)` does not exist.
 
 ```text
    built (#71-#73)          fix what is built        store and enrich         Covers on a real DB
@@ -47,7 +47,7 @@ they are reused here for the revised set, and "What changed in review" maps old 
 |---|---|
 | 24 | **Six sources, each recorded as such**: `SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`, `VARIABLE_ATTRIBUTES`, `VARIABLE_VALUES`, `FIX`. What each gives, costs and can get wrong is [part two](enrichment-sources.md#the-short-version). |
 | 25 | **Readers: our own classic parser and `h5netcdf`, over one byte source** that is either HTTP ranges or a local file. No `netCDF4` extra. See [part two](enrichment-sources.md#what-reads-it). |
-| 26 | **Retrieve once, parse everything.** One pure `parse_*` function per source returns everything that source can say; a retrieval is handed to every parser that applies; `enrich_datasets` plans, retrieves and writes, and does not itself decide what is worth recording. Raw attributes are kept, as `DatasetRawDoc` keeps raw search records. |
+| 26 | **Retrieve once, parse everything.** One pure `parse_*` function per source returns everything that source can say; a retrieval is handed to every parser that applies; `enrich_by_id` plans, retrieves and writes, and does not itself decide what is worth recording. Raw attributes are kept, as `DatasetRawDoc` keeps raw search records. |
 | 27 | **Trust order, from most to least: `FIX`, `VARIABLE_VALUES`, then the published metadata (`SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`).** `VARIABLE_ATTRIBUTES` are not in that order because nothing else records what they record: they are authoritative unless fixed. |
 | 28 | **Which row answers depends on the question, and the source always travels with the answer**, so a message built on filenames can say so and say how to check it. See "Choosing which row answers". |
 | 29 | **Disagreements between sources are kept and surfaced, never overwritten.** When a more trusted row is written, it is compared with the less trusted rows for the same version, and a disagreement is recorded. The more trusted row answers. |
@@ -201,7 +201,7 @@ So:
   are updated to say this.
 - As built, beyond the above:
   `parent_of_dataset` is renamed `parent_of_version`, and `describing_version` and `version_filter` are deleted;
-  `plan_downloads` plans exactly the entries' versions and loses `latest_version_only`;
+  `plan_downloads_by_query` plans exactly the entries' versions and loses `latest_version_only`;
   `InMemoryCatalogue` applies the `VersionFilter` to each entry (`passes_version_filter`),
   without choosing one version per dataset;
   an entry's description in messages carries its version;
@@ -392,7 +392,7 @@ and `branch_time_in_child` that does not match the child's first bound.
 ## The enrich step (PRs C1 to C4)
 
 ```text
-enrich_datasets(session, inputs, *, sources=…, prefer_local=True, executors=…)
+enrich_by_id(session, inputs, *, sources=…, prefer_local=True, executors=…)
      │
      ├─ plan_enrichment            which versions, which files, which retrievals
      │      ├─ from_database          search records and filenames: no I/O
@@ -416,7 +416,7 @@ enrich_datasets(session, inputs, *, sources=…, prefer_local=True, executors=�
 ```
 
 - **`inputs` are version ids** (PR R3).
-  An `enrich_query(session, query, versions=…)` convenience calls `find` and passes the versions on;
+  An `enrich_by_query(session, query, versions=…)` convenience calls `find` and passes the versions on;
   that is the one place a `VersionFilter` meets enrichment.
 - **`sources`** says which sources may be used, defaulting to the cheap ones.
   This is also how a user double-checks: `sources={VARIABLE_VALUES}` for datasets whose answer looked wrong.
@@ -657,7 +657,7 @@ one alembic revision via `make migration MESSAGE="…"`, read by hand
 (autogenerate is a first draft and cannot see data migrations),
 and round-trip tests beside `tests/integration/db/test_headers_against_migrations.py`.
 
-### PR C4 — `enrich_datasets`, serial
+### PR C4 — `enrich_by_id`, serial
 
 Planning, retrieving (serially), parsing, recording, storing search records' time values,
 `sources`, `prefer_local`, and the check on branch-time fixes.
@@ -730,7 +730,7 @@ As built:
   `BytesNotHeldError`, and `fetch()`, which gets them within the budget. Measured live
   on 2026-12-14, ten CMIP6 `tas` files with their time bounds, 8 threads, 8 per data
   node: 70.7 s before, 21.7 s after, against 90.7 s one at a time.
-- **`executors: Mapping[ReadLocation, Executor]`** on `enrich_datasets`,
+- **`executors: Mapping[ReadLocation, Executor]`** on `enrich_by_id`,
   `read_first_headers` and `build_header_facts_provider`, replacing `max_workers`;
   `read_headers` takes one `executor`. Local copies are read through the `LOCAL`
   executor; their locations are looked up in the calling thread first.
@@ -738,7 +738,7 @@ As built:
   1 MiB, as before) and `TIME_BOUNDS_READ_BUDGET` (32 requests, 2 MiB). Not scaled by
   file size: the requests follow the depth of the time variable's chunk index, not
   the size of the file. ACCESS-CM2 `piControl` needs 11 and now reads.
-  `enrich_datasets` takes `header_budget` and `time_bounds_budget`, and a version a
+  `enrich_by_id` takes `header_budget` and `time_bounds_budget`, and a version a
   budget stopped is reported in `cannot_enrich` naming the argument to raise.
 - **`TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop**
   (`HeaderReadOutcome.stops_this_file`).
@@ -776,7 +776,7 @@ make checks
 
 Then end to end against a populated database:
 search a small CMIP6 requirement, solve a `Covers` requirement against it,
-hand `result.enrichment_inputs` to `enrich_datasets(session, …)` unmodified,
+hand `result.enrichment_inputs` to `enrich_by_id(session, …)` unmodified,
 and confirm that it writes a row for every version named,
 that a second `plan_enrichment` has nothing left to do,
 and that asking again with `sources={VARIABLE_VALUES}` adds rows without removing any.

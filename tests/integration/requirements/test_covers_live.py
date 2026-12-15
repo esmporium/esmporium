@@ -6,7 +6,7 @@ the parent search and the header reads all real.
 
 ```text
 search ─► solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-          solve ─► NEEDS_ENRICHMENT   ─► enrich_datasets(result.enrichment_inputs)
+          solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)
           solve ─► satisfied / unsatisfied
 ```
 
@@ -33,7 +33,7 @@ from esmporium.db import (
     build_header_facts_provider,
     build_parent_searcher_with_file_access,
     build_result_processor_with_file_access,
-    enrich_datasets,
+    enrich_by_id,
     find_parents,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -159,9 +159,7 @@ def run_the_loop(engine, client) -> list:
                 session.commit()
         elif result.enrichment_inputs:
             with Session(engine) as session:
-                report = enrich_datasets(
-                    session, result.enrichment_inputs, client=client
-                )
+                report = enrich_by_id(session, result.enrichment_inputs, client=client)
             if not any(report.rows_written.values()):
                 pytest.skip(
                     "enriching wrote nothing, so a data node did not answer: "
@@ -207,7 +205,7 @@ def test_reading_the_time_bounds_keeps_the_answer_live(searched, client):
     )
 
     with Session(searched) as session:
-        report = enrich_datasets(
+        report = enrich_by_id(
             session, ids, sources={InformationSource.VARIABLE_VALUES}, client=client
         )
         from_values = session.exec(

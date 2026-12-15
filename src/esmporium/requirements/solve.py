@@ -678,7 +678,7 @@ class SolveResult:
         ```python
         result = solve(requirement, catalogue)
         if result.enrichment_inputs:
-            enrich_datasets(result.enrichment_inputs)
+            enrich_by_id(result.enrichment_inputs)
             result = solve(requirement, catalogue)
         ```
         """
@@ -722,6 +722,39 @@ class SolveResult:
         found: dict[int, None] = {}
         for group in self.couldnt_answer.values():
             found.update(dict.fromkeys(group.find_parents_inputs))
+
+        return tuple(found)
+
+    @property
+    def download_inputs(self) -> tuple[int, ...]:
+        """
+        Get the versions to hand `download_by_id`, to download what the solve chose
+
+        Returns
+        -------
+        :
+            Dataset version ids, deduplicated, in group order
+
+            Every dataset filling a role in a [satisfied][(m).SolveResult.satisfied]
+            group, and every member of its lineages, so the parents in between are
+            downloaded too. Only satisfied groups: the others are not an answer yet.
+            A parent two groups share (one `historical` behind two scenarios) is
+            named once.
+
+        Examples
+        --------
+        ```python
+        result = solve(requirement, DatabaseCatalogue(session))
+        download_by_id(engine, result.download_inputs, root)
+        ```
+        """
+        found: dict[int, None] = {}
+        for solution in self.satisfied.values():
+            for entries in solution.roles.values():
+                found.update(dict.fromkeys(entry.id for entry in entries))
+
+            for lineage in solution.lineages:
+                found.update(dict.fromkeys(entry.id for entry in lineage.members))
 
         return tuple(found)
 

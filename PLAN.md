@@ -147,14 +147,14 @@ the constraint at once.
 | [#76](https://github.com/esmporium/esmporium/pull/76) | `PLAN.md` and part one brought back in step with parts two and three | 12c | done |
 | [#77](https://github.com/esmporium/esmporium/pull/77) | **PR R1** — the values carry their units and only say what was published: `extent` returns a `Span`, two axes are comparable only on the same units and calendar, `BranchPoint` keeps published floats and gains a child axis, no default calendar, `PublishedRange` holds the stamps as published, `measure_version` renamed `combine_file_ranges` | 12c, 12b | done |
 | [#78](https://github.com/esmporium/esmporium/pull/78) | **PR R2** — `Covers` maps a child onto its parent through both ends of the branch point, checks axes where it computes, and loses `align`. `Position` (a number with its axis), `BranchPoint` built from two, the per-project `branch_time_in_child` registry, every join checked on both sides | 12c, 12b, 14 | done |
-| [#79](https://github.com/esmporium/esmporium/pull/79) | **PR R3** — a catalogue entry is one `DatasetVersion`, chosen once by `find`; `parent_of` returns the parent version the link records, the filter only checking it; an unwalked lineage is `couldnt_answer` / `NEEDS_FIND_PARENTS` with `find_parents_inputs`; `EnrichmentInput.dataset_version_id`; `plan_downloads` plans the entries' versions | 12c, 11, 16 | done |
+| [#79](https://github.com/esmporium/esmporium/pull/79) | **PR R3** — a catalogue entry is one `DatasetVersion`, chosen once by `find`; `parent_of` returns the parent version the link records, the filter only checking it; an unwalked lineage is `couldnt_answer` / `NEEDS_FIND_PARENTS` with `find_parents_inputs`; `EnrichmentInput.dataset_version_id`; `plan_downloads_by_query` plans the entries' versions | 12c, 11, 16 | done |
 | [#80](https://github.com/esmporium/esmporium/pull/80) | time handling moved around: `Position` renamed `TimePoint`, `Span` replaced by the signed `TimeDelta` with an optional calendar, `datasets/calendars.py` folded into `datasets/time.py`, `TimePoint.delta_from` and `TimePoint.plus`, `Covers` padding stated in a calendar | 12c, 12b | done |
 | [#81](https://github.com/esmporium/esmporium/pull/81) | **PR C1** — readers: one `ByteSource` (`RangeSource`, `LocalFileSource`, `HeldBytesSource`) fetching only what a reader asks for, within a byte and request budget; the classic parser walks the whole header and reads record values; `h5netcdf` for netCDF-4; `read_file_header`, `read_variable_attributes`, `read_first_and_last_time_bounds`; `RANGES_NOT_HONOURED` | 12c, 10 | done |
 | [#82](https://github.com/esmporium/esmporium/pull/82) | **PR C2** — parsers, pure, one per source: `parse_search_record_time`, `parse_filename`, `parse_global_attributes`, `parse_variable_attributes`, `parse_variable_values`, each returning a `SourcedTimeRange` or a `NoRangeReason`; `compare_time_ranges` and `compare_branch_time_in_child`; the readers follow `climatology` bounds; parent parsing moved into `esmporium.enrich`; search records' time values on `ParsedDocument.time_values` | 12c | done |
 | [#83](https://github.com/esmporium/esmporium/pull/83) | **PR C3** — storage: `FileMetadataDoc`, `FileTimeRange`, `DatasetVersionTimeAxis`, `DatasetVersionTimeRange` (with a `TimeRangeStatus`) and `DatasetVersionBranchPoint`, each with conversions to and from its value type; `DatasetVersionParent` renamed `DatasetVersionParentInfo`, its rows kept; `Assumption.BRANCH_TIME_IN_CHILD_IS_FIRST_TIME_BOUND` | 12c | done |
-| [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_datasets`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
+| [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_by_id`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
-| [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_datasets` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
+| [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
 | **E** | `download_by_id`, splitting `plan_downloads` where it already reduces a query to ids | 7, 21 | ready |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
@@ -650,7 +650,7 @@ Unit tests:
 
 - [ ] parsing of parallelisation and node preferencing options from high- to low-level functions
     - the node preferencing half is done (`tests/unit/downloads/test_selectors.py`): a
-      selector threads from `db.download` through `download_files` to `download_file`,
+      selector threads from `db.download_by_query` through `download_files` to `download_file`,
       and an injected list or health selector is honoured all the way down.
       Parallelisation options do not exist yet, so that half is the next PR's.
 - [x] automated node preferencing logic
@@ -665,7 +665,7 @@ Unit tests:
 - [x] preparation of download calls
     - my assumption is that we'll a flow something like: 1) specify the data of interest (maybe using a query object, maybe something else) 2) find all the datasets in the database that match 3) identify datasets that aren't available locally 4) put those datasets in a queue 5) do the downloading 6) update the database with the local download information
     - we can test the flow up by mocking out step 5, so we should be able to make this test very fast and cheap but still check all the key pieces of logic along the way
-    - the flow is exactly that, and it is `plan_downloads` -> `queue_downloads` ->
+    - the flow is exactly that, and it is `plan_downloads_by_query` -> `queue_downloads` ->
       `download_files` -> `record_result`. Tested both with step 5 mocked and with it
       replaced by an `httpx.MockTransport`, which turned out to be just as cheap and
       checks more. The query object is the *same* one a search takes, so "download
@@ -718,7 +718,7 @@ which is most of why it was worth separating:
 - `download_files` takes an `httpx.Client`, which is safe to share between threads;
 - `record_data_node_calls` opens a fresh session per call and commits it on its own,
   so it is already thread safe;
-- every database write goes through a function taking a session, and `db.download`
+- every database write goes through a function taking a session, and `db.download_by_query`
   already writes one row per file in its own transaction;
 - `configure_sqlite_for_concurrency` already makes concurrent writers take turns, and
   `search` already proves the `ThreadPoolExecutor` pattern against it.
@@ -748,7 +748,7 @@ relies on, so they are the things not to break.
 *New step.* Step 5 watches; step 7 can download; this is the two wired together on the
 server, triggered off what the watch finds.
 
-*Unblocked as of step 7.* The download half is `db.download(engine, query, root)`,
+*Unblocked as of step 7.* The download half is `db.download_by_query(engine, query, root)`,
 which plans, queues, fetches and records in one call -- the twin of
 `search_and_track`. Three things about it matter for a server deployment:
 
@@ -765,14 +765,14 @@ which plans, queues, fetches and records in one call -- the twin of
   running.
 
 Still missing for a real deployment: a decision about disk. Nothing here caps total
-size, and `plan_downloads` will happily plan a petabyte -- the only guard is that it
+size, and `plan_downloads_by_query` will happily plan a petabyte -- the only guard is that it
 tells you how many files first, and `download_summary` tells you what is outstanding.
 (Parallelism was the other gap, and step 8
 ([#64](https://github.com/esmporium/esmporium/pull/64)) closed it.)
 
 One convenience this will want: **`download_by_id`**, which is
 [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s **PR E**.
-`plan_downloads` takes the same query object a search takes, and a facet query cannot
+`plan_downloads_by_query` takes the same query object a search takes, and a facet query cannot
 name a list -- `facet_filters` refuses anything outside `DATASET_FACET_COLUMNS`, and a
 facet query is a cross-product, so asking for two specific datasets returns four. An
 id-based entry point is the only correct answer, and the ids it takes are version ids
@@ -1340,7 +1340,7 @@ What the later rungs build on, as it now is in code:
   source, and `n_files` shows when a file has been added since.
 - **Disagreements between sources are not stored** (C3). Every source's row is kept,
   so `compare_time_ranges` can recompute one at any time; C4 logs them.
-- **`enrich_datasets` fills the tables** (C4), in `db/enrichment_to_database.py`. It
+- **`enrich_by_id` fills the tables** (C4), in `db/enrichment_to_database.py`. It
   takes version ids or `SolveResult.enrichment_inputs` unmodified; with no `sources`,
   each `MissingTimeFact` picks its cheapest source (`TIME_RANGE` the filenames, with no
   request; `CALENDAR` a header; `BRANCH_POINT` both, for the child and its resolved
@@ -1413,7 +1413,7 @@ What the later rungs build on, as it now is in code:
     `h5py` reads in one, with identical answers.
   - **`executors` are keyed by `ReadLocation`** (`LOCAL`, `REMOTE`), not by header
     versus time bounds: that difference is a budget, not a pool. Suggested worker
-    counts are in `enrich_datasets`' docstring, and both kinds of read record their
+    counts are in `enrich_by_id`' docstring, and both kinds of read record their
     cost, `LocalHeaderReadRecord` being the local twin of `HeaderReadCallRecord`.
 
 ### The PR ladder

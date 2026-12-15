@@ -5,7 +5,7 @@ The loop the enrichment step was built for, offline:
 
 ```text
 solve ─► NEEDS_FIND_PARENTS ─► find_parents(result.find_parents_inputs)
-solve ─► NEEDS_ENRICHMENT   ─► enrich_datasets(result.enrichment_inputs)   (repeated)
+solve ─► NEEDS_ENRICHMENT   ─► enrich_by_id(result.enrichment_inputs)   (repeated)
 solve ─► satisfied / unsatisfied
 ```
 
@@ -55,7 +55,7 @@ from esmporium.db import (
     ParentResolution,
     ParentVersionChoice,
     build_header_facts_provider,
-    enrich_datasets,
+    enrich_by_id,
     find_parents,
     plan_enrichment,
     sources_for,
@@ -278,7 +278,7 @@ def run_the_loop(engine: Engine, child: int) -> list:
                 session.commit()
         elif result.enrichment_inputs:
             with Session(engine) as session:
-                enrich_datasets(
+                enrich_by_id(
                     session,
                     result.enrichment_inputs,
                     client=refusing(),
@@ -358,7 +358,7 @@ def test_reading_the_time_bounds_adds_rows_and_keeps_the_answer(stored):
     *_, before = run_the_loop(engine, child)
 
     with Session(engine) as session:
-        enrich_datasets(
+        enrich_by_id(
             session,
             [child],
             sources={InformationSource.VARIABLE_VALUES},
@@ -508,7 +508,7 @@ def test_months_of_padding_on_yearly_data_asks_for_something_new_each_time(migra
 
     first = solve(six_months_before, catalogue)
     with Session(migrated) as session:
-        enrich_datasets(
+        enrich_by_id(
             session, first.enrichment_inputs, client=refusing(), record_health=False
         )
     second = solve(six_months_before, catalogue)

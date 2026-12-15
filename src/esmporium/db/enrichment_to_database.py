@@ -1,7 +1,7 @@
 """
 Recording the time information a dataset version's search record does not carry
 
-[enrich_datasets][(m).enrich_datasets] plans which sources each version still needs,
+[enrich_by_id][(m).enrich_by_id] plans which sources each version still needs,
 retrieves them (filenames from the database, headers and time bounds from a
 downloaded copy or a data node), hands every retrieval to every parser that applies,
 and writes what the parsers return. It does not decide what is worth recording: what
@@ -43,6 +43,7 @@ from esmporium.datasets import (
     has_no_time_axis,
     widen_to_whole_steps,
 )
+from esmporium.db.database_catalogue import UnknownDatasetVersionError, find_datasets
 from esmporium.db.file_headers_to_database import (
     FileCandidate,
     FirstHeaderReads,
@@ -99,7 +100,7 @@ from esmporium.headers import (
     HEADER_READ_BUDGET,
     TIME_BOUNDS_READ_BUDGET,
 )
-from esmporium.requirements import EnrichmentInput, MissingTimeFact
+from esmporium.requirements import EnrichmentInput, MissingTimeFact, VersionFilter
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
@@ -111,6 +112,7 @@ if TYPE_CHECKING:
     from esmporium.downloads import DataNodeSelector
     from esmporium.enrich import GlobalAttributesParser, ParsedTimeVariable
     from esmporium.headers import HeaderReadCallObserver, ReadBudget
+    from esmporium.query import QueryProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +128,7 @@ ENRICHMENT_SOURCES: frozenset[InformationSource] = frozenset(
     }
 )
 """
-The sources [enrich_datasets][(m).enrich_datasets] can be asked to retrieve
+The sources [enrich_by_id][(m).enrich_by_id] can be asked to retrieve
 
 A search record's time is recorded when the search is saved, and a fix is written by
 whoever makes it (a branch time, for instance, is a parent fix), so neither is
@@ -190,27 +192,6 @@ class NotAnEnrichmentSourceError(ValueError):
             f"Enrichment does not retrieve {asked}. It retrieves {allowed}. A search "
             "record's time is recorded when the search is saved, and a fix is not "
             "retrieved but written by whoever makes it."
-        )
-
-
-class UnknownDatasetVersionError(LookupError):
-    """
-    Raised when enrichment is asked about a dataset version the database does not hold
-    """
-
-    def __init__(self, dataset_version_ids: Collection[int]) -> None:
-        """
-        Initialise the error
-
-        Parameters
-        ----------
-        dataset_version_ids
-            The ids no version has
-        """
-        self.dataset_version_ids = tuple(sorted(dataset_version_ids))
-        super().__init__(
-            "No dataset version has id "
-            f"{', '.join(map(str, self.dataset_version_ids))}."
         )
 
 
@@ -283,7 +264,7 @@ class VersionDisagreement:
 @dataclass(frozen=True)
 class EnrichmentReport:
     """
-    What a run of [enrich_datasets][(m).enrich_datasets] did
+    What a run of [enrich_by_id][(m).enrich_by_id] did
     """
 
     dataset_version_ids: tuple[int, ...]
@@ -329,7 +310,7 @@ class _Run:
 
 @dataclass(frozen=True)
 class _Reading:
-    """How to read headers, as [enrich_datasets][(m).enrich_datasets] was told"""
+    """How to read headers, as [enrich_by_id][(m).enrich_by_id] was told"""
 
     prefer_local: bool
     client: httpx.Client | None
@@ -608,7 +589,107 @@ def plan_enrichment(
     return plan
 
 
-def enrich_datasets(  # noqa: PLR0913 - one argument per injection seam
+def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
+    session: Session,
+    query: QueryProtocol,
+    *,
+    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    sources: Collection[InformationSource] | None = None,
+    prefer_local: bool = True,
+    client: httpx.Client | None = None,
+    selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
+    observer: HeaderReadCallObserver | None = None,
+    record_health: bool = True,
+    parsers: Mapping[
+        str, GlobalAttributesParser
+    ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
+    executors: Mapping[ReadLocation, Executor] | None = None,
+    per_data_node: int | None = DEFAULT_PER_DATA_NODE,
+    header_budget: ReadBudget = HEADER_READ_BUDGET,
+    time_bounds_budget: ReadBudget = TIME_BOUNDS_READ_BUDGET,
+    batch_size: int = DEFAULT_ENRICHMENT_BATCH_SIZE,
+) -> EnrichmentReport:
+    """
+    Record what the files of the versions a query finds say about their time
+
+    [find_datasets][esmporium.db.find_datasets] chooses the versions, and
+    [enrich_by_id][(m).enrich_by_id] enriches them.
+
+    Parameters
+    ----------
+    session
+        The session to write with. See [enrich_by_id][(m).enrich_by_id].
+
+    query
+        Which datasets to enrich. The same query object a search takes.
+
+    versions
+        Which of a dataset's versions count. Passed to
+        [find_datasets][esmporium.db.find_datasets], which chooses one version per
+        dataset, and that version is the one enriched.
+
+    sources
+        See [enrich_by_id][(m).enrich_by_id].
+
+    prefer_local
+        See [enrich_by_id][(m).enrich_by_id].
+
+    client
+        See [enrich_by_id][(m).enrich_by_id].
+
+    selector
+        See [enrich_by_id][(m).enrich_by_id].
+
+    observer
+        See [enrich_by_id][(m).enrich_by_id].
+
+    record_health
+        See [enrich_by_id][(m).enrich_by_id].
+
+    parsers
+        See [enrich_by_id][(m).enrich_by_id].
+
+    executors
+        See [enrich_by_id][(m).enrich_by_id].
+
+    per_data_node
+        See [enrich_by_id][(m).enrich_by_id].
+
+    header_budget
+        See [enrich_by_id][(m).enrich_by_id].
+
+    time_bounds_budget
+        See [enrich_by_id][(m).enrich_by_id].
+
+    batch_size
+        See [enrich_by_id][(m).enrich_by_id].
+
+    Returns
+    -------
+    :
+        What was done, what could not be, and where the sources disagree
+    """
+    entries = find_datasets(session, query, versions=versions)
+
+    return enrich_by_id(
+        session,
+        [entry.id for entry in entries],
+        sources=sources,
+        prefer_local=prefer_local,
+        client=client,
+        selector=selector,
+        observer=observer,
+        record_health=record_health,
+        parsers=parsers,
+        executors=executors,
+        per_data_node=per_data_node,
+        header_budget=header_budget,
+        time_bounds_budget=time_bounds_budget,
+        batch_size=batch_size,
+    )
+
+
+def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     session: Session,
     inputs: Iterable[EnrichmentInput | int],
     *,
@@ -1120,7 +1201,7 @@ def _over_budget_reason(what: str, budget: ReadBudget, argument: str) -> str:
     return (
         f"{what} needed more than the {budget.max_requests} requests and "
         f"{budget.max_bytes} bytes allowed per file; pass a larger `{argument}` "
-        "to enrich_datasets"
+        "to enrich_by_id"
     )
 
 

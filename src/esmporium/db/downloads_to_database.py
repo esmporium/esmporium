@@ -1,5 +1,5 @@
 """
-Turning a query into downloads, and recording what came of them
+Turning a query or dataset versions into downloads, and recording what came of them
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import httpx
 from sqlmodel import Session, col, select
 
 from esmporium.datasets import AccessService, ContainerFormat
-from esmporium.db.database_catalogue import find_datasets
+from esmporium.db.database_catalogue import UnknownDatasetVersionError, find_datasets
 from esmporium.db.schema import (
     DataAccess,
     DataNode,
@@ -230,7 +230,7 @@ def _looks_present(path: Path, expected_size: int | None) -> bool:
     return path.stat().st_size == expected_size
 
 
-def plan_downloads(  # noqa: PLR0913 - one argument per thing a plan has to be told
+def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan has to be told
     session: Session,
     query: QueryProtocol,
     root: Path,
@@ -241,6 +241,9 @@ def plan_downloads(  # noqa: PLR0913 - one argument per thing a plan has to be t
 ) -> tuple[DownloadPlanItem, ...]:
     """
     Work out which files a query asks for, and which of them we do not have
+
+    [find_datasets][esmporium.db.find_datasets] chooses the versions, and
+    [plan_downloads_by_id][(m).plan_downloads_by_id] plans them.
 
     Parameters
     ----------
@@ -264,6 +267,63 @@ def plan_downloads(  # noqa: PLR0913 - one argument per thing a plan has to be t
         [PathBuilder][esmporium.downloads.PathBuilder].
 
     skip_done
+        Whether to leave out files we already have. See
+        [plan_downloads_by_id][(m).plan_downloads_by_id].
+
+    Returns
+    -------
+    :
+        One item per file, in a stable order (by version, then filename). See
+        [plan_downloads_by_id][(m).plan_downloads_by_id].
+    """
+    entries = find_datasets(session, query, versions=versions)
+    if not entries:
+        return ()
+
+    return plan_downloads_by_id(
+        session,
+        [entry.id for entry in entries],
+        root,
+        layout=layout,
+        skip_done=skip_done,
+    )
+
+
+def plan_downloads_by_id(
+    session: Session,
+    dataset_version_ids: Iterable[int],
+    root: Path,
+    *,
+    layout: PathBuilder = esmporium_layout,
+    skip_done: bool = True,
+) -> tuple[DownloadPlanItem, ...]:
+    """
+    Work out which files some dataset versions hold, and which of them we do not have
+
+    Exactly the versions asked for are planned: no
+    [VersionFilter][esmporium.requirements.VersionFilter] applies, so a retracted
+    version asked for by id is planned like any other. Choosing versions is
+    [find_datasets][esmporium.db.find_datasets]'s job, and
+    [plan_downloads_by_query][(m).plan_downloads_by_query] is that followed by this.
+
+    Parameters
+    ----------
+    session
+        The session to read from
+
+    dataset_version_ids
+        The [DatasetVersion][esmporium.db.schema.DatasetVersion]s to download, e.g.
+        [SolveResult.download_inputs][esmporium.requirements.SolveResult.download_inputs].
+        Repeats are planned once, and the order they are given in does not matter.
+
+    root
+        The directory to download into. See [esmporium.downloads.paths][].
+
+    layout
+        Where under `root` each file goes. See
+        [PathBuilder][esmporium.downloads.PathBuilder].
+
+    skip_done
         Whether to leave out files we already have.
 
         A file is "already here" if its
@@ -275,17 +335,27 @@ def plan_downloads(  # noqa: PLR0913 - one argument per thing a plan has to be t
     Returns
     -------
     :
-        One item per file, in a stable order (by version, then filename)
+        One item per file, in a stable order (by dataset, then version, then filename)
 
         Files already here are included with
         [already_here][esmporium.db.DownloadPlanItem.already_here] set when
         `skip_done` is `False`, and left out entirely when it is `True`.
+
+    Raises
+    ------
+    UnknownDatasetVersionError
+        Any of `dataset_version_ids` is not a version in the database.
     """
-    entries = find_datasets(session, query, versions=versions)
-    if not entries:
+    wanted = sorted(set(dataset_version_ids))
+    if not wanted:
         return ()
 
-    version_rows = _versions_to_plan(session, [entry.id for entry in entries])
+    version_rows = _versions_to_plan(session, wanted)
+
+    found = {version.id for version, _ in version_rows}
+    missing = [each for each in wanted if each not in found]
+    if missing:
+        raise UnknownDatasetVersionError(missing)
 
     items: list[DownloadPlanItem] = []
     for version, id_project_specific in version_rows:
@@ -601,13 +671,13 @@ def download_summary(session: Session) -> DownloadSummary:
     return DownloadSummary(n_by_status=n_by_status, bytes_by_status=bytes_by_status)
 
 
-def download(  # noqa: PLR0913 - one argument per thing a download has to be told
+def download_by_query(  # noqa: PLR0913 - one argument per thing a download has to be told
     engine: Engine,
     query: QueryProtocol,
     root: Path,
     *,
-    selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
     versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
     layout: PathBuilder = esmporium_layout,
     client: httpx.Client | None = None,
     observer: DataNodeCallObserver | None = None,
@@ -620,7 +690,105 @@ def download(  # noqa: PLR0913 - one argument per thing a download has to be tol
     """
     Download everything a query asks for that we do not already have
 
-    The whole flow in one call: plan, queue, fetch, record.
+    The whole flow in one call: plan (with
+    [plan_downloads_by_query][(m).plan_downloads_by_query]), queue, fetch, record.
+    Everything after the plan is [download_by_id][(m).download_by_id]'s.
+
+    Parameters
+    ----------
+    engine
+        The database to plan from and record into.
+
+    query
+        What to download.
+
+    root
+        The directory to download into.
+
+    versions
+        Which of a dataset's versions count. See
+        [plan_downloads_by_query][(m).plan_downloads_by_query].
+
+    selector
+        Chooses which data node to try for each file. See
+        [download_by_id][(m).download_by_id].
+
+    layout
+        Where under `root` each file goes.
+
+    client
+        The HTTP client to fetch with. See [download_by_id][(m).download_by_id].
+
+    observer
+        Told about every attempt against every data node.
+
+    progress
+        Told how each transfer is going.
+
+    max_routes
+        The most mirrors to try per file.
+
+    max_workers
+        How many files to download at once. See [download_by_id][(m).download_by_id].
+
+    per_data_node
+        The most transfers to run at once against any one data node. See
+        [download_files][esmporium.downloads.download_files].
+
+    requeue_passes
+        How many extra passes to make over files which failed for a reason that might
+        not recur. See [download_files][esmporium.downloads.download_files].
+
+    Returns
+    -------
+    :
+        One result per file attempted, in the order they were planned. See
+        [download_by_id][(m).download_by_id].
+    """
+    with Session(engine) as session:
+        plan = plan_downloads_by_query(
+            session,
+            query,
+            root,
+            versions=versions,
+            layout=layout,
+        )
+
+    return _run_download(
+        engine,
+        plan,
+        root,
+        selector=selector,
+        client=client,
+        observer=observer,
+        progress=progress,
+        max_routes=max_routes,
+        max_workers=max_workers,
+        per_data_node=per_data_node,
+        requeue_passes=requeue_passes,
+    )
+
+
+def download_by_id(  # noqa: PLR0913 - one argument per thing a download has to be told
+    engine: Engine,
+    dataset_version_ids: Iterable[int],
+    root: Path,
+    *,
+    selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
+    layout: PathBuilder = esmporium_layout,
+    client: httpx.Client | None = None,
+    observer: DataNodeCallObserver | None = None,
+    progress: ProgressCallback | None = None,
+    max_routes: int | None = None,
+    max_workers: int | None = None,
+    per_data_node: int | None = DEFAULT_PER_DATA_NODE,
+    requeue_passes: int = 1,
+) -> tuple[DownloadResult, ...]:
+    """
+    Download every file of some dataset versions that we do not already have
+
+    The whole flow in one call: plan (with
+    [plan_downloads_by_id][(m).plan_downloads_by_id]), queue, fetch, record.
 
     Each file's row is written as that file starts and again as it finishes, each in its
     own transaction, so a run interrupted on day two keeps everything from day one and
@@ -635,8 +803,10 @@ def download(  # noqa: PLR0913 - one argument per thing a download has to be tol
     engine
         The database to plan from and record into.
 
-    query
-        What to download.
+    dataset_version_ids
+        The versions to download, exactly as given: a retracted version is downloaded
+        too. To download what a solve chose, pass
+        [SolveResult.download_inputs][esmporium.requirements.SolveResult.download_inputs].
 
     root
         The directory to download into.
@@ -649,9 +819,6 @@ def download(  # noqa: PLR0913 - one argument per thing a download has to be tol
         and wire `observer` to
         [record_data_node_calls][esmporium.db.record_data_node_calls]: the attempts
         this run records are what the next refresh reads.
-
-    versions
-        Which of a dataset's versions count. See [plan_downloads][(m).plan_downloads].
 
     layout
         Where under `root` each file goes.
@@ -693,15 +860,102 @@ def download(  # noqa: PLR0913 - one argument per thing a download has to be tol
 
         Files already on disk are not attempted and so are not here; what the run as
         a whole holds is [download_summary][(m).download_summary].
+
+    Raises
+    ------
+    UnknownDatasetVersionError
+        Any of `dataset_version_ids` is not a version in the database.
+
+    Examples
+    --------
+    Download what a solve chose, parents included:
+
+    ```python
+    result = solve(requirement, DatabaseCatalogue(session))
+    download_by_id(engine, result.download_inputs, root)
+    ```
     """
     with Session(engine) as session:
-        plan = plan_downloads(
+        plan = plan_downloads_by_id(
             session,
-            query,
+            dataset_version_ids,
             root,
-            versions=versions,
             layout=layout,
         )
+
+    return _run_download(
+        engine,
+        plan,
+        root,
+        selector=selector,
+        client=client,
+        observer=observer,
+        progress=progress,
+        max_routes=max_routes,
+        max_workers=max_workers,
+        per_data_node=per_data_node,
+        requeue_passes=requeue_passes,
+    )
+
+
+def _run_download(  # noqa: PLR0913 - one argument per thing a download has to be told
+    engine: Engine,
+    plan: Sequence[DownloadPlanItem],
+    root: Path,
+    *,
+    selector: DataNodeSelector,
+    client: httpx.Client | None,
+    observer: DataNodeCallObserver | None,
+    progress: ProgressCallback | None,
+    max_routes: int | None,
+    max_workers: int | None,
+    per_data_node: int | None,
+    requeue_passes: int,
+) -> tuple[DownloadResult, ...]:
+    """
+    Queue, fetch and record a plan
+
+    Parameters
+    ----------
+    engine
+        The database to record into.
+
+    plan
+        What to download.
+
+    root
+        The directory being downloaded into, for the log.
+
+    selector
+        See [download_by_id][(m).download_by_id].
+
+    client
+        See [download_by_id][(m).download_by_id].
+
+    observer
+        See [download_by_id][(m).download_by_id].
+
+    progress
+        See [download_by_id][(m).download_by_id].
+
+    max_routes
+        See [download_by_id][(m).download_by_id].
+
+    max_workers
+        See [download_by_id][(m).download_by_id].
+
+    per_data_node
+        See [download_by_id][(m).download_by_id].
+
+    requeue_passes
+        See [download_by_id][(m).download_by_id].
+
+    Returns
+    -------
+    :
+        One result per file attempted, in the order they were planned
+    """
+    with Session(engine) as session:
         queue_downloads(session, plan)
         session.commit()
 

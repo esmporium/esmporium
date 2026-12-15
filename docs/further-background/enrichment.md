@@ -101,7 +101,7 @@ list that can be passed straight back to the enricher.
 
 | # | Decision |
 |---|---|
-| 1 | The step is **`enrich`** / enrichment. `src/esmporium/enrich/`, `enrich_datasets(...)`, PLAN step 12c, "Enrichment". |
+| 1 | The step is **`enrich`** / enrichment. `src/esmporium/enrich/`, `enrich_by_id(...)`, PLAN step 12c, "Enrichment". |
 | 2 | The new outcome is **`NeedsEnrichment`**, not `Undetermined` — "undetermined" implies we might look and still not know, when in fact we just have to go and do the work so that the answer is available. |
 | 3 | **Store both** natural and rich time values. Natural values are ones in the dataset's own frequency and come from the filename, which is basically free to parse and is free (natural values match the dataset's frequency e.g. for yearly datasets you get values like 2024, 1840, for monthly datasets values like 1850-01, 2023-12); rich comes from a file's **time bounds** and is read only where needed (rich means information that allows you to create a full datetime object without guessing i.e. values like 2023-01-01 00:00:00, you don't get this from the filenames alone). *Corrected 2026-11-24:* this said rich values come from a file header. They do not. No CMIP5 or CMIP6 file sampled carries `time_coverage_start` or `time_coverage_end`, so a header gives a calendar and units but neither a start nor an end; the first lower and last upper time bound give both, exactly, for a few small ranged reads ([part two](enrichment-sources.md#variable-values)). |
 | 4 | **Never store fractional years, and never convert to them.** Natural units are the data's own frequency; rich values are datetimes with a calendar. No year conversion at solve time, and none at enrich time. *Narrowed 2026-11-16:* this is about how extents are stated and compared, not about published data. A branch time published as a float is stored as that float with its units ([part three](enrichment-storage.md), decision 31), and the `BranchPoint` built in PR A, which floors it to an `int`, is corrected in PR R1. |
@@ -900,7 +900,7 @@ status:
 
 | Status | Means | What to do |
 |---|---|---|
-| `NEEDS_ENRICHMENT` | the fact is not recorded yet | run `enrich_datasets(result.enrichment_inputs)` |
+| `NEEDS_ENRICHMENT` | the fact is not recorded yet | run `enrich_by_id(result.enrichment_inputs)` |
 | `MISSING_FEATURE_PLEASE_RAISE_ISSUE` | the requirement is fair but unsupported, e.g. an overlap in years against daily data | raise an issue — the message carries the link |
 | `NOT_LOOKED_FOR` / `UNRESOLVED` | nobody has looked for this dataset's parent yet, so the lineage the check needs is not there | run `esmporium.db.find_parents` ([part three](enrichment-storage.md), decision 34, added 2026-11-24) |
 

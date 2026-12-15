@@ -64,6 +64,27 @@ if TYPE_CHECKING:
     from esmporium.search.result_normalisation import NormaliseFunc
 
 
+class UnknownDatasetVersionError(LookupError):
+    """
+    Raised when asked about a dataset version the database does not hold
+    """
+
+    def __init__(self, dataset_version_ids: Collection[int]) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        dataset_version_ids
+            The ids no version has
+        """
+        self.dataset_version_ids = tuple(sorted(dataset_version_ids))
+        super().__init__(
+            "No dataset version has id "
+            f"{', '.join(map(str, self.dataset_version_ids))}."
+        )
+
+
 class UnknownVersionFilterError(ValueError):
     """Raised when `versions` is not one of the version filters we know."""
 

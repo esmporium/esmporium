@@ -1612,10 +1612,10 @@ class DownloadStatus(str, Enum):
     """
     We intend to download this file and have not started
 
-    What [plan_downloads][esmporium.db.plan_downloads] writes. Having a non-terminal
-    status is what makes the queue *durable*: how much is outstanding is a question
-    the database can answer, rather than one that has to be recomputed by walking the
-    disk on every run.
+    What [plan_downloads_by_id][esmporium.db.plan_downloads_by_id] writes. Having a
+    non-terminal status is what makes the queue *durable*: how much is outstanding is a
+    question the database can answer, rather than one that has to be recomputed by
+    walking the disk on every run.
     """
 
     RUNNING = "running"
