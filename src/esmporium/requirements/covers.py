@@ -88,7 +88,7 @@ the soft check is never looser than the hard one.
 
 # TODO: recording a decision so that step 14 in PLAN.md does not optimise it
 # away. `Covers` and the `SameTimeRange` which is still to come (PLAN step 14, for the
-# siblings of step 18) look like one check with a flag, and they are not:
+# siblings of step 15) look like one check with a flag, and they are not:
 #
 #   Covers          ancestry. The two runs' axes do *not* line up, and the branch
 #                   points between them are what resolve that. No branch point means
