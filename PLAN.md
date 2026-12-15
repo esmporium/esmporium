@@ -1749,30 +1749,63 @@ step's to close.
 
 *Step 15 until 2026-12-15; was R11.*
 
-- `relations.py`: `MatchLevels`, `STRICT_MATCH`, `Aux` (`role_name`, `required`, `match`,
-  `via`, `also_for_lineage`) and its validators.
-- `catalogue.py`: `Catalogue.linked`, `InMemoryCatalogue.links`.
-- `tree.py`: `Leaf.aux`, auxiliary role paths, duplicate-auxiliary-role detection.
-- `solve.py`: `_aux`, and auxiliary resolution in `_eval_leaf` including `also_for_lineage`,
-  required-versus-optional, and the fallback-level note.
+Auxiliary data (cell areas, land and sea fractions) is **linked at enrichment, and the
+solve only reads links**. There is no `via` and no matching at solve time: the
+question "which `sftlf` belongs to this `nbp`?" is answered once, stored, and every
+analysis reads the same answer.
 
-Switch the `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the
-twenty use cases are untouched. Record in the PR description that `via="link"` is where all of
-this should end up — esmporium links once at ingestion from each file's `cell_measures`
-attribute or a fix, so every analysis reads the same answer instead of redoing the matching — and that
-`via="match"` is the fallback for whatever is not linked yet. @claude I think I'd prefer to remove via="match" entirely. If there isn't a link, fail the solve and tell the user that they need to enrich this dataset to add the auxiliary links before solving again
+```
+enrich_by_id(..., aux_rules=[...])
+  ├─ cell_measures in the header     → link areacella / areacello / areacellr  (automatic)
+  └─ the user's rules (opt-in)       → match, then link sftlf / sftof
+                    │
+                    ▼
+     aux links: dataset version → aux dataset version, and what made the link
+                    │
+solve:              ▼
+  Aux → read the link.  No link → unsatisfied, saying how to make one.
+```
 
-Tests: `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`,
-`test_fallback_still_requires_same_grid`, `test_aux_via_link`, `test_fractions_are_not_linked`,
+- **Area links are automatic.** `enrich_by_id` reads `cell_measures` from the header it
+  already fetches and links the area variables it names. A file whose `cell_measures`
+  is wrong is corrected through fixes, like any other header fact.
+- **Fraction links are opt-in rules**, because no attribute records them. The user
+  passes `aux_rules` to `enrich_by_id`, e.g.
+  `AuxRule(aux="sftlf", serves=("nbp", "gpp"), match=STRICT_MATCH)`; enrichment applies
+  each rule and stores a link for what it finds. `MatchLevels` and `STRICT_MATCH` live
+  here, not on `Aux`. Rules are passed on each call for now, not stored.
+- **A link is version to version**, like a parent link (R3), and records what made it:
+  `cell_measures`, or the rule's name. So "why are these two linked?" has an answer,
+  and the links a changed rule made can be found and remade.
+- **A link to a retracted aux version is kept.** Whether it may be used is decided at
+  solve time by `allow_retracted` (step 17), the same as for parents.
+- **`Aux` in the solve reads links only.** `Aux` keeps `role_name`, `required` and
+  `also_for_lineage`, and loses `match` and `via`. A missing link is unsatisfied, with a
+  reason naming the role and saying to enrich the dataset with a rule that covers it.
+
+Two PRs:
+
+- **18a, links at enrichment**: the aux link table, `cell_measures` links, then
+  `AuxRule` and its match levels.
+- **18b, `Aux` in the solve**: `relations.py`'s `Aux` and its validators;
+  `Catalogue.linked` and `InMemoryCatalogue.links`; `Leaf.aux`, auxiliary role paths and
+  duplicate-auxiliary-role detection in `tree.py`; resolution in `solve.py`'s
+  `_eval_leaf`, with `also_for_lineage` and required-versus-optional. Switch the
+  `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the twenty use cases
+  are untouched.
+
+Tests, 18a: `test_cell_measures_links_area`, `test_fractions_are_not_linked_without_a_rule`,
+`test_aux_rule_links_fraction`, `test_aux_rule_requires_same_grid`,
+`test_aux_rule_defaults_to_strict_match`, `test_aux_rule_accepts_project_specific_facets`,
+`test_aux_rule_needs_at_least_one_match_level`, `test_link_records_its_rule`,
+`test_link_to_retracted_aux_is_kept`.
+
+Tests, 18b: `test_aux_via_link`, `test_aux_without_link_is_unsatisfied_with_reason`,
 `test_land_and_ocean_fractions`, `test_missing_required_sea_fraction`,
-`test_aux_only_for_the_anchor_dataset`, `test_aux_defaults_to_strict_match`,
-`test_aux_needs_role_for_several_variables`, `test_aux_match_accepts_project_specific_facets`,
-`test_duplicate_aux_roles`, `test_aux_needs_at_least_one_match_level`.
+`test_retracted_aux_needs_allow_retracted`, `test_aux_only_for_the_anchor_dataset`,
+`test_aux_needs_role_for_several_variables`, `test_duplicate_aux_roles`.
 
 Use cases: `13-energy-balance`, `19-sea-ice`. All twenty now build and solve.
-
-If this runs long, split at the `via` boundary: first `via="match"` with match levels and
-required-versus-optional, then `via="link"` and `also_for_lineage`.
 
 ---
 
@@ -2000,13 +2033,11 @@ Not steps of their own, but written down so they are not lost:
   are the primitives; the tables are ordinary esmporium tables now that requirements live here.
   "Requirement became satisfiable" is the difference between `solve` at t1 and at t2. (This is
   now step 3, rather than out of scope.)
-- **Linking from `cell_measures`** at ingestion, which is what makes `Aux(via="link")` the
-  default rather than the fallback. Lands between steps 6 and 18.
 - **Backtracking.** Solving stays greedy: a choice made for one leaf is never revisited to
   satisfy another. [TODO: clarify what this means]
-- **Narrowing auxiliary searches.** Auxiliary queries inherit nothing, so they find fx data for
-  every model. If that proves too broad, narrow first and widen only when nothing is found, the
-  way `ancestry_until` is handled. [I'm not convinced the logic of this is right, let's see when we get to auxiliary]
+- **Fetching the auxiliary data to link.** Aux rules (step 18a) link only what is already
+  stored, so the fx data has to have been searched for first. Whether enrichment should search
+  for it itself is left until a real run shows the manual search is a burden.
 - **Calendars.** ~~`time_range` and `branch_time_in_parent` stay plain fractional
   years.~~ **Decided the other way at step 12c**, which stores natural units and,
   where the time variable's attributes give us one, a calendar. Fractional years looked
