@@ -21,9 +21,9 @@ from esmporium.db import (
     DownloadStatus,
     aggregate_data_node_health,
     build_result_processor,
-    download,
+    download_by_query,
     download_summary,
-    plan_downloads,
+    plan_downloads_by_query,
     record_data_node_calls,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -99,11 +99,11 @@ def test_a_small_cmip7_file_really_downloads(searched, tmp_path):
     root = tmp_path / "downloads"
 
     with Session(searched) as session:
-        plan = plan_downloads(session, SMALL_CMIP7, root)
+        plan = plan_downloads_by_query(session, SMALL_CMIP7, root)
 
     assert plan, "the search found files but the plan is empty"
 
-    results = download(
+    results = download_by_query(
         searched,
         SMALL_CMIP7,
         root,
@@ -142,7 +142,9 @@ def test_the_database_records_what_was_downloaded(searched, tmp_path):
     """Rows for the files, rows for the attempts, and health that adds up"""
     root = tmp_path / "downloads"
 
-    download(searched, SMALL_CMIP7, root, observer=record_data_node_calls(searched))
+    download_by_query(
+        searched, SMALL_CMIP7, root, observer=record_data_node_calls(searched)
+    )
 
     with Session(searched) as session:
         rows = session.exec(select(Download)).all()
@@ -181,10 +183,10 @@ def test_a_second_run_skips_what_is_already_here(searched, tmp_path):
     """
     root = tmp_path / "downloads"
 
-    first = download(searched, SMALL_CMIP7, root)
+    first = download_by_query(searched, SMALL_CMIP7, root)
     assert first
 
-    second = download(searched, SMALL_CMIP7, root)
+    second = download_by_query(searched, SMALL_CMIP7, root)
 
     # Nothing was attempted the second time, because the plan was empty.
     assert second == ()
@@ -202,7 +204,7 @@ def test_a_parallel_run_gets_everything_a_serial_one_does(searched, tmp_path):
     """
     root = tmp_path / "downloads"
 
-    results = download(
+    results = download_by_query(
         searched,
         SMALL_CMIP7,
         root,

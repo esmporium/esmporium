@@ -169,7 +169,7 @@ class EnrichmentInput:
     """
     One dataset version, and one fact about it which has to be recorded
 
-    What [SolveResult.enrichment_inputs][esmporium.requirements.SolveResult] hands
+    What [SolveResult.enrich_by_id_inputs][esmporium.requirements.SolveResult] hands
     back, shaped to pass straight to the enricher rather than to be read and retyped.
     Frozen and hashable so that the same version asked for by two groups deduplicates
     to one.

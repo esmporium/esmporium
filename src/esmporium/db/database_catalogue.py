@@ -64,6 +64,27 @@ if TYPE_CHECKING:
     from esmporium.search.result_normalisation import NormaliseFunc
 
 
+class UnknownDatasetVersionError(LookupError):
+    """
+    Raised when asked about a dataset version the database does not hold
+    """
+
+    def __init__(self, dataset_version_ids: Collection[int]) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        dataset_version_ids
+            The ids no version has
+        """
+        self.dataset_version_ids = tuple(sorted(dataset_version_ids))
+        super().__init__(
+            "No dataset version has id "
+            f"{', '.join(map(str, self.dataset_version_ids))}."
+        )
+
+
 class UnknownVersionFilterError(ValueError):
     """Raised when `versions` is not one of the version filters we know."""
 
@@ -920,9 +941,9 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
 
     The parent's version is the one its
     [DatasetParentLink][esmporium.db.schema.DatasetParentLink] records, i.e. the one
-    [find_parents][esmporium.db.find_parents] chose (with its `version_chooser`) and
-    then climbed from, so it is the release whose own parent is recorded. `versions`
-    is a check on that release rather than a choice of another.
+    [find_parents_by_id][esmporium.db.find_parents_by_id] chose (with its
+    `version_chooser`) and then climbed from, so it is the release whose own parent is
+    recorded. `versions` is a check on that release rather than a choice of another.
 
     The session-level primitive behind
     [DatabaseCatalogue.parent_of][(m).DatabaseCatalogue.parent_of], for a caller who

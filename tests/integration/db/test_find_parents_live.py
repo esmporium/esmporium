@@ -17,7 +17,8 @@ from esmporium.db import (
     UnknownUntilExperimentError,
     build_result_processor,
     check_until_experiments_exist,
-    find_parents,
+    find_parents_by_id,
+    get_ids_of_versions_with_parent_info,
     plan_parent_searches,
 )
 from esmporium.db.migrate import upgrade_to_head
@@ -125,7 +126,11 @@ def test_gregory_children_reach_their_control_runs(migrated_engine):
         for item in plan:
             assert set(item.variables) <= set(GREGORY_VARIABLES)
 
-        result = find_parents(session, until_experiment=UNTIL_PICONTROL)
+        result = find_parents_by_id(
+            session,
+            get_ids_of_versions_with_parent_info(session),
+            until_experiment=UNTIL_PICONTROL,
+        )
 
         assert len(result.searched) == len(plan), (
             "a search was fired for something that was not planned"
@@ -170,14 +175,20 @@ def test_walking_the_same_datasets_again_fires_no_searches(migrated_engine):
             )
         session.commit()
 
-        first = find_parents(
-            session, until_experiment=UNTIL_PICONTROL, check_until_exists=False
+        first = find_parents_by_id(
+            session,
+            get_ids_of_versions_with_parent_info(session),
+            until_experiment=UNTIL_PICONTROL,
+            check_until_exists=False,
         )
         assert first.searched, "no parent search was fired at all"
         assert first.linked
 
-        again = find_parents(
-            session, until_experiment=UNTIL_PICONTROL, check_until_exists=False
+        again = find_parents_by_id(
+            session,
+            get_ids_of_versions_with_parent_info(session),
+            until_experiment=UNTIL_PICONTROL,
+            check_until_exists=False,
         )
 
         assert again.searched == [], (
@@ -207,8 +218,9 @@ def test_a_control_run_fetched_for_one_variable_serves_another(migrated_engine):
             )
         session.commit()
 
-        first = find_parents(
+        first = find_parents_by_id(
             session,
+            get_ids_of_versions_with_parent_info(session),
             until_experiment=UNTIL_PICONTROL,
             check_until_exists=False,
             extra_variables=("rlut",),
@@ -225,8 +237,11 @@ def test_a_control_run_fetched_for_one_variable_serves_another(migrated_engine):
             )
         session.commit()
 
-        second = find_parents(
-            session, until_experiment=UNTIL_PICONTROL, check_until_exists=False
+        second = find_parents_by_id(
+            session,
+            get_ids_of_versions_with_parent_info(session),
+            until_experiment=UNTIL_PICONTROL,
+            check_until_exists=False,
         )
 
         assert second.linked, "the second variable linked to nothing"
@@ -252,8 +267,11 @@ def test_a_control_run_fetched_for_one_variable_serves_another(migrated_engine):
         ).all()
         assert all(dataset.experiment in UNTIL_PICONTROL for _, dataset in unresolved)
 
-        third = find_parents(
-            session, until_experiment=UNTIL_PICONTROL, check_until_exists=False
+        third = find_parents_by_id(
+            session,
+            get_ids_of_versions_with_parent_info(session),
+            until_experiment=UNTIL_PICONTROL,
+            check_until_exists=False,
         )
         assert third.searched == []
 
@@ -306,7 +324,7 @@ def test_cmip6_still_publishes_no_parent_facts_in_either_index(migrated_engine):
 
         version_ids = _cmip6_version_ids(session)
         with pytest.raises(NoParentFactsProviderError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 version_ids,
                 until_experiment=("piControl",),
@@ -348,7 +366,7 @@ def test_a_walk_given_a_provider_that_delivers_nothing_says_so(migrated_engine):
             """Stand in for an archive where no node served a single header."""
 
         with pytest.raises(NoParentFactsProviderError) as caught:
-            find_parents(
+            find_parents_by_id(
                 session,
                 version_ids,
                 until_experiment=("piControl",),

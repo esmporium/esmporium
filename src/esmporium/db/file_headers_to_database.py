@@ -262,7 +262,7 @@ class ReadLocation(str, Enum):
     Where a file's bytes are read from, which is what decides how a read is paced
 
     Each has its own executor in [read_first_headers][(m).read_first_headers] and
-    [enrich_datasets][esmporium.db.enrich_datasets], because which one is slow depends
+    [enrich_by_id][esmporium.db.enrich_by_id], because which one is slow depends
     on the system: a data node is a round trip away, and a local copy is usually close
     but, on some shared filesystems, slower still.
     """

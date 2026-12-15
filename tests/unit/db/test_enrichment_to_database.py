@@ -50,13 +50,15 @@ from esmporium.db import (
     UnknownDatasetVersionError,
     build_header_facts_provider,
     derive_branch_points,
-    enrich_datasets,
+    enrich_by_id,
+    enrich_by_query,
     plan_enrichment,
     sources_for,
 )
 from esmporium.db.results_to_database import flushed_id
 from esmporium.headers import ReadBudget
-from esmporium.requirements import EnrichmentInput, MissingTimeFact
+from esmporium.query import QueryCMIP6
+from esmporium.requirements import EnrichmentInput, MissingTimeFact, VersionFilter
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -247,7 +249,7 @@ class TestWhichSources:
 
     def test_an_unknown_version_is_refused(self, engine):
         with Session(engine) as session, pytest.raises(UnknownDatasetVersionError):
-            enrich_datasets(session, [99], client=_refusing())
+            enrich_by_id(session, [99], client=_refusing())
 
 
 class TestFilenames:
@@ -268,7 +270,7 @@ class TestFilenames:
             )
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [EnrichmentInput(version_id, MissingTimeFact.TIME_RANGE)],
                 client=_refusing(),
@@ -290,6 +292,89 @@ class TestFilenames:
         assert version.assumption == Assumption.LAST_STEP_IS_ONE_REPORTING_INTERVAL
         assert report.cannot_enrich == ()
 
+    def test_a_query_enriches_the_versions_it_finds(self, engine, a_dataset_version):
+        """`enrich_by_query` is `find_datasets`, then `enrich_by_id` on what it found"""
+        with Session(engine) as session:
+            ids = {}
+            for experiment in ("historical", "ssp245"):
+                ids[experiment] = _a_cmip6_version(
+                    session, a_dataset_version, experiment=experiment
+                )
+                _a_file(
+                    session,
+                    ids[experiment],
+                    f"tas_Amon_M_{experiment}_r1i1p1f1_gn_185001-194912.nc",
+                )
+            session.commit()
+
+            enrich_by_query(
+                session,
+                QueryCMIP6(experiment_id="historical", variable_id="tas"),
+                sources={InformationSource.FILENAME},
+                client=_refusing(),
+            )
+
+            rows = _rows(
+                session, DatasetVersionTimeRange, source=InformationSource.FILENAME
+            )
+
+        assert [row.dataset_version_id for row in rows] == [ids["historical"]]
+
+    def test_a_query_takes_the_version_filter(self, engine, a_dataset_version):
+        """The filter chooses which version a query enriches, as it does for `find`"""
+        with Session(engine) as session:
+            old_id = _a_cmip6_version(
+                session, a_dataset_version, experiment="historical"
+            )
+            old = session.get(DatasetVersion, old_id)
+            new = DatasetVersion(
+                dataset_id=old.dataset_id,
+                version="20271008",
+                is_latest=True,
+                retracted=True,
+            )
+            session.add(new)
+            session.flush()
+            new_id = flushed_id(new)
+            for version_id in (old_id, new_id):
+                _a_file(
+                    session,
+                    version_id,
+                    "tas_Amon_M_historical_r1i1p1f1_gn_185001-194912.nc",
+                )
+            session.commit()
+
+            query = QueryCMIP6(experiment_id="historical", variable_id="tas")
+            by_default = enrich_by_query(
+                session, query, sources={InformationSource.FILENAME}, client=_refusing()
+            )
+            by_any = enrich_by_query(
+                session,
+                query,
+                versions=VersionFilter.ANY,
+                sources={InformationSource.FILENAME},
+                client=_refusing(),
+            )
+
+        assert by_default.dataset_version_ids == (old_id,)
+        assert by_any.dataset_version_ids == (new_id,)
+
+    def test_a_query_matching_nothing_enriches_nothing(self, engine, a_dataset_version):
+        with Session(engine) as session:
+            _a_cmip6_version(session, a_dataset_version, experiment="historical")
+            session.commit()
+
+            report = enrich_by_query(
+                session,
+                QueryCMIP6(experiment_id="ssp585", variable_id="tas"),
+                client=_refusing(),
+            )
+
+            rows = _rows(session, DatasetVersionTimeRange)
+
+        assert report.dataset_version_ids == ()
+        assert rows == []
+
     def test_a_missing_file_shows_as_a_gap(self, engine, a_dataset_version):
         with Session(engine) as session:
             version_id = _a_cmip6_version(session, a_dataset_version)
@@ -305,7 +390,7 @@ class TestFilenames:
             )
             session.commit()
 
-            enrich_datasets(
+            enrich_by_id(
                 session, [EnrichmentInput(version_id, MissingTimeFact.TIME_RANGE)]
             )
             (version,) = _rows(session, DatasetVersionTimeRange)
@@ -327,7 +412,7 @@ class TestFilenames:
             )
             session.commit()
 
-            enrich_datasets(
+            enrich_by_id(
                 session, [EnrichmentInput(version_id, MissingTimeFact.TIME_RANGE)]
             )
             (file,) = _rows(session, FileTimeRange)
@@ -347,7 +432,7 @@ class TestFilenames:
             )
             session.commit()
 
-            enrich_datasets(session, [version_id], client=_refusing())
+            enrich_by_id(session, [version_id], client=_refusing())
             (version,) = _rows(session, DatasetVersionTimeRange)
 
         assert version.status == TimeRangeStatus.NO_TIME_AXIS
@@ -359,7 +444,7 @@ class TestFilenames:
             version_id = _a_cmip6_version(session, a_dataset_version)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session, [EnrichmentInput(version_id, MissingTimeFact.TIME_RANGE)]
             )
             rows = _rows(session, DatasetVersionTimeRange)
@@ -380,7 +465,7 @@ class TestFilenames:
             session.commit()
 
             wanted = {version_id: {InformationSource.FILENAME}}
-            enrich_datasets(session, [version_id], sources=wanted[version_id])
+            enrich_by_id(session, [version_id], sources=wanted[version_id])
 
             assert plan_enrichment(session, wanted) == {}
 
@@ -397,7 +482,7 @@ class TestHeaders:
             _downloaded(session, file_id, path)
             session.commit()
 
-            enrich_datasets(
+            enrich_by_id(
                 session,
                 [version_id],
                 sources={
@@ -430,7 +515,7 @@ class TestHeaders:
             session.commit()
 
             with _serving_file(path) as client:
-                enrich_datasets(
+                enrich_by_id(
                     session,
                     [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                     client=client,
@@ -462,7 +547,7 @@ class TestHeaders:
             session.delete(_rows(session, DatasetVersionTimeAxis)[0])
             session.commit()
 
-            enrich_datasets(
+            enrich_by_id(
                 session,
                 [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                 client=_refusing(),
@@ -492,7 +577,7 @@ class TestHeaders:
             session.commit()
 
             with _serving_file(path) as client:
-                enrich_datasets(
+                enrich_by_id(
                     session,
                     [tas, rsut],
                     sources={InformationSource.VARIABLE_ATTRIBUTES},
@@ -520,7 +605,7 @@ class TestExecutors:
             _downloaded(session, file_id, path)
             session.commit()
 
-            enrich_datasets(
+            enrich_by_id(
                 session,
                 [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                 client=_refusing(),
@@ -549,7 +634,7 @@ class TestExecutors:
             _downloaded(session, file_id, path)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                 client=_refusing(),
@@ -571,7 +656,7 @@ class TestExecutors:
             session.commit()
 
             with _serving_file(path) as client:
-                enrich_datasets(
+                enrich_by_id(
                     session,
                     [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                     client=client,
@@ -601,7 +686,7 @@ class TestBudgets:
             _downloaded(session, file_id, path)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [EnrichmentInput(version_id, MissingTimeFact.CALENDAR)],
                 client=_refusing(),
@@ -625,7 +710,7 @@ class TestBudgets:
             _downloaded(session, file_id, path)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [version_id],
                 sources={InformationSource.VARIABLE_VALUES},
@@ -648,7 +733,7 @@ class TestBudgets:
             session.commit()
 
             with _serving_file(path) as client:
-                report = enrich_datasets(
+                report = enrich_by_id(
                     session,
                     [version_id],
                     sources={InformationSource.VARIABLE_VALUES},
@@ -672,7 +757,7 @@ class TestTimeValues:
             _downloaded(session, file_id, path)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [version_id],
                 sources={InformationSource.FILENAME, InformationSource.VARIABLE_VALUES},
@@ -711,12 +796,12 @@ class TestTimeValues:
             _downloaded(session, file_id, path)
             session.commit()
 
-            enrich_datasets(session, [version_id], client=_refusing())
+            enrich_by_id(session, [version_id], client=_refusing())
             before = {
                 (row.source, row.units)
                 for row in _rows(session, DatasetVersionTimeRange)
             }
-            enrich_datasets(
+            enrich_by_id(
                 session,
                 [version_id],
                 sources={InformationSource.VARIABLE_VALUES},
@@ -908,7 +993,7 @@ class TestBranchPoints:
             parent, child, _ = _a_parent_and_child(session, a_dataset_version)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [EnrichmentInput(parent, MissingTimeFact.TIME_RANGE)],
                 client=_refusing(),
@@ -923,7 +1008,7 @@ class TestBranchPoints:
             parent, child, _ = _a_parent_and_child(session, a_dataset_version)
             session.commit()
 
-            report = enrich_datasets(
+            report = enrich_by_id(
                 session,
                 [EnrichmentInput(child, MissingTimeFact.BRANCH_POINT)],
                 client=_refusing(),

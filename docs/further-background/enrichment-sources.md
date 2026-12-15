@@ -395,7 +395,7 @@ Two things follow.
   so the enricher dispatches every retrieved artefact to *every* `parse_*` function that applies.
   That is what stops "we fetched the header for parents" and "we need the calendar"
   from turning into two fetches.
-- **`enrich_datasets` stops deciding what to record.**
+- **`enrich_by_id` stops deciding what to record.**
   It plans what to retrieve, retrieves it, hands it to the parsers,
   and writes what they return.
   What can be learnt from a source lives in that source's parser, and its tests,

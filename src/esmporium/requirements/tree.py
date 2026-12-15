@@ -178,7 +178,7 @@ class LineageStartsAtTargetError(ValueError):
             f"its lineage filed under {lineage_role!r} ({described}), "
             "so the lineage would be looking for an ancestor of the kind of dataset "
             "it starts from. "
-            "`esmporium.db.find_parents` stops at a dataset matching `until` and "
+            "`esmporium.db.find_parents_by_id` stops at a dataset matching `until` and "
             "records no parent for it, so this lineage would never resolve. "
             "Name the experiment the chain really ends at, or, to trace a dataset "
             "back to another of its own kind, say in `until` how the two differ."

@@ -597,7 +597,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
     Returns
     -------
     :
-        A provider, suitable for `find_parents(..., facts_provider=...)`
+        A provider, suitable for `find_parents_by_id(..., facts_provider=...)`
     """
 
     def provider(session: Session, dataset_version_ids: Collection[int]) -> None:

@@ -843,8 +843,8 @@ def matches(query: QueryProtocol, entry: CatalogueEntry) -> bool:
 #   once, with the lookup's [VersionFilter][(m).VersionFilter]: the newest version
 #   which passes, by version string, ties broken by id. Nothing after `find` chooses a
 #   version again. A parent's version is chosen when the parent link is recorded (see
-#   [esmporium.db.find_parents][]), and the filter is a check on that choice rather
-#   than a second one.
+#   [esmporium.db.find_parents_by_id][]), and the filter is a check on that choice
+#   rather than a second one.
 #
 #   TODO future: a requirement cannot yet ask for a particular version. The entry
 #   carries `version`, `is_latest` and `retracted`, so "prefer version X" is a ranking
@@ -994,7 +994,7 @@ class ParentStatus(str, Enum):
 
     This is not an answer about the data.
     Rather, it says that the question has not been asked.
-    Use [esmporium.db.find_parents][] to find the parents
+    Use [esmporium.db.find_parents_by_id][] to find the parents
     (a separate function because it can require network access,
     and we don't our requirements solving step to start firing off network requests
     without an explicit opt in).
@@ -1050,8 +1050,8 @@ class ParentStatus(str, Enum):
     say, when the caller asked for [NOT_RETRACTED][(m).VersionFilter.NOT_RETRACTED].
     No other release is substituted, because the recorded one is the release whose
     own parent was read. Asking differently e.g. with [ANY][(m).VersionFilter.ANY],
-    or recording a different release by running [esmporium.db.find_parents][] with a
-    `version_chooser`, can change this into finding a parent.
+    or recording a different release by running [esmporium.db.find_parents_by_id][]
+    with a `version_chooser`, can change this into finding a parent.
     """
 
 

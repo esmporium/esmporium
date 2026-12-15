@@ -3,7 +3,8 @@ Downloading many files, falling back across mirrors
 
 The entry points here know nothing about the database: they are handed
 [DownloadRequest][(m).]s and hand back [DownloadResult][(m).]s. The engine-taking
-entry point is [download][esmporium.db.download], in the database layer.
+entry points are [download_by_id][esmporium.db.download_by_id] and
+[download_by_query][esmporium.db.download_by_query], in the database layer.
 """
 
 from __future__ import annotations

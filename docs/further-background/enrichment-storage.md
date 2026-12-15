@@ -26,9 +26,9 @@ value types for a time step, units, an axis, a half-open range and a branch poin
 calendar arithmetic over `cftime`;
 a filename reader per project and a function combining a version's files into one range with a contiguity flag;
 and a `Covers` which answers `NeedsEnrichment` or `MissingFeature` into
-`SolveResult.couldnt_answer`, handing back `SolveResult.enrichment_inputs`.
+`SolveResult.couldnt_answer`, handing back `SolveResult.enrich_by_id_inputs`.
 
-Nothing records a time range yet, so `enrich_datasets(...)` does not exist.
+Nothing records a time range yet, so `enrich_by_id(...)` does not exist.
 
 ```text
    built (#71-#73)          fix what is built        store and enrich         Covers on a real DB
@@ -47,7 +47,7 @@ they are reused here for the revised set, and "What changed in review" maps old 
 |---|---|
 | 24 | **Six sources, each recorded as such**: `SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`, `VARIABLE_ATTRIBUTES`, `VARIABLE_VALUES`, `FIX`. What each gives, costs and can get wrong is [part two](enrichment-sources.md#the-short-version). |
 | 25 | **Readers: our own classic parser and `h5netcdf`, over one byte source** that is either HTTP ranges or a local file. No `netCDF4` extra. See [part two](enrichment-sources.md#what-reads-it). |
-| 26 | **Retrieve once, parse everything.** One pure `parse_*` function per source returns everything that source can say; a retrieval is handed to every parser that applies; `enrich_datasets` plans, retrieves and writes, and does not itself decide what is worth recording. Raw attributes are kept, as `DatasetRawDoc` keeps raw search records. |
+| 26 | **Retrieve once, parse everything.** One pure `parse_*` function per source returns everything that source can say; a retrieval is handed to every parser that applies; `enrich_by_id` plans, retrieves and writes, and does not itself decide what is worth recording. Raw attributes are kept, as `DatasetRawDoc` keeps raw search records. |
 | 27 | **Trust order, from most to least: `FIX`, `VARIABLE_VALUES`, then the published metadata (`SEARCH_RECORD`, `FILENAME`, `GLOBAL_ATTRIBUTES`).** `VARIABLE_ATTRIBUTES` are not in that order because nothing else records what they record: they are authoritative unless fixed. |
 | 28 | **Which row answers depends on the question, and the source always travels with the answer**, so a message built on filenames can say so and say how to check it. See "Choosing which row answers". |
 | 29 | **Disagreements between sources are kept and surfaced, never overwritten.** When a more trusted row is written, it is compared with the less trusted rows for the same version, and a disagreement is recorded. The more trusted row answers. |
@@ -55,7 +55,7 @@ they are reused here for the revised set, and "What changed in review" maps old 
 | 31 | **Published numbers are stored as published, and conversions are stored beside them.** A branch time published as a float stays a float with its units, untouched. Its position on the parent's recorded axis is computed at enrich time, with `cftime`, and stored as a separate, derived value naming what it was derived from, so the solve never has to convert. The first note's "no fractional years" (decision 4) is about how we *state and compare* extents, not about raw data. |
 | 32 | **A catalogue entry is one *version* of a dataset, chosen once, when it is found, and its `id` is that version's id.** `VersionFilter` is used by `find`, and by `parent_of` as a check on the parent version the link records, and nowhere after: not by `Covers`, not by the time lookups, not by the enricher, which is handed version ids. Enriching from a *query* goes through `find`, which is where the filter belongs. See "Fixes to what is built", PR R3. |
 | 33 | **`Covers` is only ever about branch alignment.** Its `align` argument goes; aligning on the calendar is `SameTimeRange`'s job (PLAN step 14). |
-| 34 | **A parent which has not been looked for is "not yet", not "no".** `NOT_LOOKED_FOR` (and `UNRESOLVED`) put a group in `couldnt_answer` pointing at `esmporium.db.find_parents`, as `NEEDS_ENRICHMENT` points at the enricher, rather than in `unsatisfied`. |
+| 34 | **A parent which has not been looked for is "not yet", not "no".** `NOT_LOOKED_FOR` (and `UNRESOLVED`) put a group in `couldnt_answer` pointing at `esmporium.db.find_parents_by_id`, as `NEEDS_ENRICHMENT` points at the enricher, rather than in `unsatisfied`. |
 | 35 | **`read_variable_attributes` returns the attributes it was asked for, and reports every attribute it found when it cannot find the ones it is looking for.** |
 | 36 | **Expensive retrievals are asked for, never defaulted into.** Reading time bounds is opt-in, per call. The default path is search records, filenames, and one 64 KiB prefix per simulation where a header is needed, read from a local copy where one exists (`prefer_local=True`, the default) and from a data node otherwise. |
 | 36b | **Enrichment reads only the first and last time bounds of a file, never every value.** Checking a file's contents for gaps, irregular steps or missing values is a different and much more expensive thing, and not enrichment. *One exception, added in C2:* climatology bounds are read in full when they are stored in one piece, because then it costs nothing and whether they meet end to end decides whether they give a range at all. |
@@ -179,7 +179,7 @@ So:
   (`DatasetParentLink.parent_dataset_version_id`, with its `version_choice`),
   and its `VersionFilter` is a **check** on that version, not a second choice:
   a recorded version the filter refuses is `NO_USABLE_VERSION`, with no fallback to another release.
-  The link's version is the one `find_parents` chose, through its `version_chooser`, and then climbed from,
+  The link's version is the one `find_parents_by_id` chose, through its `version_chooser`, and then climbed from,
   so it is the release whose own parent is recorded;
   picking another by the filter would read `NOT_LOOKED_FOR` at the next hop,
   overrule a chooser the user injected,
@@ -191,17 +191,17 @@ So:
 - `breaking`: every id a solve reports changes meaning, from dataset to version.
 - Enriching from a query is `find` then enrich, so the filter appears there and only there.
 - Decision 34 lands here: an unresolved parent puts the group in `couldnt_answer`
-  with a status pointing at `find_parents`, so coverage never has to break a deadlock with a filter.
+  with a status pointing at `find_parents_by_id`, so coverage never has to break a deadlock with a filter.
   The status is `NEEDS_FIND_PARENTS`, ranked between `MISSING_FEATURE_PLEASE_RAISE_ISSUE` and
   `NEEDS_ENRICHMENT` (a parent's facts cannot be named until it is found),
-  and `SolveResult.find_parents_inputs` carries the version ids each lineage stopped at,
-  which is what `find_parents` takes.
+  and `SolveResult.find_parents_by_id_inputs` carries the version ids each lineage stopped at,
+  which is what `find_parents_by_id` takes.
 - The developer note above `Catalogue` ("one entry describes one `Dataset` row, not one `DatasetVersion`")
   and the first note's "What does a catalogue entry carry, and for which version?"
   are updated to say this.
 - As built, beyond the above:
   `parent_of_dataset` is renamed `parent_of_version`, and `describing_version` and `version_filter` are deleted;
-  `plan_downloads` plans exactly the entries' versions and loses `latest_version_only`;
+  `plan_downloads_by_query` plans exactly the entries' versions and loses `latest_version_only`;
   `InMemoryCatalogue` applies the `VersionFilter` to each entry (`passes_version_filter`),
   without choosing one version per dataset;
   an entry's description in messages carries its version;
@@ -392,7 +392,7 @@ and `branch_time_in_child` that does not match the child's first bound.
 ## The enrich step (PRs C1 to C4)
 
 ```text
-enrich_datasets(session, inputs, *, sources=…, prefer_local=True, executors=…)
+enrich_by_id(session, inputs, *, sources=…, prefer_local=True, executors=…)
      │
      ├─ plan_enrichment            which versions, which files, which retrievals
      │      ├─ from_database          search records and filenames: no I/O
@@ -416,7 +416,7 @@ enrich_datasets(session, inputs, *, sources=…, prefer_local=True, executors=�
 ```
 
 - **`inputs` are version ids** (PR R3).
-  An `enrich_query(session, query, versions=…)` convenience calls `find` and passes the versions on;
+  An `enrich_by_query(session, query, versions=…)` convenience calls `find` and passes the versions on;
   that is the one place a `VersionFilter` meets enrichment.
 - **`sources`** says which sources may be used, defaulting to the cheap ones.
   This is also how a user double-checks: `sources={VARIABLE_VALUES}` for datasets whose answer looked wrong.
@@ -657,7 +657,7 @@ one alembic revision via `make migration MESSAGE="…"`, read by hand
 (autogenerate is a first draft and cannot see data migrations),
 and round-trip tests beside `tests/integration/db/test_headers_against_migrations.py`.
 
-### PR C4 — `enrich_datasets`, serial
+### PR C4 — `enrich_by_id`, serial
 
 Planning, retrieving (serially), parsing, recording, storing search records' time values,
 `sources`, `prefer_local`, and the check on branch-time fixes.
@@ -699,7 +699,7 @@ As built:
 - `TimeRangeStatus` moved from `db/schema.py` to `esmporium.datasets`, beside
   `TimeRangeRecord`, because the solve reads it.
 - Tests: `tests/integration/requirements/test_covers_against_database.py` runs the loop
-  offline (solve, `find_parents`, solve, enrich, solve, enrich, solve) on the recorded
+  offline (solve, `find_parents_by_id`, solve, enrich, solve, enrich, solve) on the recorded
   TaiESM1 header as a downloaded copy, and checks the answer against `InMemoryCatalogue`;
   `test_covers_live.py` runs it against ESGF under `end_to_end_live`
   (`make test-end-to-end`); `scripts/covers_demo.py` prints each stage.
@@ -730,7 +730,7 @@ As built:
   `BytesNotHeldError`, and `fetch()`, which gets them within the budget. Measured live
   on 2026-12-14, ten CMIP6 `tas` files with their time bounds, 8 threads, 8 per data
   node: 70.7 s before, 21.7 s after, against 90.7 s one at a time.
-- **`executors: Mapping[ReadLocation, Executor]`** on `enrich_datasets`,
+- **`executors: Mapping[ReadLocation, Executor]`** on `enrich_by_id`,
   `read_first_headers` and `build_header_facts_provider`, replacing `max_workers`;
   `read_headers` takes one `executor`. Local copies are read through the `LOCAL`
   executor; their locations are looked up in the calling thread first.
@@ -738,7 +738,7 @@ As built:
   1 MiB, as before) and `TIME_BOUNDS_READ_BUDGET` (32 requests, 2 MiB). Not scaled by
   file size: the requests follow the depth of the time variable's chunk index, not
   the size of the file. ACCESS-CM2 `piControl` needs 11 and now reads.
-  `enrich_datasets` takes `header_budget` and `time_bounds_budget`, and a version a
+  `enrich_by_id` takes `header_budget` and `time_bounds_budget`, and a version a
   budget stopped is reported in `cannot_enrich` naming the argument to raise.
 - **`TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop**
   (`HeaderReadOutcome.stops_this_file`).
@@ -776,7 +776,7 @@ make checks
 
 Then end to end against a populated database:
 search a small CMIP6 requirement, solve a `Covers` requirement against it,
-hand `result.enrichment_inputs` to `enrich_datasets(session, …)` unmodified,
+hand `result.enrich_by_id_inputs` to `enrich_by_id(session, …)` unmodified,
 and confirm that it writes a row for every version named,
 that a second `plan_enrichment` has nothing left to do,
 and that asking again with `sources={VARIABLE_VALUES}` adds rows without removing any.

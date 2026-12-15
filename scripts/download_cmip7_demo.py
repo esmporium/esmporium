@@ -27,9 +27,9 @@ from esmporium.db import (
     build_data_node_health_selector,
     build_result_processor,
     configure_sqlite_for_concurrency,
-    download,
+    download_by_query,
     download_summary,
-    plan_downloads,
+    plan_downloads_by_query,
     record_data_node_calls,
     routes_for_file,
 )
@@ -115,7 +115,7 @@ def print_plan(engine, query, root: Path) -> int:
         How many files are planned
     """
     with Session(engine) as session:
-        plan = plan_downloads(session, query, root)
+        plan = plan_downloads_by_query(session, query, root)
 
         print(f"\nplanned {len(plan)} file(s):")
         for item in plan:
@@ -231,7 +231,7 @@ def print_health_and_ranking(engine, query, root: Path) -> None:
 
     selector = build_data_node_health_selector(engine, since=None)
     with Session(engine) as session:
-        plan = plan_downloads(session, query, root, skip_done=False)
+        plan = plan_downloads_by_query(session, query, root, skip_done=False)
         if not plan:
             return
 
@@ -293,7 +293,7 @@ def main() -> None:
             else "\ndownloading..."
         )
         started = time.monotonic()
-        results = download(
+        results = download_by_query(
             engine,
             query,
             root,

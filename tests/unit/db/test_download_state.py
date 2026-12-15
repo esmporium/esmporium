@@ -23,11 +23,14 @@ from esmporium.db import (
     DownloadPlanItem,
     DownloadStatus,
     File,
+    UnknownDatasetVersionError,
     configure_sqlite_for_concurrency,
-    download,
+    download_by_id,
+    download_by_query,
     download_summary,
     mark_running,
-    plan_downloads,
+    plan_downloads_by_id,
+    plan_downloads_by_query,
     queue_downloads,
     record_data_node_calls,
     record_result,
@@ -201,7 +204,7 @@ def test_routes_for_a_file_keep_the_unfetchable_ones(engine, stored):
 def test_a_plan_finds_the_files_a_query_asks_for(engine, stored, tmp_path):
     """Query to datasets to versions to files to routes"""
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
 
     assert [item.request.dest.name for item in plan] == ["tas_a.nc", "tas_b.nc"]
     # The derived path, not anything stored: `id_project_specific` dotted into
@@ -216,7 +219,7 @@ def test_a_plan_finds_the_files_a_query_asks_for(engine, stored, tmp_path):
 def test_a_plan_for_a_query_matching_nothing_is_empty(engine, stored, tmp_path):
     """No datasets, no files, no error"""
     with Session(engine) as session:
-        plan = plan_downloads(
+        plan = plan_downloads_by_query(
             session, QueryCMIP6(experiment_id="nope", variable_id="nope"), tmp_path
         )
 
@@ -230,7 +233,7 @@ def test_queueing_is_idempotent(engine, stored, tmp_path):
     Identity here is the file: we either have it or we do not.
     """
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         queue_downloads(session, plan)
         queue_downloads(session, plan)
         session.commit()
@@ -452,7 +455,7 @@ def test_recording_a_result_with_no_file_id_is_refused(tmp_path, engine):
 def test_a_done_file_is_skipped_by_the_next_plan(engine, stored, tmp_path):
     """What `skip_done` is for: a second run does not re-download the archive"""
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         assert len(plan) == 2
 
         # Pretend the first one landed, and really put it on disk at the right size.
@@ -470,7 +473,8 @@ def test_a_done_file_is_skipped_by_the_next_plan(engine, stored, tmp_path):
         session.commit()
 
         assert [
-            item.request.dest.name for item in plan_downloads(session, QUERY, tmp_path)
+            item.request.dest.name
+            for item in plan_downloads_by_query(session, QUERY, tmp_path)
         ] == ["tas_b.nc"]
 
 
@@ -481,7 +485,7 @@ def test_a_file_deleted_behind_our_back_is_planned_again(engine, stored, tmp_pat
     A download record is our note of what we did, not a snapshot of the filesystem.
     """
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         first = plan[0]
         session.add(
             Download(
@@ -494,7 +498,7 @@ def test_a_file_deleted_behind_our_back_is_planned_again(engine, stored, tmp_pat
         )
         session.commit()
 
-        again = plan_downloads(session, QUERY, tmp_path)
+        again = plan_downloads_by_query(session, QUERY, tmp_path)
 
     assert [item.request.dest.name for item in again] == ["tas_a.nc", "tas_b.nc"]
 
@@ -502,7 +506,7 @@ def test_a_file_deleted_behind_our_back_is_planned_again(engine, stored, tmp_pat
 def test_a_wrong_sized_file_on_disk_is_planned_again(engine, stored, tmp_path):
     """Present but the wrong length is not the file we wanted"""
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         first = plan[0]
         first.request.dest.parent.mkdir(parents=True, exist_ok=True)
         first.request.dest.write_bytes(b"too short")
@@ -515,7 +519,7 @@ def test_a_wrong_sized_file_on_disk_is_planned_again(engine, stored, tmp_path):
         )
         session.commit()
 
-        again = plan_downloads(session, QUERY, tmp_path)
+        again = plan_downloads_by_query(session, QUERY, tmp_path)
 
     assert "tas_a.nc" in [item.request.dest.name for item in again]
 
@@ -530,7 +534,7 @@ def test_a_file_the_api_never_sized_is_taken_as_done_if_it_is_there(
     Failing it instead would re-download every unsized file on every run, forever.
     """
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         first = plan[0]
 
         # ESGF does not always publish a size, and then there is nothing to check
@@ -552,7 +556,7 @@ def test_a_file_the_api_never_sized_is_taken_as_done_if_it_is_there(
         )
         session.commit()
 
-        again = plan_downloads(session, QUERY, tmp_path)
+        again = plan_downloads_by_query(session, QUERY, tmp_path)
 
     assert [item.request.dest.name for item in again] == ["tas_b.nc"]
 
@@ -560,7 +564,7 @@ def test_a_file_the_api_never_sized_is_taken_as_done_if_it_is_there(
 def test_skip_done_false_plans_everything(engine, stored, tmp_path):
     """How to force a re-download, and it says which files are already here"""
     with Session(engine) as session:
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
         first = plan[0]
         first.request.dest.parent.mkdir(parents=True, exist_ok=True)
         first.request.dest.write_bytes(b"x" * 100)
@@ -574,7 +578,7 @@ def test_skip_done_false_plans_everything(engine, stored, tmp_path):
         )
         session.commit()
 
-        again = plan_downloads(session, QUERY, tmp_path, skip_done=False)
+        again = plan_downloads_by_query(session, QUERY, tmp_path, skip_done=False)
 
     assert len(again) == 2
     assert [item.already_here for item in again] == [True, False]
@@ -646,7 +650,7 @@ def test_only_the_newest_version_is_planned_by_default(engine, stored, tmp_path)
         )
         session.commit()
 
-        plan = plan_downloads(session, QUERY, tmp_path)
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
 
     # Only the new version's file, and under the new version's directory.
     assert [item.request.dest.name for item in plan] == ["tas_new.nc"]
@@ -668,13 +672,217 @@ def test_a_retracted_newer_version_is_not_planned(engine, stored, tmp_path):
         session.add(File(dataset_version_id=newer.id, filename="tas_new.nc", size=300))
         session.commit()
 
-        plan = plan_downloads(session, QUERY, tmp_path)
-        everything = plan_downloads(
+        plan = plan_downloads_by_query(session, QUERY, tmp_path)
+        everything = plan_downloads_by_query(
             session, QUERY, tmp_path, versions=VersionFilter.ANY
         )
 
     assert {item.request.dest.parent.name for item in plan} == {"v20200623"}
     assert [item.request.dest.name for item in everything] == ["tas_new.nc"]
+
+
+def add_newer_version(session, *, retracted=False):
+    """
+    Add a newer version of the stored dataset, with one file
+
+    Parameters
+    ----------
+    session
+        The session to write with
+
+    retracted
+        Whether the new version is retracted
+
+    Returns
+    -------
+    :
+        The new version's id
+    """
+    version = session.exec(select(DatasetVersion)).first()
+    newer = DatasetVersion(
+        dataset_id=version.dataset_id,
+        version="20261101",
+        is_latest=True,
+        retracted=retracted,
+    )
+    session.add(newer)
+    session.flush()
+    session.add(File(dataset_version_id=newer.id, filename="tas_new.nc", size=300))
+    session.commit()
+
+    return newer.id
+
+
+def test_a_plan_by_id_is_the_plan_by_query_for_the_same_versions(
+    engine, stored, tmp_path
+):
+    """A query is only a way of choosing versions; the plan comes from the versions"""
+    with Session(engine) as session:
+        by_query = plan_downloads_by_query(session, QUERY, tmp_path)
+        by_id = plan_downloads_by_id(session, [stored["version_id"]], tmp_path)
+
+    assert by_id == by_query
+    assert [item.request.dest.name for item in by_id] == ["tas_a.nc", "tas_b.nc"]
+
+
+def test_a_plan_by_id_ignores_the_order_and_repeats_it_is_given(
+    engine, stored, tmp_path
+):
+    """
+    A parent shared by two lineages is named twice by a solve, and planned once
+
+    The plan's order is the versions', not the caller's, so the same ids always give
+    the same plan.
+    """
+    with Session(engine) as session:
+        newer_id = add_newer_version(session)
+        older_id = stored["version_id"]
+
+        plan = plan_downloads_by_id(
+            session, [newer_id, older_id, newer_id, older_id], tmp_path
+        )
+        again = plan_downloads_by_id(session, [older_id, newer_id], tmp_path)
+
+    assert [item.request.dest.name for item in plan] == [
+        "tas_a.nc",
+        "tas_b.nc",
+        "tas_new.nc",
+    ]
+    assert again == plan
+
+
+def test_a_plan_by_id_refuses_a_version_it_does_not_hold(engine, stored, tmp_path):
+    """An id is a request for something specific, so an unknown one is an error"""
+    with (
+        Session(engine) as session,
+        pytest.raises(UnknownDatasetVersionError, match="999") as excinfo,
+    ):
+        plan_downloads_by_id(session, [stored["version_id"], 999], tmp_path)
+
+    assert excinfo.value.dataset_version_ids == (999,)
+
+
+def test_a_plan_by_id_of_nothing_is_empty(engine, stored, tmp_path):
+    """No ids is a plan with nothing in it, not a plan of everything"""
+    with Session(engine) as session:
+        assert plan_downloads_by_id(session, [], tmp_path) == ()
+
+
+def test_a_retracted_version_asked_for_by_id_is_planned(engine, stored, tmp_path):
+    """No version filter applies to ids: asking for a version by id is the choice"""
+    with Session(engine) as session:
+        retracted_id = add_newer_version(session, retracted=True)
+
+        plan = plan_downloads_by_id(session, [retracted_id], tmp_path)
+
+    assert [item.request.dest.name for item in plan] == ["tas_new.nc"]
+    assert plan[0].dataset_version_id == retracted_id
+
+
+def test_download_by_id_runs_the_whole_flow_offline(engine, stored, tmp_path):
+    """Plan, queue, fetch, record -- through the id entry point"""
+    root = tmp_path / "downloads"
+    bodies = {"tas_a.nc": b"a" * 100, "tas_b.nc": b"b" * 200}
+
+    with Session(engine) as session:
+        for row in session.exec(select(File)).all():
+            row.checksum = hashlib.sha256(bodies[row.filename]).hexdigest()
+            row.checksum_type = "SHA256"
+            session.add(row)
+        session.commit()
+
+    def handler(request):
+        name = str(request.url).rsplit("/", 1)[-1]
+        return httpx.Response(200, content=bodies[name])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    results = download_by_id(engine, [stored["version_id"]], root, client=client)
+
+    assert len(results) == 2
+    assert all(result.succeeded for result in results)
+
+    with Session(engine) as session:
+        rows = session.exec(select(Download)).all()
+        assert {row.file_id for row in rows} == set(stored["file_ids"])
+        assert all(row.status == DownloadStatus.DONE for row in rows)
+
+    assert download_by_id(engine, [stored["version_id"]], root, client=client) == ()
+
+
+def test_a_plan_by_id_leaves_out_what_is_already_done(engine, stored, tmp_path):
+    """`skip_done` means the same by id as by query"""
+    with Session(engine) as session:
+        (first, _) = plan_downloads_by_id(session, [stored["version_id"]], tmp_path)
+        first.request.dest.parent.mkdir(parents=True, exist_ok=True)
+        first.request.dest.write_bytes(b"x" * 100)
+        session.add(
+            Download(
+                file_id=first.file_id,
+                status=DownloadStatus.DONE,
+                path=str(first.request.dest),
+                size_bytes=100,
+            )
+        )
+        session.commit()
+
+        plan = plan_downloads_by_id(session, [stored["version_id"]], tmp_path)
+        everything = plan_downloads_by_id(
+            session, [stored["version_id"]], tmp_path, skip_done=False
+        )
+
+    assert [item.request.dest.name for item in plan] == ["tas_b.nc"]
+    assert [(item.request.dest.name, item.already_here) for item in everything] == [
+        ("tas_a.nc", True),
+        ("tas_b.nc", False),
+    ]
+
+
+def test_download_by_id_refuses_an_unknown_version_before_queueing_anything(
+    engine, stored, tmp_path
+):
+    """One bad id stops the run before it starts, rather than part way through"""
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500)))
+
+    with pytest.raises(UnknownDatasetVersionError, match="999"):
+        download_by_id(engine, [stored["version_id"], 999], tmp_path, client=client)
+
+    with Session(engine) as session:
+        assert session.exec(select(Download)).all() == []
+
+
+def test_download_by_query_passes_the_version_filter_on(engine, stored, tmp_path):
+    """The engine-taking query entry point chooses versions as the plan does"""
+    with Session(engine) as session:
+        newer_id = add_newer_version(session, retracted=True)
+        new_file = session.exec(
+            select(File).where(File.dataset_version_id == newer_id)
+        ).one()
+        node = session.exec(select(DataNode)).one()
+        session.add(
+            DataAccess(
+                dataset_version_id=newer_id,
+                file_id=new_file.id,
+                data_node_id=node.id,
+                service=AccessService.HTTPS,
+                container_format=ContainerFormat.NETCDF,
+                url="https://esgf.example.org/tas_new.nc",
+                raw_json="{}",
+            )
+        )
+        session.commit()
+
+    def handler(request):
+        return httpx.Response(200, content=b"n" * 300)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    results = download_by_query(
+        engine, QUERY, tmp_path, versions=VersionFilter.ANY, client=client
+    )
+
+    assert [result.request.dest.name for result in results] == ["tas_new.nc"]
+    assert all(result.succeeded for result in results)
 
 
 def test_download_runs_the_whole_flow_offline(engine, stored, tmp_path):
@@ -702,7 +910,7 @@ def test_download_runs_the_whole_flow_offline(engine, stored, tmp_path):
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
 
-    results = download(
+    results = download_by_query(
         engine,
         QUERY,
         root,
@@ -729,7 +937,7 @@ def test_download_runs_the_whole_flow_offline(engine, stored, tmp_path):
         assert download_summary(session).n_outstanding == 0
 
     # And a second run has nothing to do.
-    assert download(engine, QUERY, root, client=client) == ()
+    assert download_by_query(engine, QUERY, root, client=client) == ()
 
 
 def test_a_file_being_downloaded_right_now_says_so(engine, stored):
@@ -812,7 +1020,7 @@ def test_downloading_in_parallel_records_every_file(stored_on_disk, tmp_path):
 
         return httpx.Response(200, content=bodies[name])
 
-    results = download(
+    results = download_by_query(
         engine,
         QUERY,
         root,

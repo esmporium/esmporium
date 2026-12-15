@@ -2242,7 +2242,7 @@ def _needs(
     return NeedsEnrichment(
         f"{subject}: {what}, so whether it is covered is not yet known rather than "
         f"known to be no -- {remedy}. Run the enricher over "
-        "`result.enrichment_inputs` and solve again.",
+        "`result.enrich_by_id_inputs` and solve again.",
         inputs=tuple(
             EnrichmentInput(dataset_version_id=entry.id, missing=missing)
             for entry in entries

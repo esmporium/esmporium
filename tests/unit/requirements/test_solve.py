@@ -1265,9 +1265,9 @@ def test_a_lineage_stops_at_the_first_match(dataset):
 
 def test_a_lineage_cannot_start_where_it_says_to_stop():
     # A chain ends at a dataset matching `until`, so it cannot start at one:
-    # `find_parents` stops there and records no parent, so nothing would ever resolve
-    # it. Refused where it is written, because every dataset this leaf can select is
-    # already at the target.
+    # `find_parents_by_id` stops there and records no parent, so nothing would ever
+    # resolve it. Refused where it is written, because every dataset this leaf can
+    # select is already at the target.
     with pytest.raises(LineageStartsAtTargetError, match="selects only datasets"):
         traced(child=Query(variable="tas", experiment="piControl"))
 
@@ -1317,10 +1317,10 @@ def test_a_lineage_which_was_never_read_says_so(dataset):
     assert not result.unsatisfied
     group = result.couldnt_answer[ONLY_GROUP]
     assert group.status is ExplanationStatusNotOk.NEEDS_FIND_PARENTS
-    assert result.find_parents_inputs == (1,)
+    assert result.find_parents_by_id_inputs == (1,)
     rendered = result.explain()
     assert "nothing has read a parent for" in rendered
-    assert "esmporium.db.find_parents" in rendered
+    assert "esmporium.db.find_parents_by_id" in rendered
 
 
 def test_find_parents_starts_from_where_the_chain_stopped(dataset):
@@ -1335,7 +1335,53 @@ def test_find_parents_starts_from_where_the_chain_stopped(dataset):
     assert result.couldnt_answer[ONLY_GROUP].status is (
         ExplanationStatusNotOk.NEEDS_FIND_PARENTS
     )
-    assert result.find_parents_inputs == (2,)
+    assert result.find_parents_by_id_inputs == (2,)
+
+
+def test_download_inputs_are_every_satisfied_dataset_and_its_parents(dataset):
+    # Two scenarios share one historical and one control, and a third has no parent
+    # recorded yet, so its group is not an answer and is left out.
+    ssp126 = dataset(1, experiment="ssp126")
+    ssp585 = dataset(2, experiment="ssp585")
+    historical = dataset(3)
+    control = dataset(4, experiment="piControl")
+    ssp245 = dataset(5, experiment="ssp245")
+    catalogue = InMemoryCatalogue(
+        entries=(ssp126, ssp585, historical, control, ssp245),
+        parents={1: 3, 2: 3, 3: 4, 4: None},
+    )
+
+    result = solve(
+        traced(
+            child=Query(variable="tas", experiment=("ssp126", "ssp585", "ssp245")),
+            group_by=(*GROUP_BY, "experiment"),
+        ),
+        catalogue,
+    )
+
+    assert len(result.satisfied) == 2
+    assert len(result.couldnt_answer) == 1
+    # In group order, the shared parents once each.
+    assert result.download_by_id_inputs == (1, 3, 4, 2)
+
+
+def test_download_inputs_are_empty_when_nothing_is_satisfied(dataset):
+    # A lineage nobody has followed: the group is not an answer, so nothing in it is
+    # worth downloading yet, not even the child the leaf did find.
+    result = solve(traced(), InMemoryCatalogue(entries=(dataset(1),)))
+
+    assert not result.satisfied
+    assert result.download_by_id_inputs == ()
+
+
+def test_download_inputs_include_every_dataset_in_a_role(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(dataset(1, grid_label="gn"), dataset(2, grid_label="gr"))
+    )
+
+    result = solve(tas_requirement(cardinality=Cardinality.ALL), catalogue)
+
+    assert result.download_by_id_inputs == (1, 2)
 
 
 def test_a_parent_release_the_filter_refuses_says_so(dataset):
