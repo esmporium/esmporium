@@ -1647,11 +1647,6 @@ What follows from that:
   `.where(version=("20191112", "20191214"))`. A set says which versions count; when a
   dataset has more than one of them, `find` still chooses one, the newest, until
   step 17 lets the requirement rank them.
-- **A pin never multiplies entries.** `find` gives one entry per dataset, whatever
-  is pinned, so `Cardinality` counts datasets exactly as it does now. A pinned leaf
-  which matches several datasets (no `member_id`, say) gives each of them at the
-  pinned version, and a dataset which has none of the pinned versions is not a
-  candidate.
 - **It is applied inside `find`, not as a `Constraint`.** `find` chooses an entry's
   version once (the newest that passes the `VersionFilter`), and a constraint only
   judges that choice afterwards: it would reject the newest version and never see
@@ -1680,8 +1675,7 @@ Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
 `test_pinned_child_version_carries_to_parent`,
 `test_pinned_parent_version_mismatch_is_unsatisfied`,
 `test_pinned_version_reaches_search_plan_without_v`,
-`test_pinned_version_set_chooses_newest_pinned`,
-`test_pinned_leaf_gives_one_entry_per_dataset`.
+`test_pinned_version_set_chooses_newest_pinned`.
 
 ## 17. Rework `prefer`
 
