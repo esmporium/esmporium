@@ -113,7 +113,7 @@ interpreted.
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
 | **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
-| 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
+| 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
@@ -180,6 +180,7 @@ the constraint at once.
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
+| [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -257,7 +258,7 @@ read from search records, filenames and file headers, in parallel and within a b
 -- and `Covers` answers against it, from search to an answer against live ESGF.
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
 Step 13 is done too, so a requirement can say "this or else that" and "this if it is
-there", and step 14 is built, so one role can be used in several named parts and their
+there", and step 14 is done, so one role can be used in several named parts and their
 datasets checked for spanning the same period. Next is step 15; the order from there is in the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
@@ -1556,6 +1557,8 @@ What landed differently from the sketch above, and why:
   exactly as before.
 
 ## 14. `scope` and `SameTimeRange`
+
+DONE: See PR #91.
 
 *Was R9, where it was called `namespace`. Let's settle on `scope` unless the code reads
 better the other way when we get there.*
