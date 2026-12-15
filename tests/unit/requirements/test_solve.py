@@ -1655,7 +1655,7 @@ def test_a_later_alternative_is_used_and_says_so(dataset):
 
     assert set(group.roles) == {"uas", "vas"}
     assert group.notes == (
-        "any_of(sfcWind | uas & vas): used uas & vas (alternative 2 of 2); "
+        "any_of(sfcWind | (uas & vas)): used uas & vas (alternative 2 of 2); "
         "sfcWind unsatisfied",
     )
     # The one which was tried and passed over is still in the explanation, so a
@@ -1683,7 +1683,7 @@ def test_the_label_brackets_an_any_of_and_names_an_optional():
         optional(leaf(Query(variable="clt"), "clt")),
     )
 
-    assert _label(tree) == "tas & (sfcWind | uas & vas) & optional(clt)"
+    assert _label(tree) == "tas & (sfcWind | (uas & vas)) & optional(clt)"
 
 
 def test_alternatives_with_one_role_are_named_by_what_tells_them_apart():

@@ -860,7 +860,7 @@ class _Context:
     before it: which dataset's parent to ask for is only known once the leaf has
     chosen, so unlike a leaf's candidates these lookups cannot be done up front.
     """
-    found: Mapping[_LookupKey, tuple[CatalogueEntry, ...]]
+    found: Mapping[LookupKey, tuple[CatalogueEntry, ...]]
     """
     What a leaf asks the catalogue -> its answer, before grouping
 
@@ -1939,6 +1939,35 @@ def _alternative_names(node: AnyOf) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _joined_alternatives(node: AnyOf) -> str:
+    """
+    Get an `any_of`'s alternatives, named and joined with `|`
+
+    An alternative named by the several roles of an `all_of` is bracketed, so that
+    what is one alternative reads as one: `(rlut & rsdt & rsut) | rtmt` rather than
+    `rlut & rsdt & rsut | rtmt`, which asks the reader to know which of `&` and `|`
+    binds tighter. Only here, where alternatives sit side by side; a name on its own,
+    as in "used uas & vas", needs no brackets.
+
+    Parameters
+    ----------
+    node
+        The `any_of`
+
+    Returns
+    -------
+    :
+        The alternatives, e.g. `sfcWind | (uas & vas)`
+    """
+    joined = []
+    for child, name in zip(node.children, _alternative_names(node), strict=True):
+        several_roles = isinstance(child, AllOf) and len(child.children) > 1
+        named_by_roles = name == _label(child)
+        joined.append(f"({name})" if several_roles and named_by_roles else name)
+
+    return " | ".join(joined)
+
+
 def _label(node: Node) -> str:
     """
     Name a node in a way which says which node it is
@@ -1966,8 +1995,8 @@ def _label(node: Node) -> str:
 
     if isinstance(node, AnyOf):
         # Bracketed, so that one inside an `all_of` reads unambiguously:
-        # `tas & (rlut & rsdt & rsut | rtmt)`.
-        return f"({' | '.join(_alternative_names(node))})"
+        # `tas & ((rlut & rsdt & rsut) | rtmt)`.
+        return f"({_joined_alternatives(node)})"
 
     if isinstance(node, OptionalNode):
         # Bracketed for the same reason, so that it is clear how much is optional:
@@ -2095,7 +2124,7 @@ def _failure_inputs(
 
 def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
     names = _alternative_names(node)
-    label = f"any_of({' | '.join(names)})"
+    label = f"any_of({_joined_alternatives(node)})"
     total = len(names)
     tried: list[NodeResultNotOk] = []
 
@@ -2304,7 +2333,7 @@ def facets_read(requirement: Requirement) -> frozenset[str]:
     return frozenset(named)
 
 
-_LookupKey = tuple[
+LookupKey = tuple[
     tuple[tuple[str, tuple[str, ...]], ...],
     tuple[tuple[str, tuple[str, ...]], ...],
     VersionFilter,
@@ -2348,7 +2377,7 @@ def time_info_read(requirement: Requirement) -> bool:
     return any(reads_time_info(constraint) for constraint in constraints)
 
 
-def _lookup_key(leaf: Leaf, requirement: Requirement) -> _LookupKey:
+def _lookup_key(leaf: Leaf, requirement: Requirement) -> LookupKey:
     """
     Get what decides the answer to a leaf's lookup
 
@@ -2381,7 +2410,7 @@ def _lookup_key(leaf: Leaf, requirement: Requirement) -> _LookupKey:
 
 def _candidates_by_lookup(
     requirement: Requirement, catalogue: Catalogue
-) -> dict[_LookupKey, tuple[CatalogueEntry, ...]]:
+) -> dict[LookupKey, tuple[CatalogueEntry, ...]]:
     """
     Ask the catalogue once per distinct question
 
@@ -2416,7 +2445,7 @@ def _candidates_by_lookup(
     needs = facets_read(requirement)
     needs_time_info = time_info_read(requirement)
 
-    answers: dict[_LookupKey, tuple[CatalogueEntry, ...]] = {}
+    answers: dict[LookupKey, tuple[CatalogueEntry, ...]] = {}
     for _, each_leaf in walk_leaves(requirement.tree):
         key = _lookup_key(each_leaf, requirement)
         if key not in answers:
@@ -2506,7 +2535,7 @@ def _check_project_facets_are_shared(
 # `group_by=("project", "product")` is the way through,
 # and costs nothing because `project` is a column.
 def _group_values(
-    requirement: Requirement, found: Mapping[_LookupKey, tuple[CatalogueEntry, ...]]
+    requirement: Requirement, found: Mapping[LookupKey, tuple[CatalogueEntry, ...]]
 ) -> list[tuple[str | None, ...]]:
     """
     Discover the groups, as the group facets' values every leaf's candidates take
