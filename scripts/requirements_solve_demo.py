@@ -5,7 +5,7 @@ Sits beside the search demos (`search_cmipx.py`, `check_query_values_demo.py`) a
 answers a different question. Those ask "what exists that matches these facets?". This
 asks "do I have everything one analysis needs, *together*, and for which models?".
 
-Six scenes, each a use case the solver is built for:
+Eight scenes, each a use case the solver is built for:
 
 1. everything is there, for both models
 2. one leaf, several variables, `variable` in `group_by` -- one group per variable
@@ -13,6 +13,9 @@ Six scenes, each a use case the solver is built for:
 4. two datasets fit one role and nothing chooses between them: ambiguous...
 5. ...and the same requirement with `prefer` set, which settles it...
 6. ...or with `cardinality=Cardinality.ALL`, which keeps every candidate instead
+7. `optional`: abrupt-4xCO2 is required, abrupt-2xCO2 and abrupt-0p5xCO2 are used
+   where a model has them and left out where it does not
+8. `any_of`: wind speed, or failing that its two components, chosen model by model
 
 Then two short epilogues:
 reading the datasets back out of a solution,
@@ -36,9 +39,12 @@ from esmporium.requirements import (
     Cardinality,
     CatalogueEntry,
     InMemoryCatalogue,
+    Node,
     SolveResult,
     all_of,
+    any_of,
     leaf,
+    optional,
     requirement,
     solve,
 )
@@ -86,6 +92,14 @@ def show(title: str, result: SolveResult) -> None:
     # to widen a query, set `prefer`, or accept the loss.
     print(result.explain())
     print()
+
+    # Notes are how a satisfied group says what is worth knowing about it -- an
+    # optional part left out, a later alternative used -- without walking the tree.
+    for key, solution in sorted(result.satisfied.items()):
+        for note in solution.notes:
+            print(f"note for {dict(key)['model']}: {note}")
+    if any(solution.notes for solution in result.satisfied.values()):
+        print()
 
 
 # ------------------------------------------------------------------ 1. all satisfied
@@ -176,6 +190,108 @@ KEEPS_EVERY_GRID = requirement(
 )
 
 
+# ------------------------------------------------------------------- 7. optional
+
+ABRUPT_4X = ("abrupt-4xCO2", "abrupt4xCO2")
+"""Both spellings of abrupt-4xCO2, an alias: a model published one or the other"""
+
+
+def gregory_from(experiment: str | tuple[str, ...], label: str) -> Node:
+    """
+    Get the Gregory regression's three datasets, from one abrupt experiment
+
+    Each experiment's roles need their own names, because all three experiments sit
+    in one group and a role names one dataset. Here that is done by hand, with
+    `label` in front of each role. Step 14's `scope` is what will do it properly,
+    giving `abrupt2x.tas` rather than `abrupt2x-tas`.
+    """
+    return all_of(
+        *(
+            leaf(Query(variable=variable), f"{label}-{variable}")
+            for variable in ("tas", "rsdt", "rlut")
+        )
+    ).where(Query(experiment=experiment))
+
+
+# abrupt-4xCO2 is the experiment the method is built on, so it is required. The 2x and
+# 0.5x experiments sharpen the estimate where a model ran them, but most did not, and
+# a model without them still has an answer.
+GREGORY_WITH_OPTIONAL_EXPERIMENTS = requirement(
+    name="gregory-abrupt",
+    tree=all_of(
+        gregory_from(ABRUPT_4X, "abrupt4x"),
+        optional(gregory_from("abrupt-2xCO2", "abrupt2x")),
+        optional(gregory_from("abrupt-0p5xCO2", "abrupt0p5x")),
+    ),
+    group_by=("model", "variant_label"),
+    where=Query(reporting_interval="mon"),
+)
+
+# CanESM5 ran all three. ACCESS-CM2 ran abrupt-4xCO2 (as `abrupt4xCO2`, the other
+# spelling) and abrupt-2xCO2, but its abrupt-2xCO2 is missing rlut, and it never ran
+# abrupt-0p5xCO2. MIROC6 ran only abrupt-2xCO2, so it lacks the required experiment.
+ABRUPT_RUNS = InMemoryCatalogue(
+    entries=tuple(
+        catalogue_entry(200 + index, model, variable, experiment)
+        for index, (model, experiment, variable) in enumerate(
+            (
+                *(
+                    ("CanESM5", experiment, variable)
+                    for experiment in ("abrupt-4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
+                    for variable in ("tas", "rsdt", "rlut")
+                ),
+                *(
+                    ("ACCESS-CM2", "abrupt4xCO2", variable)
+                    for variable in ("tas", "rsdt", "rlut")
+                ),
+                ("ACCESS-CM2", "abrupt-2xCO2", "tas"),
+                ("ACCESS-CM2", "abrupt-2xCO2", "rsdt"),
+                *(
+                    ("MIROC6", "abrupt-2xCO2", variable)
+                    for variable in ("tas", "rsdt", "rlut")
+                ),
+            )
+        )
+    )
+)
+
+
+# --------------------------------------------------------------------- 8. any_of
+
+# The design note's own example of an alternative: near-surface wind speed directly,
+# or else its eastward and northward components to compute it from. The order is the
+# preference, and each model is solved on its own, so two models can take different
+# alternatives.
+WIND = requirement(
+    name="wind-speed",
+    tree=any_of(
+        leaf(Query(variable="sfcWind"), "sfcWind"),
+        all_of(leaf(Query(variable="uas"), "uas"), leaf(Query(variable="vas"), "vas")),
+    ).where(Query(experiment="historical")),
+    group_by=("model", "variant_label"),
+    where=Query(reporting_interval="mon"),
+)
+
+# CanESM5 has everything, so the first alternative wins and its uas and vas are not
+# used. ACCESS-CM2 has only the components. MIROC6 has uas but not vas, so neither
+# alternative is complete.
+WIND_RUNS = InMemoryCatalogue(
+    entries=tuple(
+        catalogue_entry(300 + index, model, variable, "historical")
+        for index, (model, variable) in enumerate(
+            (
+                ("CanESM5", "sfcWind"),
+                ("CanESM5", "uas"),
+                ("CanESM5", "vas"),
+                ("ACCESS-CM2", "uas"),
+                ("ACCESS-CM2", "vas"),
+                ("MIROC6", "uas"),
+            )
+        )
+    )
+)
+
+
 def main() -> None:
     """Run each scene in turn."""
     show(
@@ -210,6 +326,16 @@ def main() -> None:
     show(
         "6. The same tie, with `cardinality=Cardinality.ALL`: both grids are kept",
         solve(KEEPS_EVERY_GRID, TWO_GRIDS),
+    )
+
+    show(
+        "7. abrupt-4xCO2 required, abrupt-2xCO2 and abrupt-0p5xCO2 optional",
+        solve(GREGORY_WITH_OPTIONAL_EXPERIMENTS, ABRUPT_RUNS),
+    )
+
+    show(
+        "8. sfcWind, or else uas and vas: each model takes the first it can",
+        solve(WIND, WIND_RUNS),
     )
 
     # What a solution is actually *for*: the datasets to do the analysis with,

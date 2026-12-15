@@ -59,10 +59,12 @@ from esmporium.requirements.relations import Ancestors, Lineage, Relation
 from esmporium.requirements.roles import ROLE_SEPARATOR
 from esmporium.requirements.tree import (
     AllOf,
+    AnyOf,
     Cardinality,
     Leaf,
     Node,
     NotANodeError,
+    OptionalNode,
     Requirement,
     effective_query,
     walk_leaves,
@@ -78,9 +80,6 @@ A value can be `None` because a facet can be: CMIP5 has no concept of a grid, so
 """
 
 
-# TODO future:
-# One more joins these later: `"absent"`, when an optional part is dropped. Nothing here
-# can produce it yet, so it is deliberately absent rather than defined and unreachable.
 class ExplanationStatusOk(str, Enum):
     """
     Ways in which (part of) a requirement can be met
@@ -97,6 +96,20 @@ class ExplanationStatusOk(str, Enum):
     This marks the line in the explanation which says what is not ideal about it, and
     the same message is on the solution's
     [notes][(m).Solution.notes] for anything which wants to act on it.
+    """
+
+    ABSENT = "absent"
+    """
+    An optional part was not satisfied, so it was left out
+
+    On the *ok* side, for the same reason as `DEGRADED`: leaving it out is what
+    `optional` asked for, so the group is satisfied without it. Its roles are missing
+    from the solution's roles, and the solution's [notes][(m).Solution.notes] say
+    which part was left out and why.
+
+    Only an *unsatisfied* part is left out. One which is ambiguous, or which could not
+    be answered yet, is reported as that instead, so that "we have not looked yet" is
+    never read as "it is not there".
     """
 
 
@@ -419,10 +432,9 @@ class Explanation:
         return "\n".join([line, *(part.render(indent + 1) for part in self.parts)])
 
 
-# TODO future as tree grows:
-# One more field joins `roles`, `lineages` and `notes` as the tree grows: `choices`,
-# which alternative an `any_of` used. It is not here yet, because nothing can put
-# anything in it yet.
+# A note for developers: which alternative an `any_of` used is deliberately not a field
+# here. It is in the explanation and the notes, and an analysis which needs to know
+# can read which roles were filled.
 @dataclass(frozen=True)
 class NodeResultOk:
     """
@@ -830,12 +842,14 @@ class _Context:
     before it: which dataset's parent to ask for is only known once the leaf has
     chosen, so unlike a leaf's candidates these lookups cannot be done up front.
     """
-    found: Mapping[str, tuple[CatalogueEntry, ...]]
+    found: Mapping[_LookupKey, tuple[CatalogueEntry, ...]]
     """
-    Role path -> its leaf's candidates, before grouping
+    What a leaf asks the catalogue -> its answer, before grouping
 
-    Built once by [_candidates_by_role][(m)._candidates_by_role], because a leaf's
-    candidates are the same in every group.
+    Built once by [_candidates_by_lookup][(m)._candidates_by_lookup], because a leaf's
+    candidates are the same in every group. Keyed by the question rather than by role
+    path, because two alternatives of an `any_of` can fill the same role with
+    different queries. Read with [_lookup_key][(m)._lookup_key].
     """
     needs_facets: frozenset[str]
     """
@@ -1775,7 +1789,11 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
 
     # The candidates were found once, before any group was evaluated; a group is a
     # filter applied to them here rather than part of the question asked for them.
-    candidates = [entry for entry in ctx.found[path] if _in_group(entry, ctx)]
+    candidates = [
+        entry
+        for entry in ctx.found[_lookup_key(leaf, ctx.requirement)]
+        if _in_group(entry, ctx)
+    ]
     if not candidates:
         return NodeResultNotOk(
             ExplanationStatusNotOk.UNSATISFIED,
@@ -1823,6 +1841,86 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
     return _evaluate_constraints(leaf.constraints, filled, ctx, path, role_prefix)
 
 
+def _distinguishing_facets(alternatives: Sequence[Node]) -> list[str]:
+    """
+    Name each of several alternatives by the facets which tell it apart from the others
+
+    For alternatives which fill the same roles, and so would get the same label: what
+    separates them is in their queries, e.g. daily data or monthly.
+
+    Parameters
+    ----------
+    alternatives
+        The alternatives, which fill the same roles
+
+    Returns
+    -------
+    :
+        For each alternative, every facet its leaves set to a value the same role does
+        not have in all of the others, as `facet=value`, deduplicated and sorted, or
+        an empty string if nothing in their queries differs
+    """
+    facets_by_role = [
+        {
+            f"{role_prefix}{each_leaf.role}": set_facets(each_leaf.query)
+            for role_prefix, each_leaf in walk_leaves(alternative)
+        }
+        for alternative in alternatives
+    ]
+
+    names = []
+    for mine in facets_by_role:
+        differing: set[str] = set()
+        for role, facets in mine.items():
+            for facet, values in facets.items():
+                if any(
+                    other.get(role, {}).get(facet) != values for other in facets_by_role
+                ):
+                    differing.add(f"{facet}={'|'.join(values)}")
+
+        names.append(", ".join(sorted(differing)))
+
+    return names
+
+
+def _alternative_names(node: AnyOf) -> tuple[str, ...]:
+    """
+    Name each alternative of an `any_of`, so that a reader can tell them apart
+
+    An alternative is named by its label, i.e. the roles below it. Alternatives which
+    would share a label -- the same roles, asked for differently -- are named by
+    what differs in their queries instead, e.g. `reporting_interval=day` and
+    `reporting_interval=mon`, because that is what a reader needs to know.
+
+    Parameters
+    ----------
+    node
+        The `any_of`
+
+    Returns
+    -------
+    :
+        One name per alternative, in order
+
+        A name falls back to the label when the alternatives sharing it differ in
+        nothing but their lineage or checks, which is legitimate (a strict check
+        first, a looser one second) but has no facet to name it by.
+    """
+    labels = [_label(child) for child in node.children]
+    names = list(labels)
+    for label in set(labels):
+        sharing = [index for index, each in enumerate(labels) if each == label]
+        if len(sharing) == 1:
+            continue
+
+        distinguished = _distinguishing_facets([node.children[i] for i in sharing])
+        for index, name in zip(sharing, distinguished, strict=True):
+            if name:
+                names[index] = name
+
+    return tuple(names)
+
+
 def _label(node: Node) -> str:
     """
     Name a node in a way which says which node it is
@@ -1848,14 +1946,23 @@ def _label(node: Node) -> str:
     if isinstance(node, AllOf):
         return " & ".join(_label(child) for child in node.children)
 
+    if isinstance(node, AnyOf):
+        # Bracketed, so that one inside an `all_of` reads unambiguously:
+        # `tas & (rlut & rsdt & rsut | rtmt)`.
+        return f"({' | '.join(_alternative_names(node))})"
+
+    if isinstance(node, OptionalNode):
+        # Bracketed for the same reason, so that it is clear how much is optional:
+        # `optional(rlut & rsdt)` rather than `optional rlut & rsdt`.
+        return f"optional({_label(node.child)})"
+
     raise NotANodeError(node)
 
 
-# TODO: note on future (delete this once arrives)
-# Concatenating rather than replacing. Two used parts of a tree cannot
-# share a role today (`all_of` refuses it), but the nodes which make a role
-# legitimately repeatable are coming, and silently dropping half of a role
-# would be a bad way to find that out.
+# Concatenating rather than replacing. Two used parts of a tree never share a role:
+# `all_of` refuses it, and the alternatives of an `any_of`, which may repeat one, are
+# never used together. Should that ever stop being true, a role holding too many
+# datasets is a much easier way to find out than half of it silently dropped.
 def _merge(results: Sequence[NodeResultOk], explanation: Explanation) -> NodeResultOk:
     roles: dict[str, tuple[CatalogueEntry, ...]] = {}
     lineages: dict[str, tuple[Lineage, ...]] = {}
@@ -1916,12 +2023,159 @@ def _eval_all_of(node: AllOf, ctx: _Context, role_prefix: str) -> NodeResult:
     )
 
 
+def _why(explanation: Explanation) -> str:
+    """
+    Get the first reason given anywhere in an explanation which is not ok
+
+    Parameters
+    ----------
+    explanation
+        Explanation of something which was not satisfied
+
+    Returns
+    -------
+    :
+        `subject: message` of the first explanation, depth first, which is not ok and
+        says why, or the top-level status if none does
+    """
+    if isinstance(explanation.status, ExplanationStatusNotOk) and explanation.message:
+        return f"{explanation.subject}: {explanation.message}"
+
+    for part in explanation.parts:
+        if isinstance(part.status, ExplanationStatusNotOk):
+            return _why(part)
+
+    return str(explanation.status.value)
+
+
+def _failure_inputs(
+    failures: Sequence[NodeResultNotOk],
+) -> tuple[tuple[EnrichmentInput, ...], tuple[int, ...]]:
+    """
+    Get every failure's enrichment and find-parents inputs, in order
+
+    Parameters
+    ----------
+    failures
+        The failures
+
+    Returns
+    -------
+    :
+        Their enrichment inputs, then their find-parents inputs
+    """
+    return (
+        tuple(each for failure in failures for each in failure.enrich_by_id_inputs),
+        tuple(
+            each for failure in failures for each in failure.find_parents_by_id_inputs
+        ),
+    )
+
+
+def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
+    names = _alternative_names(node)
+    label = f"any_of({' | '.join(names)})"
+    total = len(names)
+    tried: list[NodeResultNotOk] = []
+
+    def ranked(index: int) -> str:
+        return f"{names[index]} (alternative {index + 1} of {total})"
+
+    # In order, stopping at the first which is not plainly unsatisfied. Unlike
+    # `_eval_all_of`, the later children are deliberately not evaluated: they are not
+    # used, so what is wrong with them is not what is wrong with the group.
+    for index, child in enumerate(node.children):
+        result = _eval_tree(child, ctx, role_prefix)
+        explanations = (*(each.explanation for each in tried), result.explanation)
+
+        if isinstance(result, NodeResultOk):
+            notes = result.notes
+            if index > 0:
+                # The alternatives passed over are named as well as the one used,
+                # because "why not my first choice?" is what a reader will ask.
+                notes = (
+                    f"{label}: used {ranked(index)}; "
+                    f"{', '.join(names[:index])} unsatisfied",
+                    *notes,
+                )
+
+            return replace(
+                result,
+                explanation=Explanation(
+                    label,
+                    ExplanationStatusOk.SATISFIED,
+                    f"used {ranked(index)}",
+                    parts=explanations,
+                ),
+                notes=notes,
+            )
+
+        tried.append(result)
+
+        # Ambiguous, or not answered yet: the next alternative might well be
+        # satisfied, but using it would be reading "we could not tell" as "no".
+        if result.status is not ExplanationStatusNotOk.UNSATISFIED:
+            enrich_inputs, find_parents_inputs = _failure_inputs(tried)
+            message = f"{ranked(index)} is {result.status.value}"
+            untried = names[index + 1 :]
+            if untried:
+                were = "was" if len(untried) == 1 else "were"
+                message = f"{message}, so {', '.join(untried)} {were} not tried"
+
+            return NodeResultNotOk(
+                result.status,
+                Explanation(label, result.status, message, parts=explanations),
+                enrich_by_id_inputs=enrich_inputs,
+                find_parents_by_id_inputs=find_parents_inputs,
+            )
+
+    enrich_inputs, find_parents_inputs = _failure_inputs(tried)
+
+    return NodeResultNotOk(
+        ExplanationStatusNotOk.UNSATISFIED,
+        Explanation(
+            label,
+            ExplanationStatusNotOk.UNSATISFIED,
+            f"none of {', '.join(names)} is satisfied",
+            parts=tuple(each.explanation for each in tried),
+        ),
+        enrich_by_id_inputs=enrich_inputs,
+        find_parents_by_id_inputs=find_parents_inputs,
+    )
+
+
+def _eval_optional(node: OptionalNode, ctx: _Context, role_prefix: str) -> NodeResult:
+    result = _eval_tree(node.child, ctx, role_prefix)
+
+    # Only a plain "no" makes the part absent. Ambiguous, or not answered yet, goes up
+    # as it is, so that it is settled rather than quietly dropped.
+    if (
+        not isinstance(result, NodeResultNotOk)
+        or result.status is not ExplanationStatusNotOk.UNSATISFIED
+    ):
+        return result
+
+    label = _label(node)
+
+    return NodeResultOk(
+        {},
+        Explanation(label, ExplanationStatusOk.ABSENT, parts=(result.explanation,)),
+        notes=(f"{label} absent: {_why(result.explanation)}",),
+    )
+
+
 def _eval_tree(node: Node, ctx: _Context, role_prefix: str) -> NodeResult:
     if isinstance(node, Leaf):
         return _eval_leaf(node, ctx, role_prefix)
 
     if isinstance(node, AllOf):
         return _eval_all_of(node, ctx, role_prefix)
+
+    if isinstance(node, AnyOf):
+        return _eval_any_of(node, ctx, role_prefix)
+
+    if isinstance(node, OptionalNode):
+        return _eval_optional(node, ctx, role_prefix)
 
     raise NotANodeError(node)
 
@@ -2073,11 +2327,42 @@ def time_info_read(requirement: Requirement) -> bool:
     return any(reads_time_info(constraint) for constraint in constraints)
 
 
-def _candidates_by_role(
-    requirement: Requirement, catalogue: Catalogue
-) -> dict[str, tuple[CatalogueEntry, ...]]:
+def _lookup_key(leaf: Leaf, requirement: Requirement) -> _LookupKey:
     """
-    Ask the catalogue once per distinct question, and map each leaf to its answer
+    Get what decides the answer to a leaf's lookup
+
+    Parameters
+    ----------
+    leaf
+        The leaf
+
+    requirement
+        Requirement being solved
+
+    Returns
+    -------
+    :
+        The key, the same for every leaf which asks the same question
+
+    Raises
+    ------
+    ClashingFacetsError
+        The leaf's effective query sets the same facet in more than one place
+    """
+    asked = asked_facets(effective_query(leaf, requirement.where))
+
+    return (
+        tuple(sorted(asked.modelled.items())),
+        tuple(sorted(asked.literal.items())),
+        requirement.versions,
+    )
+
+
+def _candidates_by_lookup(
+    requirement: Requirement, catalogue: Catalogue
+) -> dict[_LookupKey, tuple[CatalogueEntry, ...]]:
+    """
+    Ask the catalogue once per distinct question
 
     A leaf's candidates do not depend on the group: the group is a filter applied to
     them afterwards, in [_in_group][(m)._in_group]. So the lookup a leaf needs is the
@@ -2095,9 +2380,12 @@ def _candidates_by_role(
     Returns
     -------
     :
-        Role path -> the datasets its leaf's query matches, before grouping
+        Each distinct question (see [_lookup_key][(m)._lookup_key]) -> the datasets
+        it matches, before grouping
 
         Two leaves asking the same question share one answer, and so one lookup.
+        Keyed by the question rather than the role path, because two alternatives of
+        an `any_of` may fill one role with different questions.
 
     Raises
     ------
@@ -2107,27 +2395,18 @@ def _candidates_by_role(
     needs = facets_read(requirement)
     needs_time_info = time_info_read(requirement)
 
-    found: dict[str, tuple[CatalogueEntry, ...]] = {}
     answers: dict[_LookupKey, tuple[CatalogueEntry, ...]] = {}
-    for role_prefix, each_leaf in walk_leaves(requirement.tree):
-        query = effective_query(each_leaf, requirement.where)
-        asked = asked_facets(query)
-        key: _LookupKey = (
-            tuple(sorted(asked.modelled.items())),
-            tuple(sorted(asked.literal.items())),
-            requirement.versions,
-        )
+    for _, each_leaf in walk_leaves(requirement.tree):
+        key = _lookup_key(each_leaf, requirement)
         if key not in answers:
             answers[key] = catalogue.find(
-                query,
+                effective_query(each_leaf, requirement.where),
                 versions=requirement.versions,
                 needs_facets=needs,
                 needs_time_info=needs_time_info,
             )
 
-        found[f"{role_prefix}{each_leaf.role}"] = answers[key]
-
-    return found
+    return answers
 
 
 def _unanswerable_facets(
@@ -2206,7 +2485,7 @@ def _check_project_facets_are_shared(
 # `group_by=("project", "product")` is the way through,
 # and costs nothing because `project` is a column.
 def _group_values(
-    requirement: Requirement, found: Mapping[str, tuple[CatalogueEntry, ...]]
+    requirement: Requirement, found: Mapping[_LookupKey, tuple[CatalogueEntry, ...]]
 ) -> list[tuple[str | None, ...]]:
     """
     Discover the groups, as the group facets' values every leaf's candidates take
@@ -2217,8 +2496,8 @@ def _group_values(
         Requirement being solved
 
     found
-        Role path -> its leaf's candidates, as
-        [_candidates_by_role][(m)._candidates_by_role] built them
+        Each distinct question -> its candidates, as
+        [_candidates_by_lookup][(m)._candidates_by_lookup] built them
 
     Returns
     -------
@@ -2246,8 +2525,8 @@ def _group_values(
     # [_check_project_facets_are_shared][(m)._check_project_facets_are_shared] are
     # counts of, so collapsing them here would change what those say.
     candidates: list[CatalogueEntry] = []
-    for role_prefix, leaf in walk_leaves(requirement.tree):
-        candidates.extend(found[f"{role_prefix}{leaf.role}"])
+    for _, leaf in walk_leaves(requirement.tree):
+        candidates.extend(found[_lookup_key(leaf, requirement)])
 
     if not candidates:
         return []
@@ -2332,7 +2611,7 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
     }
 
     needs = facets_read(requirement)
-    found = _candidates_by_role(requirement, catalogue)
+    found = _candidates_by_lookup(requirement, catalogue)
 
     facets = group_facets(requirement)
     for group_values in _group_values(requirement, found):

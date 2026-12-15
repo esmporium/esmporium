@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import pytest
 
+from esmporium.datasets import TimeDelta, TimeStep
 from esmporium.query import Query, QueryCMIP5
 from esmporium.requirements import (
     Ancestors,
     Cardinality,
+    Covers,
     ExplanationStatusNotOk,
     ExplanationStatusOk,
     InMemoryCatalogue,
@@ -24,8 +26,10 @@ from esmporium.requirements import (
     UnrankableFacetError,
     VersionFilter,
     all_of,
+    any_of,
     asked_facets,
     leaf,
+    optional,
     requirement,
     solve,
 )
@@ -37,6 +41,8 @@ from esmporium.requirements.solve import (
     facets_read,
     time_info_read,
 )
+
+from .catalogues import branched_at, catalogue_with_time_info, recorded_range
 
 GROUP_BY = ("model", "variant_label")
 """What these tests use to group by, unless grouping is the point"""
@@ -1603,3 +1609,362 @@ def test_a_solve_loads_time_only_when_a_constraint_reads_it():
             tree=leaf(Query(variable="tas"), "tas").with_constraints(ReadsTime())
         )
     )
+
+
+# ------------------------------------------------------------- any_of and optional
+
+WIND = any_of(
+    leaf(Query(variable="sfcWind"), "sfcWind"),
+    all_of(leaf(Query(variable="uas"), "uas"), leaf(Query(variable="vas"), "vas")),
+)
+"""Wind speed, or failing that both of its components"""
+
+NO_PADDING_EITHER_SIDE = (TimeDelta(0, TimeStep.YEARS), TimeDelta(0, TimeStep.YEARS))
+"""The control has to cover the run, and not a step more"""
+
+
+def wind_requirement() -> Requirement:
+    """Get a requirement whose whole tree is one `any_of`"""
+    return requirement(name="wind", tree=WIND, group_by=GROUP_BY)
+
+
+def test_alternative_chosen_in_order(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(1, variable="sfcWind"),
+            dataset(2, variable="uas"),
+            dataset(3, variable="vas"),
+        )
+    )
+
+    (group,) = solve(wind_requirement(), catalogue).satisfied.values()
+
+    # Both alternatives are there, and the first wins without the second being used.
+    assert set(group.roles) == {"sfcWind"}
+    assert not group.notes
+    assert "alternative 1" in group.explanation.render()
+
+
+def test_a_later_alternative_is_used_and_says_so(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(dataset(2, variable="uas"), dataset(3, variable="vas"))
+    )
+
+    (group,) = solve(wind_requirement(), catalogue).satisfied.values()
+
+    assert set(group.roles) == {"uas", "vas"}
+    assert group.notes == (
+        "any_of(sfcWind | uas & vas): used uas & vas (alternative 2 of 2); "
+        "sfcWind unsatisfied",
+    )
+    # The one which was tried and passed over is still in the explanation, so a
+    # reader can see why the preferred data was not used.
+    rendered = group.explanation.render()
+    assert "[unsatisfied] sfcWind: no dataset matches variable=sfcWind" in rendered
+
+
+def test_no_alternative_satisfied_is_unsatisfied(dataset):
+    catalogue = InMemoryCatalogue(entries=(dataset(2, variable="uas"),))
+
+    result = solve(wind_requirement(), catalogue)
+
+    group = result.unsatisfied[ONLY_GROUP]
+    (tree_explanation,) = group.explanation.parts
+    assert tree_explanation.message == "none of sfcWind, uas & vas is satisfied"
+    # Every alternative tried is explained, not only the last.
+    assert len(tree_explanation.parts) == len(WIND.children)
+
+
+def test_the_label_brackets_an_any_of_and_names_an_optional():
+    tree = all_of(
+        leaf(Query(variable="tas"), "tas"),
+        WIND,
+        optional(leaf(Query(variable="clt"), "clt")),
+    )
+
+    assert _label(tree) == "tas & (sfcWind | uas & vas) & optional(clt)"
+
+
+def test_alternatives_with_one_role_are_named_by_what_tells_them_apart():
+    # The roles are the same, so a label built from them would say `amoc | amoc`.
+    amoc = any_of(
+        leaf(Query(variable="msftmz"), "amoc"),
+        leaf(Query(variable="msftyz"), "amoc"),
+    )
+
+    assert _label(amoc) == "(variable=msftmz | variable=msftyz)"
+
+
+def test_only_the_alternatives_sharing_a_label_are_renamed():
+    tree = any_of(
+        leaf(Query(variable="tas", reporting_interval="day"), "tas"),
+        leaf(Query(variable="tas", reporting_interval="mon"), "tas"),
+        leaf(Query(variable="ts"), "ts"),
+    )
+
+    assert _label(tree) == "(reporting_interval=day | reporting_interval=mon | ts)"
+
+
+def test_alternatives_differing_only_in_their_checks_keep_their_labels():
+    # A strict check first and a looser one second is a fair thing to write, and has
+    # no facet to be named by, so the roles name it and the rank tells them apart.
+    strict = Covers(role="control", mode="containment", pad=NO_PADDING_EITHER_SIDE)
+    tree = any_of(
+        leaf(Query(variable="tas"), "tas")
+        .with_lineage(TO_CONTROL)
+        .with_constraints(strict),
+        leaf(Query(variable="tas"), "tas").with_lineage(TO_CONTROL),
+    )
+
+    assert _label(tree) == "(tas | tas)"
+
+
+def test_the_last_alternative_stopping_names_nothing_after_it(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(2, variable="uas", grid_label="gn"),
+            dataset(3, variable="uas", grid_label="gr"),
+            dataset(4, variable="vas"),
+        )
+    )
+
+    result = solve(wind_requirement(), catalogue)
+
+    (tree_explanation,) = result.ambiguous[ONLY_GROUP].explanation.parts
+    assert tree_explanation.message == "uas & vas (alternative 2 of 2) is ambiguous"
+
+
+def test_alternatives_with_one_role_are_judged_on_their_own_candidates(dataset):
+    # The same role under two different questions: daily if there is any, monthly
+    # otherwise. Each alternative has to be judged on what its own query found, so
+    # two questions filing their answers under one role must not share them.
+    daily_or_monthly = requirement(
+        name="daily-or-monthly",
+        tree=any_of(
+            leaf(Query(variable="tas", reporting_interval="day"), "tas"),
+            leaf(Query(variable="tas", reporting_interval="mon"), "tas"),
+        ),
+        group_by=GROUP_BY,
+    )
+
+    only_monthly = InMemoryCatalogue(entries=(dataset(1, reporting_interval="mon"),))
+    (group,) = solve(daily_or_monthly, only_monthly).satisfied.values()
+    assert group.one("tas").reporting_interval == "mon"
+    # Both alternatives fill `tas`, so they are named by what tells them apart.
+    assert group.notes == (
+        "any_of(reporting_interval=day | reporting_interval=mon): "
+        "used reporting_interval=mon (alternative 2 of 2); "
+        "reporting_interval=day unsatisfied",
+    )
+
+    only_daily = InMemoryCatalogue(entries=(dataset(2, reporting_interval="day"),))
+    (group,) = solve(daily_or_monthly, only_daily).satisfied.values()
+    assert group.one("tas").reporting_interval == "day"
+    assert not group.notes
+
+
+def test_alternative_applies_to_whole_lineage(dataset):
+    # The first alternative's dataset is there, but its chain ends before reaching a
+    # control. A lineage is part of a leaf, so that alternative is unsatisfied and the
+    # next one is used.
+    either_field = requirement(
+        name="either-field",
+        tree=any_of(
+            leaf(Query(variable="tas", experiment="historical"), "field"),
+            leaf(Query(variable="ts", experiment="historical"), "field"),
+        ).with_lineage(TO_CONTROL),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(1, variable="tas"),
+            dataset(2, variable="ts"),
+            dataset(3, variable="ts", experiment="piControl"),
+        ),
+        parents={1: None, 2: 3, 3: None},
+    )
+
+    (group,) = solve(either_field, catalogue).satisfied.values()
+
+    assert group.one("field").variable == "ts"
+    assert group.one("control.field").id == 3
+
+
+def test_ambiguity_is_not_skipped_by_any_of(dataset):
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(1, variable="sfcWind", grid_label="gn"),
+            dataset(2, variable="sfcWind", grid_label="gr"),
+            dataset(3, variable="uas"),
+            dataset(4, variable="vas"),
+        )
+    )
+
+    result = solve(wind_requirement(), catalogue)
+
+    # The second alternative would have been satisfied, but using it would read "we
+    # could not choose" as "there is none".
+    assert not result.satisfied
+    (tree_explanation,) = result.ambiguous[ONLY_GROUP].explanation.parts
+    assert tree_explanation.message == (
+        "sfcWind (alternative 1 of 2) is ambiguous, so uas & vas was not tried"
+    )
+
+
+def test_a_question_not_answered_yet_is_not_skipped_by_any_of(dataset):
+    # Nothing has read a parent for the first alternative's dataset, so whether it
+    # would do is not known yet, and the second is not tried in its place.
+    either_field = requirement(
+        name="either-field",
+        tree=any_of(
+            leaf(Query(variable="tas", experiment="historical"), "field"),
+            leaf(Query(variable="ts", experiment="historical"), "field"),
+        ).with_lineage(TO_CONTROL),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(
+        entries=(
+            dataset(1, variable="tas"),
+            dataset(2, variable="ts"),
+            dataset(3, variable="ts", experiment="piControl"),
+        ),
+        parents={2: 3, 3: None},
+    )
+
+    result = solve(either_field, catalogue)
+
+    group = result.couldnt_answer[ONLY_GROUP]
+    assert group.status is ExplanationStatusNotOk.NEEDS_FIND_PARENTS
+    assert result.find_parents_by_id_inputs == (1,)
+
+
+def test_optional_part_missing_is_absent(dataset):
+    tas_and_maybe_clt = requirement(
+        name="tas-and-maybe-clt",
+        tree=all_of(
+            leaf(Query(variable="tas"), "tas"),
+            optional(leaf(Query(variable="clt"), "clt")),
+        ),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(entries=(dataset(1),))
+
+    (group,) = solve(tas_and_maybe_clt, catalogue).satisfied.values()
+
+    assert set(group.roles) == {"tas"}
+    assert group.notes == (
+        "optional(clt) absent: clt: no dataset matches variable=clt "
+        "for model=ModelA, variant_label=r1i1p1f1",
+    )
+    assert "[absent] optional(clt)" in group.explanation.render()
+
+
+def test_optional_part_present_is_used(dataset):
+    tas_and_maybe_clt = requirement(
+        name="tas-and-maybe-clt",
+        tree=all_of(
+            leaf(Query(variable="tas"), "tas"),
+            optional(leaf(Query(variable="clt"), "clt")),
+        ),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(entries=(dataset(1), dataset(2, variable="clt")))
+
+    (group,) = solve(tas_and_maybe_clt, catalogue).satisfied.values()
+
+    assert set(group.roles) == {"tas", "clt"}
+    assert not group.notes
+
+
+def test_an_optional_part_not_answered_yet_is_passed_on(dataset):
+    # Absent would say "there is no clt", which nobody knows yet: its parent has not
+    # been read.
+    tas_and_maybe_clt = requirement(
+        name="tas-and-maybe-clt",
+        tree=all_of(
+            leaf(Query(variable="tas"), "tas"),
+            optional(
+                leaf(
+                    Query(variable="clt", experiment="historical"), "clt"
+                ).with_lineage(TO_CONTROL)
+            ),
+        ),
+        group_by=GROUP_BY,
+    )
+    catalogue = InMemoryCatalogue(entries=(dataset(1), dataset(2, variable="clt")))
+
+    result = solve(tas_and_maybe_clt, catalogue)
+
+    assert not result.satisfied
+    assert result.couldnt_answer[ONLY_GROUP].status is (
+        ExplanationStatusNotOk.NEEDS_FIND_PARENTS
+    )
+
+
+ZEC_WITH_OPTIONAL_NBP = requirement(
+    name="zec",
+    tree=all_of(
+        leaf(Query(variable="tas"), "tas"),
+        optional(leaf(Query(variable="nbp"), "nbp")),
+    )
+    .where(Query(experiment="1pctCO2"))
+    .with_lineage(TO_CONTROL)
+    .with_constraints(
+        Covers(role="control", mode="containment", pad=NO_PADDING_EITHER_SIDE)
+    ),
+    group_by=GROUP_BY,
+)
+"""tas, and nbp if it is there, each of which its own control has to cover"""
+
+
+@pytest.fixture
+def carbon_catalogue(dataset):
+    """
+    Get a factory for a catalogue for `ZEC_WITH_OPTIONAL_NBP`, given where nbp's
+    control ends
+
+    Each run spans 1800 months, branching 1200 months into its control, so a control
+    has to reach month 3000 to cover it. tas's control always does.
+    """
+
+    def factory(control_of_nbp_ends):
+        entries = (
+            dataset(1, experiment="1pctCO2"),
+            dataset(2, experiment="1pctCO2", variable="nbp"),
+            dataset(3, experiment="piControl"),
+            dataset(4, experiment="piControl", variable="nbp"),
+        )
+
+        return catalogue_with_time_info(
+            entries=entries,
+            parents={1: 3, 2: 4, 3: None, 4: None},
+            time_ranges={
+                1: recorded_range(0, 1800),
+                2: recorded_range(0, 1800),
+                3: recorded_range(0, 12000),
+                4: recorded_range(0, control_of_nbp_ends),
+            },
+            branch_points={1: branched_at(1200), 2: branched_at(1200)},
+        )
+
+    return factory
+
+
+def test_optional_run_with_too_short_control_is_absent(carbon_catalogue):
+    catalogue = carbon_catalogue(control_of_nbp_ends=1500)
+
+    (group,) = solve(ZEC_WITH_OPTIONAL_NBP, catalogue).satisfied.values()
+
+    # nbp was found, and failing its check is what made it absent, not the group.
+    assert set(group.roles) == {"tas", "control.tas"}
+    (note,) = group.notes
+    assert note.startswith("optional(nbp) absent: nbp: Covers: ")
+
+
+def test_optional_run_with_long_enough_control_is_used(carbon_catalogue):
+    catalogue = carbon_catalogue(control_of_nbp_ends=12000)
+
+    (group,) = solve(ZEC_WITH_OPTIONAL_NBP, catalogue).satisfied.values()
+
+    assert set(group.roles) == {"tas", "control.tas", "nbp", "control.nbp"}
+    assert not group.notes

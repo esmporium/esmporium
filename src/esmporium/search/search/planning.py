@@ -208,7 +208,10 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
 
         key = _dedupe_key(query)
         if key in found:
-            found[key][1].append(path)
+            # The alternatives of an `any_of` may fill one role with the same query,
+            # which is still one role asking once.
+            if path not in found[key][1]:
+                found[key][1].append(path)
         else:
             found[key] = (query, [path])
 
