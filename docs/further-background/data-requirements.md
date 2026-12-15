@@ -260,14 +260,17 @@ flowchart TD
 
 - **`Ancestors(until=..., role=..., max_hops=16)`** walks the parent links a parent walk recorded (`esmporium.db.find_parents_by_id`, from file headers or the search index depending on the project). `until` is a query, written in any style, and **every** facet it sets has to match — so in practice it names the experiment and nothing else, which is what "walk back to the control" means: `Query(experiment=("piControl", "esm-piControl"))`. Naming more is allowed and occasionally right, but note that a query written in a project's own names sets `project` for you, which then has to match too. `until` is tested against each *parent*, never against the dataset the lineage hangs off, so a chain can pass through a dataset of the kind it is looking for, stopping at the first parent which matches. It cannot *start* at one: `find_parents_by_id` stops at a dataset matching `until` and records no parent for it, so a lineage which began there would have nothing to walk, however many times the walk was run. A leaf which can only select such datasets is refused when the requirement is built; a leaf which selects one among others reports it unsatisfied when solved. To trace a dataset back to another of its own kind, say in `until` how the two differ, e.g. by naming the ancestor's `variant_label`. `role` is **required**, names the dataset it stops at, and is what constraints refer to: e.g. write `role="piControl"` when walking back to piControl, `role="historical"` when that is where you stop. The experiment (facet) value should be written correctly. No hardcoding of where to stop, that is the user's role. `max_hops` is a guard rather than the stopping rule, set well above any real lineage, and is the same guard under the same name as `find_parents_by_id`'s.
 - **`Sibling(query, match_on=..., role=...)`** matches facets instead. piClim-histall and piClim-control are both children of piControl, so ERF needs this.
-- **`Aux(query, required=, match=, via=, also_for_lineage=)`** is auxiliary data, **named explicitly** by the user: sftlf for land variables, sftof for ocean ones, and areacella, areacello or areacellr. There is no built-in mapping.
-  - `via="match"` (the default) compares facets level by level. The default is a **single strict level** (model, grid, experiment, variant), so fallbacks are opt-in: see `FX_FALLBACK` in the use cases.
-  - `via="link"` follows dataset-to-dataset links. **This is where all of it should end up:** esmporium links at ingestion, once, so every analysis reads the same answer instead of redoing the matching. `match` stays as the fallback for whatever is not linked yet, and should be rare.
+- **`Aux(query, required=, also_for_lineage=)`** is auxiliary data, **named explicitly** by the user: sftlf for land variables, sftof for ocean ones, and areacella, areacello or areacellr. There is no built-in mapping.
+  - The solve only follows **links**, recorded once at enrichment so every analysis reads the same answer. There is no matching at solve time. A dataset with no link for the role is unsatisfied, with a reason saying how to create the link.
   - `also_for_lineage` (True by default) says whether the control needs the auxiliary data too.
 
-Proposed esmporium work: create those links from each file's **`cell_measures`** attribute only, e.g. tas → areacella.
-`cell_methods` names an area type, not a variable, so it isn't used.
-Picking *which* areacella dataset to link is also strict by default, with fallbacks opt-in and recorded on the link.
+Links are made at enrichment, in two ways:
+
+- **Cell areas, automatically**, from each file's **`cell_measures`** attribute, e.g. tas → areacella. A file whose `cell_measures` is wrong is corrected through fixes.
+  `cell_methods` names an area type, not a variable, so it isn't used.
+- **Land and sea fractions, by opt-in rules**, because no attribute records them. The user passes rules to enrichment saying which fraction serves which variables, and how to match them: strict by default (model, grid, experiment, variant), with fallback levels opt-in.
+
+A link goes from one dataset version to another and records what made it (`cell_measures` or the rule's name). A link to a retracted version is kept, and whether it may be used is decided at solve time, as it is for parents.
 
 ## Constraints
 

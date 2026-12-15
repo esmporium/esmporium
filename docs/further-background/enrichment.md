@@ -508,7 +508,7 @@ is argued out here rather than assumed.
    `Fail`. As a field, the question becomes "were these loaded?", which already has
    a typed error (`UnloadedFacetError`) carrying its own remedy in the message.
 2. *It scales with constraints, not with catalogues.* Every future constraint needing
-   a stored fact — `Aux` and `linked` (step 15), anything download- or
+   a stored fact — `Aux` and `linked` (step 18), anything download- or
    checksum-aware — would otherwise mean another protocol and another runtime-raise
    path. As fields it is one mechanism with one loading flag.
 3. *The reason it was not done this way has gone.* #69 kept it on the catalogue partly
@@ -533,7 +533,7 @@ is argued out here rather than assumed.
    field on an entry even in principle: "this model must have published at least
    three `variant_label`s" is a question about *how many other rows exist*, not about
    any one dataset. A weaker second example is **local availability** ("only use what
-   is already downloaded", cf. PLAN step 21), which is not a property of the dataset
+   is already downloaded", cf. PLAN step 23), which is not a property of the dataset
    because two machines answer differently for the same one.
 
 ### What does a catalogue entry carry, and for which version?
@@ -579,7 +579,7 @@ and its comment already distinguishes kinds within it, noting that `facets_loade
 *"differs from the two mappings in kind rather than in where its values come from"*.
 So `time_range` is a two-line change plus a comment, and it opens a **third
 category**: facts known about the version the entry *is*. It will not be the only
-member — `linked`, for `Aux` at step 15, lands in the same place. The test's own
+member — `linked`, for `Aux` at step 18, lands in the same place. The test's own
 assertion changes with R3: the facet fields still mirror `Dataset`'s columns, field
 for field, and `id` and the version fields mirror `DatasetVersion`'s.
 

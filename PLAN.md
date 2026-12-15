@@ -2,7 +2,7 @@
 
 What we are building, in the order we mean to build it.
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## What changed about this document
 
@@ -79,17 +79,18 @@ not answer yet is not a group with no data.
   watch what         get the data       say what we        load it, and
   changes                               need precisely     tidy up
 
-  steps 1–5          steps 6–11         steps 12a–16       steps 17–22
+  steps 1–5          steps 6–11         steps 12a–18       steps 19–24
 ```
 
 Phases are groupings rather than gates. Phases 1 and 2 are complete, and phase 3 is
-where the work is, but phase 4's steps 18, 19 and 20 are ready whenever we want them.
+where the work is, but phase 4's steps 21 and 22 are ready whenever we want them.
 
 ## The steps
 
 What each step is for, and whether it is done. Step numbers are what changelog
-fragments, code comments and the design notes cite, so they are stable: 12a, 12b and
-12c are one body of work with three deliverables, and they share PRs.
+fragments, code comments and the design notes cite, so a step keeps its number once
+work on it has started: 12a, 12b and 12c are one body of work with three deliverables,
+and they share PRs. Steps not yet started are numbered in the order we mean to do them.
 
 `Needs` is what has to land first. Everything not done is either **ready** (nothing
 blocks it) or **blocked by** something named, so "not started" never has to be
@@ -110,25 +111,47 @@ interpreted.
 | 11 | `Ancestors` lineage in requirements | 2 | 10 | done · [#67](https://github.com/esmporium/esmporium/pull/67) |
 | **12a** | The `Constraint` protocol, nothing shipped | 3 | 11 | done · [#69](https://github.com/esmporium/esmporium/pull/69) |
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
-| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | **in progress** · E left |
+| **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
 | 13 | `any_of`, `optional` | 3 | — | ready |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
-| 15 | `Aux` | 3 | — | ready |
-| 16 | Rework `prefer` | 3 | 15 | blocked by 15 |
-| 17 | Data loading | 4 | — | needs a design pass first |
-| 18 | `Sibling` | 4 | — | ready |
-| 19 | Dataset clash handling | 4 | — | ready |
-| 20 | Ingesting from a local source | 4 | 10 | ready |
-| 21 | Daily CMIP5/CMIP6 downloads, using what is already local | 4 | 20 | blocked by 20 |
-| 22 | Clean up, including retiring the prototype | 4 | 15 | blocked by 15 |
+| 15 | `Sibling` | 3 | 14 | blocked by 14 |
+| 16 | Version pinning | 3 | — | ready |
+| 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
+| 18 | `Aux` | 3 | — | ready |
+| 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | blocked by 18 |
+| 20 | Data loading | 4 | — | needs a design pass first |
+| 21 | Dataset clash handling | 4 | — | ready |
+| 22 | Ingesting from a local source | 4 | 10 | ready |
+| 23 | Daily CMIP5/CMIP6 downloads, using what is already local | 4 | 22 | blocked by 22 |
+| 24 | Clean up, including retiring the prototype | 4 | 18 | blocked by 18 |
 
-Steps 5 and 9 live in the `CMIP-Output-Tracking` repository rather than here, which is
-why they carry no esmporium PR: this package is the library, and the watched searches
-and the nightly downloads are a deployment of it.
+Steps 5, 9 and 19 live in the `CMIP-Output-Tracking` repository rather than here, which
+is why they carry no esmporium PR: this package is the library, and the watched
+searches and the downloads off them are a deployment of it.
 
-**12a, 12b and 12c were steps 12, 13 and 12.5**, and 13 to 22 were 14 to 23. No
-changelog fragment cites a step number, so nothing there needed changing; PR
-descriptions written before 2026-11-24 use the old numbers.
+**Step numbers have moved twice.** First, 12a, 12b and 12c were steps 12, 13 and 12.5,
+and 13 to 22 were 14 to 23; PR descriptions written before 2026-11-24 use those
+numbers. Second, on 2026-12-15, with 12c done and nothing after it started, steps 13
+onwards were put into the order we will do them, and two new steps joined:
+
+| Now | Step | Was |
+|---|---|---|
+| 13 | `any_of`, `optional` | 13 |
+| 14 | `scope` and `SameTimeRange` | 14 |
+| 15 | `Sibling` | 18 |
+| 16 | Version pinning | *new* |
+| 17 | Rework `prefer` | 16 |
+| 18 | `Aux` | 15 |
+| 19 | Monthly CMIP7 and CMIP6 downloads on the server | *new* |
+| 20 | Data loading | 17 |
+| 21 | Dataset clash handling | 19 |
+| 22 | Ingesting from a local source | 20 |
+| 23 | Daily CMIP5/CMIP6 downloads, using what is already local | 21 |
+| 24 | Clean up | 22 |
+
+PR descriptions written before 2026-12-15 use the old numbers for these. No changelog
+fragment cites a step number; the code comment and the design notes which did were
+updated with the move.
 
 ## The work, in the order we are doing it
 
@@ -147,7 +170,7 @@ the constraint at once.
 | [#76](https://github.com/esmporium/esmporium/pull/76) | `PLAN.md` and part one brought back in step with parts two and three | 12c | done |
 | [#77](https://github.com/esmporium/esmporium/pull/77) | **PR R1** — the values carry their units and only say what was published: `extent` returns a `Span`, two axes are comparable only on the same units and calendar, `BranchPoint` keeps published floats and gains a child axis, no default calendar, `PublishedRange` holds the stamps as published, `measure_version` renamed `combine_file_ranges` | 12c, 12b | done |
 | [#78](https://github.com/esmporium/esmporium/pull/78) | **PR R2** — `Covers` maps a child onto its parent through both ends of the branch point, checks axes where it computes, and loses `align`. `Position` (a number with its axis), `BranchPoint` built from two, the per-project `branch_time_in_child` registry, every join checked on both sides | 12c, 12b, 14 | done |
-| [#79](https://github.com/esmporium/esmporium/pull/79) | **PR R3** — a catalogue entry is one `DatasetVersion`, chosen once by `find`; `parent_of` returns the parent version the link records, the filter only checking it; an unwalked lineage is `couldnt_answer` / `NEEDS_FIND_PARENTS` with `find_parents_inputs`; `EnrichmentInput.dataset_version_id`; `plan_downloads_by_query` plans the entries' versions | 12c, 11, 16 | done |
+| [#79](https://github.com/esmporium/esmporium/pull/79) | **PR R3** — a catalogue entry is one `DatasetVersion`, chosen once by `find`; `parent_of` returns the parent version the link records, the filter only checking it; an unwalked lineage is `couldnt_answer` / `NEEDS_FIND_PARENTS` with `find_parents_inputs`; `EnrichmentInput.dataset_version_id`; `plan_downloads_by_query` plans the entries' versions | 12c, 11, 17 | done |
 | [#80](https://github.com/esmporium/esmporium/pull/80) | time handling moved around: `Position` renamed `TimePoint`, `Span` replaced by the signed `TimeDelta` with an optional calendar, `datasets/calendars.py` folded into `datasets/time.py`, `TimePoint.delta_from` and `TimePoint.plus`, `Covers` padding stated in a calendar | 12c, 12b | done |
 | [#81](https://github.com/esmporium/esmporium/pull/81) | **PR C1** — readers: one `ByteSource` (`RangeSource`, `LocalFileSource`, `HeldBytesSource`) fetching only what a reader asks for, within a byte and request budget; the classic parser walks the whole header and reads record values; `h5netcdf` for netCDF-4; `read_file_header`, `read_variable_attributes`, `read_first_and_last_time_bounds`; `RANGES_NOT_HONOURED` | 12c, 10 | done |
 | [#82](https://github.com/esmporium/esmporium/pull/82) | **PR C2** — parsers, pure, one per source: `parse_search_record_time`, `parse_filename`, `parse_global_attributes`, `parse_variable_attributes`, `parse_variable_values`, each returning a `SourcedTimeRange` or a `NoRangeReason`; `compare_time_ranges` and `compare_branch_time_in_child`; the readers follow `climatology` bounds; parent parsing moved into `esmporium.enrich`; search records' time values on `ParsedDocument.time_values` | 12c | done |
@@ -155,7 +178,7 @@ the constraint at once.
 | [#84](https://github.com/esmporium/esmporium/pull/84) | **PR C4** — `enrich_by_id`, serial: plan, retrieve (local copies first), parse, record; search records' time values recorded when a search is saved; one header read path shared with `find_parents`, keeping everything a header says (`FileMetadataDoc`, axes); branch points derived per pair of axes, and the check on branch-time fixes; `ParentInfoSource` folded into `InformationSource` | 12c | done |
 | [#85](https://github.com/esmporium/esmporium/pull/85) | **PR D** — the catalogue serves it, and the integration tests that were the point: `CatalogueEntry.time_ranges` (every range row of the version, as `TimeRangeRecord`s) and the branch points on the edge (`ParentLookup` / `Lineage.branch_points`), loaded on `needs_time_info` when a constraint `reads_time_info`; `preferred_time_range(records, wanted=…)`, `fits_on` and `branch_point_on` in `esmporium.datasets`, the whole chain judged on one kind of axis; `CatalogueWithTimeInfo` deleted; `MissingTimeFact.TIME_BOUNDS`; the loop tested offline and live (`end_to_end_live`, `make test-end-to-end`), and `scripts/covers_demo.py` | 12c, 12b | done — **this finished 12b** |
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
-| [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 21, 12c | done — **this finished 12c** |
+| [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -190,9 +213,25 @@ is rather than the other way round:
   Note the consequence for step 9: the deployment it describes wants to follow
   parents back to `historical`, which is ancestry, so that part of it has to wait for
   step 10 even though the downloading itself does not.
-- **`Sibling` (step 18) is late, and `Ancestors` (step 11) is early.** Ancestors is
+- **`Sibling` (step 15) came long after `Ancestors` (step 11).** Ancestors is
   what the live searches need (parents back to `historical`); siblings are not needed
   until the ERF use cases.
+- **`SameTimeRange` (step 14) and `Sibling` (step 15) go back to back**, as two PRs.
+  The ERF use cases compare a run with its sibling control over the same period, which
+  is exactly the check `SameTimeRange` makes, so `Sibling` is the first thing that
+  needs it.
+- **Version pinning (step 16) and reworking `prefer` (step 17) go together**, as two
+  PRs. Both live where `find` chooses which version an entry is: a pin is a filter
+  ("only this one") and `prefer` a ranking ("this one if it is there"). `prefer` used to
+  wait for `Aux`, on the grounds that by then we would know the candidate lists in
+  every node type. That reason did not hold up: every node type's candidates come from
+  the same `find`, as `CatalogueEntry`s, and `Aux` only adds more `find` calls, so
+  the dependency was dropped.
+- **Downloading at scale (step 19) waits for `Aux` (step 18)**, the last piece of the
+  language our analyses need (cell areas, land and sea fractions), so what we download
+  in bulk is chosen by requirements that can say everything they need. It does not
+  wait for ingesting from a local source (step 22): it is monthly data, which step 9's
+  rule (a clean archive, with only the expensive daily CMIP6 held back) already allows.
 - **12a, 12b and 12c are one body of work split three ways**, which is why single PRs
   move several of them and why the three share a number. The split is by *kind*, not
   by order: 12a is the extension point (a protocol, with nothing shipped through it,
@@ -211,20 +250,16 @@ summarising it, data access routes, downloads with node health and ranking, ance
 and `Ancestors` in requirements all work -- and the watched searches and the nightly
 downloads off them run in `CMIP-Output-Tracking`, which is steps 5 and 9.
 
-**Phase 3 is the requirement language, and step 12c is done.** Its three
-design notes and its pure half are built, and all three of its corrective PRs have
-landed: R1 gave the values their units, R2 made `Covers` map through both ends of a
-branch point, and R3 made a catalogue entry one version, chosen once. The readers (C1)
-have landed too, so a file's variable attributes and first and last time bounds can be
-read from a data node or a local file, and so have the parsers (C2), which turn every
-source into a range with its source and assumption named, and so has the storage
-(C3), the tables those ranges are recorded in, and so has the enrich step (C4), which
-fills them. D, the catalogue reading them and the integration tests that finished 12b,
-has landed: a `Covers` requirement now goes from search to an answer against live ESGF.
-So has parallel enrichment (P), which also reads the time bounds D's live run could
-not, and so has downloading by id (E), which finished 12c. Steps 13, 14, 15 and 18 are ready
-whenever we want them; 16 is waiting on 15. **Phase 4 has not started**, and step 17 (data loading)
-wants a design pass of its own before it is picked up.
+**Phase 3 is the requirement language, and 12a, 12b and 12c are done.** Enrichment
+records the time information ESGF does not publish -- ranges, axes and branch points,
+read from search records, filenames and file headers, in parallel and within a budget
+-- and `Covers` answers against it, from search to an answer against live ESGF.
+`SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
+Next is step 13; the order from there is in the steps table, and the reasons are in
+[Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
+started**: it opens with downloading monthly data at scale on the server (step 19)
+once `Aux` lands, and step 20 (data loading) wants a design pass of its own before it
+is picked up.
 
 ## Before the two plans merged
 
@@ -781,7 +816,7 @@ id-based entry point is the only correct answer, and the ids it takes are versio
 (an entry's `id` since PR R3, [#79](https://github.com/esmporium/esmporium/pull/79)),
 which is what a download is of.
 
-We're going to be a bit stupid about this and just do a clean archive. The reason is that the logic for ingesting data that is already available locally will be tricky and I don't want us to get delayed worrying about that headache: downloading is not that expensive and we have to do it for CMIP7 anyway. We just need to be a bit careful to not re-download anything really expensive i.e. let's not start downloading any daily CMIP6 data until we have the 'ingest from local' functionality working (steps 20 and 21).
+We're going to be a bit stupid about this and just do a clean archive. The reason is that the logic for ingesting data that is already available locally will be tricky and I don't want us to get delayed worrying about that headache: downloading is not that expensive and we have to do it for CMIP7 anyway. We just need to be a bit careful to not re-download anything really expensive i.e. let's not start downloading any daily CMIP6 data until we have the 'ingest from local' functionality working (steps 22 and 23).
 
 As soon as this and downloading lands, I would like to spin up and start doing tracking and downloading for scenario tas
 (but only following parents back up to historical, not piControl):
@@ -939,7 +974,7 @@ What landed differently from the sketch above, and why:
   said belonged to this step. `search()` is deliberately *not* wired to `find_parents_by_id`:
   populating the links stays an explicit call.
 - **Every stored requirement's hash changed**, because `Leaf` gained a field and
-  `identity_json` is a complete dump. Accepted while there are no users; step 16 owns
+  `identity_json` is a complete dump. Accepted while there are no users; step 17 owns
   the question of what the hash should cover.
 - `Resolved.lineages` is `NodeResultOk.lineages` and `Solution.lineages`, the names
   those classes ended up with at step 3.
@@ -966,7 +1001,7 @@ One thing has changed since this was written, and it affects every step below:
 needs the `to_search_plan` branch and test that the old R12 would have added at the
 end. The old R12's `test_gcmagicc_includes_every_alternative_and_optional`,
 `test_erf_includes_sibling_query` and `test_carbon_closure` are the shape of those
-tests; they belong to steps 13, 18 and 14 respectively.
+tests; they belong to steps 13, 15 and 14 respectively.
 
 ## 12a. The `Constraint` protocol, with nothing shipped
 
@@ -1524,38 +1559,127 @@ round-tripping whole.
 
 Use cases: `02-ecs`, `16-carbon-closure`, `16a-carbon-calibration`.
 
-## 15. `Aux`
+Lands just before `Sibling` (step 15), the first thing to need it.
 
-*Was R11.*
+## 15. `Sibling`
 
-- `relations.py`: `MatchLevels`, `STRICT_MATCH`, `Aux` (`role_name`, `required`, `match`,
-  `via`, `also_for_lineage`) and its validators.
-- `catalogue.py`: `Catalogue.linked`, `InMemoryCatalogue.links`.
-- `tree.py`: `Leaf.aux`, auxiliary role paths, duplicate-auxiliary-role detection.
-- `solve.py`: `_aux`, and auxiliary resolution in `_eval_leaf` including `also_for_lineage`,
-  required-versus-optional, and the fallback-level note.
+*Step 18 until 2026-12-15; was R10.* Lands right after step 14, whose
+`SameTimeRange` is what the ERF use cases check between a run and its sibling.
 
-Switch the `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the
-twenty use cases are untouched. Record in the PR description that `via="link"` is where all of
-this should end up — esmporium links once at ingestion from each file's `cell_measures`
-attribute, so every analysis reads the same answer instead of redoing the matching — and that
-`via="match"` is the fallback for whatever is not linked yet.
+`relations.py`: `Sibling`, `sibling_query`. `tree.py`: `LineageRelation` becomes
+a real discriminated union on `kind`. `solve.py`: `_sibling_lineage`.
+`planning.py`: `to_search_plan` learns to emit a sibling's query —
+`test_erf_includes_sibling_query`. (The old plan had `sibling_query` living in
+`relations.py` so that `compile.py` could import it when it arrived; the search plan
+arrived first, so the import goes the same way, just sooner.)
 
-Tests: `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`,
-`test_fallback_still_requires_same_grid`, `test_aux_via_link`, `test_fractions_are_not_linked`,
-`test_land_and_ocean_fractions`, `test_missing_required_sea_fraction`,
-`test_aux_only_for_the_anchor_dataset`, `test_aux_defaults_to_strict_match`,
-`test_aux_needs_role_for_several_variables`, `test_aux_match_accepts_project_specific_facets`,
-`test_duplicate_aux_roles`, `test_aux_needs_at_least_one_match_level`.
+Tests: `test_erf_control_found_as_sibling`, `test_lineage_kinds_round_trip`.
 
-Use cases: `13-energy-balance`, `19-sea-ice`. All twenty now build and solve.
+Use cases: `09-erf-transient`, `10-erf-timeslice`.
 
-If this runs long, split at the `via` boundary: first `via="match"` with match levels and
-required-versus-optional, then `via="link"` and `also_for_lineage`.
+## 16. Version pinning
 
-## 16. Rework `prefer`
+*New step, added 2026-12-15.*
 
-*New step.*
+As a user, I want to ask for one particular version of a dataset -- "ACCESS-ESM1-5
+piControl tas, v20191112" -- rather than only "ACCESS-ESM1-5 piControl tas, latest".
+The pinned version then has to carry through search, enrich and download whenever the
+requirement drives them.
+
+Done alongside step 17, as the PR before it: a pin is the filter half of the question
+"which version?", and `prefer` is the ranking half.
+
+### What already works
+
+- **Search already brings old versions back.** We never send `latest=`, so every
+  version an API returns is parsed and stored as a `DatasetVersion`, with `version`,
+  `is_latest` and `retracted` beside it.
+- **Everything after `solve` already works on versions.** Since PR R3
+  ([#79](https://github.com/esmporium/esmporium/pull/79)) a catalogue entry *is* one
+  version, and since PR E ([#88](https://github.com/esmporium/esmporium/pull/88))
+  `SolveResult.download_by_id_inputs` hands the versions a solve chose to `download_by_id`,
+  as `enrich_by_id` takes them. If `solve` picks v20191112, enrich and download follow
+  with nothing new.
+
+### What is missing
+
+A requirement cannot name a version. `Requirement.versions` is a `VersionFilter`
+(`ANY`, `NOT_RETRACTED`, `LATEST_NOT_RETRACTED`): it applies to the whole requirement,
+and none of its members names a value.
+
+### What ESGF does, measured live on 2026-12-15
+
+Dataset: ACCESS-ESM1-5 piControl r1i1p1f1 Amon tas gn, which has three versions on
+NCI: v20191112, v20191214 and v20210316 (latest).
+
+| Search API | Returns old versions unasked? | Filters on version? | Old version's files download? |
+|---|---|---|---|
+| Solr, `esgf.nci.org.au` | yes, all three | yes, `version=20191112`; **`version=v20191112` finds nothing** | yes, all three (HTTP 206 on a range request) |
+| ESGF1.5 bridge, `esgf-node.ornl.gov` | yes, the ones it holds (v20191214, and v20210316 from three nodes; not v20191112) | yes; an absent version gives zero, not an error | not tried |
+| STAC east and west, CMIP6 | **effectively no**: one non-latest record in all of CMIP6, and it is retracted. This dataset is not indexed at all | yes, as `properties.version`; a bare `version` is refused unless one collection is named | not tried |
+| STAC east and west, CMIP7 | yes: 1,310 non-latest records | yes | yes, for the one tried |
+| | **but only one of the 1,310 is not retracted** | | |
+
+What follows from that:
+
+- **A pin can be sent to every API**, as `version` on Solr and the bridge and as
+  `properties.version` on STAC, with the leading `v` stripped.
+- **Today, old CMIP6 versions are only findable through Solr or the bridge.** A pinned
+  CMIP6 search sent only to STAC will usually find nothing, and esmporium reports that
+  as the empty result it is. What an index holds is the index's business, not ours:
+  we do not encode "STAC has no old CMIP6", which may stop being true (there is talk
+  of putting all of CMIP6 on STAC), and a user who wants old versions can search
+  another index.
+- **For CMIP7, an old version is today almost always a retracted one.** So "pinned but
+  retracted" is the common case, not an edge case, and needs a deliberate answer. This
+  is a measurement of 2026-12-15, not a rule: it will change as more CMIP7 versions
+  are published, and nothing should depend on it.
+- **Old versions' files are still served**, at least by NCI, so a pin does not end in
+  a download that cannot happen. Worth re-checking on other nodes when we get here.
+
+### The shape we expect
+
+- **The pin goes on the leaf**, e.g. `.where(version="20191112")`, because one
+  requirement may pin one dataset and not its neighbours. Whether it is a field on
+  `Leaf` or a facet-like term is for the PR to decide. Both `20191112` and
+  `v20191112` are accepted, and stored one way.
+- **A pin is one version or a set of them**, e.g.
+  `.where(version=("20191112", "20191214"))`. A set says which versions count; when a
+  dataset has more than one of them, `find` still chooses one, the newest, until
+  step 17 lets the requirement rank them.
+- **It is applied inside `find`, not as a `Constraint`.** `find` chooses an entry's
+  version once (the newest that passes the `VersionFilter`), and a constraint only
+  judges that choice afterwards: it would reject the newest version and never see
+  the pinned one.
+- **`to_search_plan` sends it**, so the search asks for the version rather than
+  fetching every version and filtering locally. It is sent to whichever APIs the
+  caller chose, unchanged: a pinned CMIP6 search to STAC goes to STAC, and is not
+  rerouted to Solr or refused.
+- **Ancestry: a pin on a child carries, a pin on a parent checks.** A parent's version
+  is the one its link records, not one we choose (R3). Pinning a child's version
+  therefore pins its parent's too, through the link. Pinning a parent's version can
+  only check that link, and a mismatch is unsatisfied, naming both versions.
+- **Pinned but retracted fails**, with a reason naming the retraction; `versions=ANY`
+  is how a user says they want it anyway. The docs must say this plainly: by default
+  esmporium never hands you retracted data, pinned or not, and getting it is an
+  explicit opt-in.
+- **The `by_query` helpers are left alone** (`enrich_by_query`, `plan_downloads_by_query`,
+  `download_by_query`). They take a facet query, not a requirement; a requirement's
+  pinned version reaches enrich and download through `download_by_id_inputs` and the
+  `by_id` functions already.
+- **Every stored `requirement_hash` changes**, because `Leaf` gains a field. Accepted.
+
+Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
+`test_pinned_version_absent_is_unsatisfied`,
+`test_pinned_retracted_version_fails_with_reason`,
+`test_pinned_child_version_carries_to_parent`,
+`test_pinned_parent_version_mismatch_is_unsatisfied`,
+`test_pinned_version_reaches_search_plan_without_v`,
+`test_pinned_version_set_chooses_newest_pinned`.
+
+## 17. Rework `prefer`
+
+*Step 16 until 2026-12-15.*
 
 Fix up how we handle prefer. This needs to change from only being prefer with facets, to being more sophisticated. At minimum, prefer needs to be able to express the idea of preferring specific versions of datasets. Ideally, we should be able to pass an arbitrary function to prefer to so we can decide how to prefer, given the list of candidates. Giving this much flexibility will make the database handling trickier. For now, my instinct is to handle it how we handle normalisation. Write a string that identifies the prefer function in the database. Force the user to provide a `prefer_registry` so we can get the right function back at run time.
 
@@ -1577,10 +1701,41 @@ Concretely, that means:
       requirement's identity for change tracking (step 3), so what the hash covers when
       `prefer` is a named function needs stating, not assuming
 - [ ] `prefer_other_terms` keeps working on the same terms as now (unchecked,
-      applied after the modelled facets)
+      applied after the modelled facets), renamed `rank_other_terms`
+- [ ] `VersionFilter` replaced by `allow_retracted: bool = False`, and `prefer` renamed
+      `rank` (see below)
 
-This lands after `Aux` because by then we know what the candidate lists actually look
-like in every node type, which is what an arbitrary `prefer` function has to be handed.
+This lands right after version pinning (step 16), which adds the filter half of
+"which version?"; this step adds the ranking half. It used to wait for `Aux`, so that
+we would know the candidate lists in every node type first, but every node type's
+candidates come from the same `find` as `CatalogueEntry`s, and `Aux` only adds more
+`find` calls.
+
+**`VersionFilter` shrinks to one setting, and `prefer` becomes `rank`.**
+
+| Today | After this step |
+|---|---|
+| `versions=VersionFilter.ANY` | `allow_retracted=True` |
+| `versions=VersionFilter.NOT_RETRACTED` (default) | `allow_retracted=False` (default) |
+| `versions=VersionFilter.LATEST_NOT_RETRACTED` | deleted; "prefer the latest" is a ranking |
+| `prefer={...}` | `rank=...`, which can rank versions and be a named function |
+
+Ranking cannot replace the filter entirely, for three reasons:
+
+- **A ranking cannot refuse.** Ranked last, a retracted version still wins when it
+  is a dataset's only one. Never handing out retracted data unless asked is an
+  exclusion, so it stays one.
+- **They work at different levels.** The filter says which *versions* of a dataset
+  count before `find` chooses one; `rank` chooses between *datasets* (gn or gr).
+- **Exclusions reach the search and the database.** "Not retracted" and step 16's pin
+  become SQL in `find` and parameters in a search; an arbitrary ranking function
+  cannot.
+
+So the filter keeps only what must exclude, and everything that orders moves to `rank`.
+`allow_retracted` also reads as what it is in the docs: by default you never get
+retracted data, and `allow_retracted=True` is the opt-in. Step 16's `versions=ANY`
+becomes `allow_retracted=True` here. The same setting replaces `versions` on
+`find_datasets`, `enrich_by_query`, `plan_downloads_by_query` and `download_by_query`.
 
 One thing gets easier first: since step 12c's **PR R3**
 ([#79](https://github.com/esmporium/esmporium/pull/79)) a catalogue entry *is* one
@@ -1590,13 +1745,97 @@ reaching back through a dataset to its versions. The gap between `versions` (a f
 which says what counts) and `prefer` (a ranking, which says what wins) is still this
 step's to close.
 
+## 18. `Aux`
+
+*Step 15 until 2026-12-15; was R11.*
+
+Auxiliary data (cell areas, land and sea fractions) is **linked at enrichment, and the
+solve only reads links**. There is no `via` and no matching at solve time: the
+question "which `sftlf` belongs to this `nbp`?" is answered once, stored, and every
+analysis reads the same answer.
+
+```
+enrich_by_id(..., aux_rules=[...])
+  ├─ cell_measures in the header     → link areacella / areacello / areacellr  (automatic)
+  └─ the user's rules (opt-in)       → match, then link sftlf / sftof
+                    │
+                    ▼
+     aux links: dataset version → aux dataset version, and what made the link
+                    │
+solve:              ▼
+  Aux → read the link.  No link → unsatisfied, saying how to make one.
+```
+
+- **Area links are automatic.** `enrich_by_id` reads `cell_measures` from the header it
+  already fetches and links the area variables it names. A file whose `cell_measures`
+  is wrong is corrected through fixes, like any other header fact.
+- **Fraction links are opt-in rules**, because no attribute records them. The user
+  passes `aux_rules` to `enrich_by_id`, e.g.
+  `AuxRule(aux="sftlf", serves=("nbp", "gpp"), match=STRICT_MATCH)`; enrichment applies
+  each rule and stores a link for what it finds. `MatchLevels` and `STRICT_MATCH` live
+  here, not on `Aux`. Rules are passed on each call for now, not stored.
+- **A link is version to version**, like a parent link (R3), and records what made it:
+  `cell_measures`, or the rule's name. So "why are these two linked?" has an answer,
+  and the links a changed rule made can be found and remade.
+- **A link to a retracted aux version is kept.** Whether it may be used is decided at
+  solve time by `allow_retracted` (step 17), the same as for parents.
+- **`Aux` in the solve reads links only.** `Aux` keeps `role_name`, `required` and
+  `also_for_lineage`, and loses `match` and `via`. A missing link is unsatisfied, with a
+  reason naming the role and saying to enrich the dataset with a rule that covers it.
+
+Two PRs:
+
+- **18a, links at enrichment**: the aux link table, `cell_measures` links, then
+  `AuxRule` and its match levels.
+- **18b, `Aux` in the solve**: `relations.py`'s `Aux` and its validators;
+  `Catalogue.linked` and `InMemoryCatalogue.links`; `Leaf.aux`, auxiliary role paths and
+  duplicate-auxiliary-role detection in `tree.py`; resolution in `solve.py`'s
+  `_eval_leaf`, with `also_for_lineage` and required-versus-optional. Switch the
+  `atmos`/`land`/`ocean` test helpers on to their real `Aux` lists; the twenty use cases
+  are untouched.
+
+Tests, 18a: `test_cell_measures_links_area`, `test_fractions_are_not_linked_without_a_rule`,
+`test_aux_rule_links_fraction`, `test_aux_rule_requires_same_grid`,
+`test_aux_rule_defaults_to_strict_match`, `test_aux_rule_accepts_project_specific_facets`,
+`test_aux_rule_needs_at_least_one_match_level`, `test_link_records_its_rule`,
+`test_link_to_retracted_aux_is_kept`.
+
+Tests, 18b: `test_aux_via_link`, `test_aux_without_link_is_unsatisfied_with_reason`,
+`test_land_and_ocean_fractions`, `test_missing_required_sea_fraction`,
+`test_retracted_aux_needs_allow_retracted`, `test_aux_only_for_the_anchor_dataset`,
+`test_aux_needs_role_for_several_variables`, `test_duplicate_aux_roles`.
+
+Use cases: `13-energy-balance`, `19-sea-ice`. All twenty now build and solve.
+
 ---
 
 # Phase 4 — load it, and tidy up
 
-## 17. Data loading
+## 19. Monthly CMIP7 and CMIP6 downloads on the server
 
-*Was PR9.*
+*New step, added 2026-12-15.* Like steps 5 and 9, this lives in `CMIP-Output-Tracking`
+rather than here, so it carries no esmporium PR.
+
+Once `Aux` (step 18) lands, the requirement language says everything our analyses
+need, so start downloading at scale: monthly CMIP7, and probably monthly CMIP6.
+
+- **Monthly, not daily.** That keeps it inside step 9's rule -- a clean archive, with
+  only the expensive daily CMIP6 held back until ingesting from a local source works
+  (steps 22 and 23) -- so it does not wait for step 22. Any monthly CMIP6 the server
+  already holds is downloaded again; that is accepted while monthly data is cheap, and
+  if it turns out not to be, that is the case for doing step 22 first.
+- **Driven by requirements**: search, solve, then `enrich_by_id` and `download_by_id`
+  on `SolveResult.download_by_id_inputs`. This is the first run of the whole loop at scale,
+  so expect it to turn up the next round of loose ends -- how often ESGF's published
+  sizes and checksums disagree with the files (the `SIZE_MISMATCH` loose end below)
+  being the first we know of.
+- **Check disk space first**, as step 9 warned.
+- What we download here is what step 20 (data loading) will first be designed
+  against, so its design pass can start while this runs.
+
+## 20. Data loading
+
+*Step 17 until 2026-12-15; was PR9.*
 
 Data loading
 
@@ -1622,24 +1861,9 @@ Integration tests:
 
 - [ ]
 
-## 18. `Sibling`
+## 21. Dataset clash handling
 
-*Was R10.*
-
-`relations.py`: `Sibling`, `sibling_query`. `tree.py`: `LineageRelation` becomes
-a real discriminated union on `kind`. `solve.py`: `_sibling_lineage`.
-`planning.py`: `to_search_plan` learns to emit a sibling's query —
-`test_erf_includes_sibling_query`. (The old plan had `sibling_query` living in
-`relations.py` so that `compile.py` could import it when it arrived; the search plan
-arrived first, so the import goes the same way, just sooner.)
-
-Tests: `test_erf_control_found_as_sibling`, `test_lineage_kinds_round_trip`.
-
-Use cases: `09-erf-transient`, `10-erf-timeslice`.
-
-## 19. Dataset clash handling
-
-*Was PR5.5.*
+*Step 19 until 2026-12-15; was PR5.5.*
 
 Look in `schema.py` at the comment that starts with "TODO: work out how we handle clashes".
 Then think about how we handle these cases.
@@ -1656,9 +1880,9 @@ So testing it now does mean fixing it now. And the fix is bigger than it first l
 
 See note in `test_health`
 
-## 20. Ingesting from a local source
+## 22. Ingesting from a local source
 
-*New step.* This is the headache step 9 deliberately deferred.
+*Step 20 until 2026-12-15.* This is the headache step 9 deliberately deferred.
 
 Adding datasets to the database because we found them on disk, rather than because a
 search returned them. The column for this already exists —
@@ -1674,17 +1898,17 @@ the schema.
 - [ ] make it clear in the database which answer came from where, so a disagreement
       between a local file and a search document is debuggable
 
-## 21. Daily CMIP5/CMIP6 downloads, using what is already local
+## 23. Daily CMIP5/CMIP6 downloads, using what is already local
 
-*New step.* Depends on step 20.
+*Step 21 until 2026-12-15.* Depends on step 22.
 
 Downloading daily CMIP6/CMIP5 data, cogniscent of the data that is already available
 locally. This is the expensive data that step 9's note said to leave alone until
 'ingest from local' works — so this is where that guard comes off.
 
-## 22. Clean up
+## 24. Clean up
 
-*Was R13, plus the loose ends from everything above.*
+*Step 22 until 2026-12-15; was R13, plus the loose ends from everything above.*
 
 In esmporium-processing: delete `src/esmporium_processing/requirements/` and
 `tests/unit/requirements/`, bump the esmporium dependency, and import `esmporium.requirements`
@@ -1693,7 +1917,7 @@ wherever analyses need it. `PLAN-REQUIREMENTS.md` and
 esmporium's docs and in this file.
 
 This can happen as soon as nothing in esmporium-processing imports the prototype,
-which is after step 15 — it sits here because it is tidy-up, not because it is blocked.
+which is after step 18 — it sits here because it is tidy-up, not because it is blocked.
 
 Also sweep, at this point:
 
@@ -1702,6 +1926,11 @@ Also sweep, at this point:
 - [ ] whatever "wait and see if this bites us" notes we wrote along the way and now
       have an answer for
 - [ ] any row of the work table which never happened: drop it, and say why in the PR
+- [ ] the three enrichment design notes (`enrichment.md`, `enrichment-sources.md`,
+      `enrichment-storage.md`): fold them into one reference note on how enrichment
+      works, with the decisions and their history at the back. Left alone at the end
+      of 12c, because nothing was gained by a big docs-only PR then; keep the
+      "settled decision N" numbers the code cites, or update those citations
 
 ---
 
@@ -1729,9 +1958,14 @@ facets.
   holds the order and the status; the design notes in `docs/further-background/` hold
   the reasoning. A PR which changes what a later step will have to do says so here, in
   that step.
-- **Step numbers are never renumbered or reused once work has started against them.**
-  12a/12b/12c and the shift of 13 to 22 happened while phase 3 was young; from here the
-  numbers are fixed, and a new goal gets the next free number rather than a fraction.
+- **A step's number is fixed once work has started against it, and never reused.**
+  Steps not yet started are kept in the order we mean to do them, so a new goal is
+  slotted in where it belongs and the unstarted steps after it shift up, rather than
+  taking a fraction or a number out of order. Every move is recorded in
+  [the steps](#the-steps) table's notes, and each moved step says its old number,
+  because PR descriptions written before the move use it. 12a/12b/12c and the shift of
+  13 to 22 happened while phase 3 was young; steps 13 onwards were reordered on
+  2026-12-15.
 - One changelog fragment per PR, `changelog/<issue>.<type>.md`, in the existing style: a
   sentence naming the new objects with `[...][]` cross-references.
 - `esmporium/requirements/__init__.py` grows its `__all__` each PR, matching
@@ -1762,7 +1996,7 @@ already done; these two are not:
   anything a constraint reads at solve time lives in `datasets` -- is one the next
   constraint will meet too.
 - **The `atmos`/`land`/`ocean` test helpers start auxiliary-free** and gain their `Aux` lists
-  at step 15. Six lines change in one helper module; the twenty use cases themselves never change.
+  at step 18. Six lines change in one helper module; the twenty use cases themselves never change.
 
 ## Loose ends we have noticed but not scheduled
 
@@ -1799,13 +2033,11 @@ Not steps of their own, but written down so they are not lost:
   are the primitives; the tables are ordinary esmporium tables now that requirements live here.
   "Requirement became satisfiable" is the difference between `solve` at t1 and at t2. (This is
   now step 3, rather than out of scope.)
-- **Linking from `cell_measures`** at ingestion, which is what makes `Aux(via="link")` the
-  default rather than the fallback. Lands between steps 6 and 15.
 - **Backtracking.** Solving stays greedy: a choice made for one leaf is never revisited to
   satisfy another. [TODO: clarify what this means]
-- **Narrowing auxiliary searches.** Auxiliary queries inherit nothing, so they find fx data for
-  every model. If that proves too broad, narrow first and widen only when nothing is found, the
-  way `ancestry_until` is handled. [I'm not convinced the logic of this is right, let's see when we get to auxiliary]
+- **Fetching the auxiliary data to link.** Aux rules (step 18a) link only what is already
+  stored, so the fx data has to have been searched for first. Whether enrichment should search
+  for it itself is left until a real run shows the manual search is a burden.
 - **Calendars.** ~~`time_range` and `branch_time_in_parent` stay plain fractional
   years.~~ **Decided the other way at step 12c**, which stores natural units and,
   where the time variable's attributes give us one, a calendar. Fractional years looked
