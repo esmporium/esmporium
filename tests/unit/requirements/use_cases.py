@@ -20,11 +20,14 @@ from esmporium.requirements import (
     Leaf,
     Node,
     Requirement,
+    SameTimeRange,
+    Scope,
     all_of,
     any_of,
     leaf,
     optional,
     requirement,
+    scope,
 )
 
 NO_PAD = (TimeDelta(0, TimeStep.YEARS), TimeDelta(0, TimeStep.YEARS))
@@ -63,6 +66,19 @@ ZEC_1PCT_BRANCH = (
 
 ZEC_BELL = ("esm-bell-750PgC", "esm-bell-1000PgC", "esm-bell-2000PgC")
 """The bell-shaped emissions pathways, one per cumulative emission"""
+
+ONE_PCT_FAMILY = (
+    "1pctCO2-bgc",
+    "1pctCO2-rad",
+    "1pctCO2Ndep",
+    "1pctCO2Ndep-bgc",
+    "1pctCO2-cdr",
+    "esm-1pctCO2",
+)
+"""The variants of 1pctCO2: carbon-cycle feedbacks switched off, nitrogen, removal"""
+
+FLAT10 = ("esm-flat10", "esm-flat10-zec", "esm-flat10-cdr")
+"""The flat10 experiments: constant emissions, then zero, then removal"""
 
 ABRUPT = ("abrupt-4xCO2", "abrupt4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
 """The abrupt CO2 experiments, both spellings of abrupt-4xCO2 included"""
@@ -435,8 +451,115 @@ rather than both variables in one leaf, so that a dataset whose control cannot b
 found is passed over for the other.
 """
 
+GREGORY_VARIABLES = ("tas", "rsdt", "rlut", "rsut")
+"""Warming and the three top-of-atmosphere radiation terms a Gregory regression uses"""
+
+
+def abrupt(name: str, experiments: str | tuple[str, ...]) -> Scope:
+    """
+    Get what a Gregory regression needs from one abrupt CO2 experiment, in a scope
+
+    The scope keeps one experiment's roles apart from another's, `abrupt4x.tas` and
+    `abrupt2x.tas`, and holds the one check comparing the leaves rather than judging
+    each: the regression uses warming and radiation together, year by year, so they
+    have to cover the same years.
+    """
+    return scope(
+        name,
+        all_of(*(one_variable(variable) for variable in GREGORY_VARIABLES))
+        .where(Query(experiment=experiments))
+        .with_lineage(TO_CONTROL)
+        .with_constraints(CONTROL_COVERS),
+        constraints=[SameTimeRange(roles=GREGORY_VARIABLES)],
+    )
+
+
+ECS = requirement(
+    name="ecs",
+    tree=all_of(
+        abrupt("abrupt4x", ("abrupt-4xCO2", "abrupt4xCO2")),
+        optional(abrupt("abrupt2x", "abrupt-2xCO2")),
+        optional(abrupt("abrupt0p5x", "abrupt-0p5xCO2")),
+    ),
+    where=MONTHLY,
+    group_by=("model", "variant_label"),
+)
+"""
+Equilibrium climate sensitivity, by Gregory regression
+
+abrupt-4xCO2 is what the method is built on, so it is required; abrupt-2xCO2 and
+abrupt-0p5xCO2 sharpen the estimate where a model ran them. All three sit in one
+group, which is why each needs a scope: without one, `tas` would be filled three
+times.
+"""
+
+CARBON_CLOSURE_EXPERIMENTS = (
+    *ONE_PCT_FAMILY,
+    *ZEC_1PCT_BRANCH,
+    *ZEC_BELL,
+    *FLAT10,
+    "piControl",
+    "historical",
+    *SCENARIOS,
+)
+"""The experiments carbon-cycle closure is checked in where a model ran them"""
+
+CARBON_CLOSURE_NEEDS = all_of(
+    any_of(
+        one_variable("cLand"),
+        all_of(
+            one_variable("cVeg"),
+            one_variable("cLitter"),
+            one_variable("cSoil"),
+            one_variable("cProduct"),
+        ),
+    ),
+    any_of(one_variable("npp"), all_of(one_variable("gpp"), one_variable("ra"))),
+    one_variable("rh"),
+    optional(one_variable("fAnthDisturb")),
+    optional(one_variable("fProductDecomp")),
+    optional(one_variable("fFireNat")),
+    optional(one_variable("fCLandToOcean")),
+    optional(one_variable("fFire")),
+    # CMIP6 spells it fLuc, so both spellings are accepted (an alias), and the role
+    # says which name the results use.
+    optional(leaf(Query(variable=("fLuc", "fLUC")), "fLuc")),
+)
+"""
+The land carbon pools and fluxes whose budget has to close
+
+The pools as a total, or else as their four parts; the productivity as net, or else
+as gross minus autotrophic respiration. Plain leaves until auxiliary data lands, when
+they gain the land fraction they are means over.
+"""
+
+CARBON_CLOSURE = requirement(
+    name="carbon-closure",
+    tree=all_of(
+        scope("onepct", CARBON_CLOSURE_NEEDS.where(Query(experiment="1pctCO2"))),
+        *(
+            optional(
+                scope(
+                    experiment, CARBON_CLOSURE_NEEDS.where(Query(experiment=experiment))
+                )
+            )
+            for experiment in CARBON_CLOSURE_EXPERIMENTS
+        ),
+    ),
+    where=MONTHLY,
+    group_by=("model", "variant_label"),
+)
+"""
+Carbon-cycle closure: 1pctCO2 required, every other experiment where it was run
+
+One optional scope per experiment, so that a model which ran several has each filed
+under its own name rather than the leaves finding several candidates and being
+ambiguous.
+"""
+
 USE_CASES: dict[str, Requirement] = {
     "01-tcr": TCR,
+    "02-ecs": ECS,
     "03-tcre-flat10": TCRE_FLAT10,
     "04-tcre-1pct": TCRE_1PCT,
     "05-zec-flat10": ZEC_FLAT10,
@@ -447,6 +570,7 @@ USE_CASES: dict[str, Requirement] = {
     "12-gcmagicc": GCMAGICC,
     "14-pattern-effect": PATTERN_EFFECT,
     "15-pattern-scaling": PATTERN_SCALING,
+    "16-carbon-closure": CARBON_CLOSURE,
     "17-etccdi": ETCCDI,
     "18-amoc": AMOC,
 }

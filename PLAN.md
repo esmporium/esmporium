@@ -113,7 +113,8 @@ interpreted.
 | **12b** | `Covers`: the constraint itself | 3 | 12c PR D | done · [#69](https://github.com/esmporium/esmporium/pull/69), [#72](https://github.com/esmporium/esmporium/pull/72), [#73](https://github.com/esmporium/esmporium/pull/73), [#85](https://github.com/esmporium/esmporium/pull/85) |
 | **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
-| 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | ready |
+| 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
+| **14a** | CF calendar aliases are one calendar | 3 | 14 | ready |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
@@ -180,6 +181,7 @@ the constraint at once.
 | [#87](https://github.com/esmporium/esmporium/pull/87) | **PR P** — parallel enrichment: the netCDF-4 reader fetches outside `h5py`'s lock (`held_only`, `BytesNotHeldError`, `fetch` on every byte source), so threads read together; `executors: Mapping[ReadLocation, Executor]` replaces `max_workers` and local copies are read through it too; `ReadBudget`, with `HEADER_READ_BUDGET` and `TIME_BOUNDS_READ_BUDGET` (32 requests), `header_budget` and `time_bounds_budget` on `enrich_by_id` and an over-budget reason naming them; `TRUNCATED_HEADER` and `UNSUPPORTED_FORMAT` end the route loop (`stops_this_file`); `LocalHeaderReadRecord`, and the read's cost off `FileMetadataDoc` | 12c | done |
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
+| [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -257,7 +259,10 @@ read from search records, filenames and file headers, in parallel and within a b
 -- and `Covers` answers against it, from search to an answer against live ESGF.
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
 Step 13 is done too, so a requirement can say "this or else that" and "this if it is
-there". Next is step 14; the order from there is in the steps table, and the reasons are in
+there", and step 14 is done, so one role can be used in several named parts and their
+datasets checked for spanning the same period. Next is step 14a, a small fix so that
+two CF names for one calendar count as one, then step 15; the order from there is in
+the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
 once `Aux` lands, and step 20 (data loading) wants a design pass of its own before it
@@ -1556,6 +1561,8 @@ What landed differently from the sketch above, and why:
 
 ## 14. `scope` and `SameTimeRange`
 
+DONE: See PR #91.
+
 *Was R9, where it was called `namespace`. Let's settle on `scope` unless the code reads
 better the other way when we get there.*
 
@@ -1595,9 +1602,108 @@ Use cases: `02-ecs`, `16-carbon-closure`, `16a-carbon-calibration`.
 Lands just before `Sibling` (step 15), the first thing to need it.
 
 Scene 7 of `scripts/requirements_solve_demo.py` (abrupt-4xCO2 required, abrupt-2xCO2
-and abrupt-0p5xCO2 optional) names its roles by hand, `abrupt2x-tas`, because there
-is no `scope` yet. When this lands it becomes `scope("abrupt2x", ...)`, giving
-`abrupt2x.tas`, with a `SameTimeRange` on each scope.
+and abrupt-0p5xCO2 optional) named its roles by hand, `abrupt2x-tas`, because there
+was no `scope`. It is now `scope("abrupt2x", ...)`, giving `abrupt2x.tas`, with a
+`SameTimeRange` on each scope, and scene 9 shows one variable ten years short.
+
+What landed differently from the sketch above, and why:
+
+- **No `_eval_scope`-specific view.** The solver already threaded a role prefix
+  through every node and `ConstraintView` already named roles relative to it, so a
+  scope's checks see `tas`, not `abrupt4x.tas`, through the existing
+  `_evaluate_constraints`.
+- **A scope's own checks are its `constraints=`.** `.with_constraints()` on a scope
+  still pushes each check down to every leaf, as on every other node, so it means
+  one thing everywhere.
+- **`SameTimeRange` is refused on a leaf**, where it would see one dataset and pass
+  without comparing anything, and refused when built if it names a role its scope or
+  requirement cannot fill, through a new optional hook, `ChecksItsRoles`, beside
+  `ChecksItsLeaf`.
+- **What it cannot compare, and what that is.** No range recorded: `NeedsEnrichment`,
+  asking for the same fact `Covers` would. A gap, or two calendars: `Fail`. A count of
+  months against a count of years, or dated axes in different units: `MissingFeature`.
+  A role left unfilled (an absent `optional`, an unused alternative) is not compared,
+  and the pass says so. Ranges are half-open, so two runs which only touch are
+  disjoint.
+- **What `Covers` and `SameTimeRange` share is in `recorded_ranges.py`**: whether a
+  dataset has a range to judge, and how to ask the enricher for one. `SameTimeRange`
+  imports nothing from `covers.py`, so the guard that nothing special-cases `Covers`
+  still holds.
+- **`16a-carbon-calibration` is dropped for now.** It is the carbon-closure
+  requirement with the pools all required and `cLand` optional
+  (`esmporium-processing/tests/unit/requirements/use_cases.py`, `CARBON_CALIBRATION`),
+  so it is two lines to add beside `16-carbon-closure` when we want it.
+- **`16-carbon-closure` uses plain leaves**, as 04, 06, 07 and 08 do, until step 18
+  gives them their land fraction. It carries no `SameTimeRange`, as the prototype's
+  did not.
+- **No separate `test_round_trip_and_hash` over `ECS` and `CARBON_CLOSURE`**:
+  `test_use_case` round-trips and hashes every use case, those two included.
+
+## 14a. CF calendar aliases are one calendar
+
+*New step, added 2026-12-16.* A small PR straight after 14, before 15: the
+Sibling branch rebases onto it. Lettered rather than numbered so no step after it
+moves, as 12a to 12c and 15b are. It needs nothing from 15, and 15 needs nothing
+from it.
+
+CF names some calendars twice: `noleap` and `365_day`, `all_leap` and `366_day`,
+`standard` and `gregorian`. Each pair is **one calendar under two names**, at every
+frequency, daily included. That is a different question from two calendars which
+really differ (`noleap` against `standard`), where whether it matters depends on the
+frequency; that one stays `MissingFeature` in `Covers` and is not part of this.
+
+**What the code does.** Every calendar check compares the name as published:
+`TimeAxis.is_comparable_with` (`self.calendar == other.calendar`), the range and
+point conversions in `datasets/time.py` that check `calendar !=`, `Covers` lining
+up a child and parent (`covers.py`, `child.calendar != parent.calendar`), and
+`SameTimeRange`'s different-calendars `Fail`.
+
+**Measured (2026-12-16), from `scripts/ecs_demo.py --model CESM2`:**
+
+- The names differ across experiments: the stored axes say `365_day` for the abrupt
+  runs and `noleap` for piControl.
+- **They also differ within one dataset.** CESM2 abrupt-4xCO2 tas v20190927:
+  `..._000101-015012.nc` says `noleap` and `..._015101-019912.nc` says `365_day`
+  (both headers read).
+- The time axis is read from one file per simulation and copied to every variable
+  in it. The stored `365_day` for tas came from rsdt's `015101-019912` file.
+
+**Why nothing broke.** `preferred_time_range` and `Covers` take a natural-axis
+range (a count of months or years, no calendar) before a dated one, branch points
+are derived on natural axes wherever both runs have one, and even daily data gets a
+month count (`natural_step_for`). So for CMIP monthly data the name is almost never
+compared.
+
+**Where it would break**, read from the code and not seen in a run:
+
+- `SameTimeRange` would `Fail` on "different calendars" for dated ranges.
+- `Covers` would answer `MissingFeature` for a child and parent "in different
+  calendars".
+- `--values` on CESM2: `parse_variable_values` records a dated range per file as
+  well as a natural one, and `_combine` in `db/enrichment_to_database.py` would fail
+  to put a `365_day` file onto a `noleap` one. It logs "cannot combine the ranges of
+  a version's files" and the version gets no dated range. The natural range still
+  combines, so the solve does not change.
+
+**The fix:**
+
+1. One alias map beside `_DAYS_PER_NOMINAL_STEP_BY_CALENDAR` in
+   `esmporium/datasets/time.py` (`365_day` to `noleap`, `366_day` to `all_leap`,
+   `gregorian` to `standard`), folding in that table's duplicate keys, so there is
+   one list of CF calendar names rather than two which can drift apart.
+2. Normalise once, where a `TimeAxis` is built, so every check above gets it,
+   rather than loosening the strict same-calendar checks one by one (their comments
+   ask that any loosening say which case it allows).
+3. Tests: the aliases are comparable; `_combine` joins a `noleap` file with a
+   `365_day` one; `SameTimeRange` passes across the aliases; `noleap` against
+   `standard` is still refused.
+
+**To decide in that PR:**
+
+- Does the database keep the name as published, or the normalised one?
+  Normalising when a `TimeAxis` is built stores the normalised one.
+- `proleptic_gregorian` is **not** an alias of `standard` (they differ before
+  1582). Say so beside the map, so nobody adds it.
 
 ## 15. `Sibling`
 
@@ -1614,6 +1720,15 @@ arrived first, so the import goes the same way, just sooner.)
 Tests: `test_erf_control_found_as_sibling`, `test_lineage_kinds_round_trip`.
 
 Use cases: `09-erf-transient`, `10-erf-timeslice`.
+
+**Check a real pair before building this** (inferred on 2026-12-15, not measured).
+`SameTimeRange` suits the timeslice case: piClim-4xCO2 against piClim-control, both
+about 30 years. It may be the wrong check for the transient one, where piClim-histall
+runs about 1850 to 2014 against a 30-year piClim-control climatology, so their ranges
+would never match. And "the same period" compares year labels, so it relies on a model
+labelling a run and its sibling control alike; a centre counting the control from
+year 1 and the experiment from 1850 would fail a pair which is fine. Open one real
+ERF pair's ranges first and decide from those.
 
 ## 16. Version pinning
 
@@ -2033,6 +2148,8 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
+- **CF calendar aliases are treated as different calendars.** Now step 14a,
+  which holds what was measured and the fix.
 
 ## Out of scope, named as follow-ups
 

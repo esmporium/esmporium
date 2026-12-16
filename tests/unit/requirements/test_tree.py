@@ -32,17 +32,21 @@ from esmporium.requirements import (
     NotANodeError,
     OptionalNode,
     Requirement,
+    SameTimeRange,
+    Scope,
     all_of,
     any_of,
     leaf,
     optional,
     requirement,
+    scope,
     set_facets,
 )
 from esmporium.requirements.tree import (
     apply_to_leaves,
     effective_query,
     role_paths,
+    walk_constraints,
     walk_leaves,
 )
 
@@ -202,7 +206,8 @@ def test_all_of_needs_nodes_not_facet_values():
     with pytest.raises(
         NotANodeError,
         match=re.escape(
-            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf' and 'OptionalNode', "
+            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf', 'OptionalNode' and "
+            "'Scope', "
             "got str: 'tas'. "
             "A leaf takes a query, everything else takes nodes."
         ),
@@ -248,9 +253,9 @@ def test_duplicate_roles_are_refused(build):
     assert excinfo.value.roles == ("field",)
 
 
-def test_role_paths_are_flat_for_now():
-    # One path per leaf. R4 and R8 are what give them prefixes (`control.field`),
-    # and this is the test which records that they do not have any yet.
+def test_role_paths_are_flat_without_a_scope():
+    # One path per leaf: nesting `all_of`s adds nothing to a role. Only a scope, or a
+    # lineage (`control.field`), puts anything in front of one.
     tree = all_of(a_leaf(role="field"), all_of(a_leaf(role="land_area")))
 
     assert role_paths(tree) == {"field", "land_area"}
@@ -261,6 +266,7 @@ def test_role_paths_are_flat_for_now():
     [
         pytest.param(role_paths, id="role_paths"),
         pytest.param(lambda node: list(walk_leaves(node)), id="walk_leaves"),
+        pytest.param(lambda node: list(walk_constraints(node)), id="walk_constraints"),
         pytest.param(
             lambda node: apply_to_leaves(node, lambda each_leaf: each_leaf),
             id="apply_to_leaves",
@@ -273,7 +279,8 @@ def test_the_walkers_refuse_a_non_node(walker):
     with pytest.raises(
         NotANodeError,
         match=re.escape(
-            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf' and 'OptionalNode', "
+            "Expected a node, i.e. one of 'Leaf', 'AllOf', 'AnyOf', 'OptionalNode' and "
+            "'Scope', "
             "got str: 'tas'. "
             "A leaf takes a query, everything else takes nodes."
         ),
@@ -854,3 +861,101 @@ def test_a_lineage_is_part_of_the_question():
     with_lineage = traced(a_leaf().with_lineage(TO_CONTROL))
 
     assert plain.requirement_hash() != with_lineage.requirement_hash()
+
+
+# -------------------------------------------------------------------------- scopes
+
+
+def test_scopes_prefix_roles_and_can_nest():
+    control = Ancestors(until=Query(experiment="piControl"), role="control")
+    tree = all_of(
+        scope("abrupt4x", all_of(a_leaf("tas"), a_leaf("rlut")).with_lineage(control)),
+        scope("abrupt2x", scope("inner", a_leaf("tas"))),
+    )
+
+    assert role_paths(tree) == {
+        "abrupt4x.tas",
+        "abrupt4x.control.tas",
+        "abrupt4x.rlut",
+        "abrupt4x.control.rlut",
+        "abrupt2x.inner.tas",
+    }
+    assert [f"{prefix}{each_leaf.role}" for prefix, each_leaf in walk_leaves(tree)] == [
+        "abrupt4x.tas",
+        "abrupt4x.rlut",
+        "abrupt2x.inner.tas",
+    ]
+
+
+def test_one_role_twice_needs_a_scope():
+    with pytest.raises(DuplicateRoleError, match="put each in a `scope`"):
+        all_of(a_leaf("tas"), all_of(a_leaf("tas")))
+
+    # The same two leaves, each in a scope of its own, are two roles.
+    all_of(scope("one", a_leaf("tas")), scope("two", a_leaf("tas")))
+
+
+def test_one_scope_name_twice_is_a_repeated_role():
+    with pytest.raises(DuplicateRoleError, match=re.escape("'same.tas'")):
+        all_of(scope("same", a_leaf("tas")), scope("same", a_leaf("tas")))
+
+
+@pytest.mark.parametrize("name", ["", "abrupt.4x", *sorted(RESERVED_ROLES)])
+def test_scope_name_follows_the_rules_for_a_role(name):
+    with pytest.raises(ValueError, match=re.escape(repr(name))):
+        scope(name, a_leaf())
+
+
+def test_scope_needs_a_node():
+    with pytest.raises(NotANodeError):
+        scope("abrupt4x", "tas")
+
+
+def test_an_optional_inside_a_scope_is_still_an_optional_root():
+    with pytest.raises(ValueError, match="cannot be optional"):
+        requirement(name="r", tree=scope("s", optional(a_leaf())), group_by=("model",))
+
+
+def test_scope_helpers_reach_every_leaf_and_keep_its_own_checks():
+    check = SameTimeRange(roles=("tas", "rlut"))
+    built = scope(
+        "abrupt4x", all_of(a_leaf("tas"), a_leaf("rlut")), constraints=[check]
+    )
+
+    updated = built.where(Query(experiment="abrupt-4xCO2"))
+
+    assert isinstance(updated, Scope)
+    assert updated.constraints == (check,)
+    assert [
+        set_facets(each_leaf.query)["experiment"]
+        for _, each_leaf in walk_leaves(updated)
+    ] == [("abrupt-4xCO2",), ("abrupt-4xCO2",)]
+
+
+def test_walk_constraints_finds_scopes_and_leaves():
+    on_scope = SameTimeRange(roles=("tas",))
+    tree = all_of(
+        scope("abrupt4x", a_leaf("tas"), constraints=[on_scope]),
+        optional(a_leaf("rlut")),
+    )
+
+    assert list(walk_constraints(tree)) == [on_scope]
+
+
+def test_a_scope_round_trips():
+    original = requirement(
+        name="r",
+        tree=all_of(
+            scope(
+                "abrupt4x", a_leaf("tas"), constraints=[SameTimeRange(roles=("tas",))]
+            ),
+            optional(scope("abrupt2x", a_leaf("tas"))),
+        ),
+        group_by=("model",),
+    )
+
+    loaded = Requirement.model_validate_json(original.model_dump_json())
+
+    assert loaded == original
+    assert isinstance(loaded.tree, AllOf)
+    assert isinstance(loaded.tree.children[0], Scope)

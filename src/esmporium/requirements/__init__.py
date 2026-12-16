@@ -80,6 +80,7 @@ from esmporium.requirements.constraints import (
     ISSUE_TRACKER_URL,
     AnyConstraint,
     ChecksItsLeaf,
+    ChecksItsRoles,
     Constraint,
     ConstraintNotEvaluableError,
     Constraints,
@@ -113,6 +114,11 @@ from esmporium.requirements.relations import (
     Relation,
 )
 from esmporium.requirements.roles import RESERVED_ROLES, ROLE_SEPARATOR, check_role
+from esmporium.requirements.same_time_range import (
+    SameTimeRange,
+    SameTimeRangeOnALeafError,
+    SameTimeRangeUnknownRolesError,
+)
 from esmporium.requirements.solve import (
     Explanation,
     ExplanationStatus,
@@ -143,12 +149,14 @@ from esmporium.requirements.tree import (
     NotANodeError,
     OptionalNode,
     Requirement,
+    Scope,
     UnmodelledFacetError,
     all_of,
     any_of,
     check_alternatives_differ,
     check_constraints_accept_a_leaf,
     check_constraints_accept_their_leaves,
+    check_constraints_accept_their_roles,
     check_grouping_facets_are_modelled,
     check_lineage_does_not_start_at_target,
     check_lineage_role_differs,
@@ -159,6 +167,8 @@ from esmporium.requirements.tree import (
     optional,
     requirement,
     role_paths,
+    scope,
+    walk_constraints,
     walk_leaves,
 )
 
@@ -179,6 +189,7 @@ __all__ = [
     "Catalogue",
     "CatalogueEntry",
     "ChecksItsLeaf",
+    "ChecksItsRoles",
     "ConflictingFacetsError",
     "ConflictingLineageError",
     "Constraint",
@@ -218,6 +229,10 @@ __all__ = [
     "Pass",
     "Relation",
     "Requirement",
+    "SameTimeRange",
+    "SameTimeRangeOnALeafError",
+    "SameTimeRangeUnknownRolesError",
+    "Scope",
     "Solution",
     "SolveResult",
     "UngroupableFacetError",
@@ -238,6 +253,7 @@ __all__ = [
     "check_constraint",
     "check_constraints_accept_a_leaf",
     "check_constraints_accept_their_leaves",
+    "check_constraints_accept_their_roles",
     "check_grouping_facets_are_modelled",
     "check_lineage_does_not_start_at_target",
     "check_lineage_role_differs",
@@ -256,8 +272,10 @@ __all__ = [
     "reads_time_info",
     "requirement",
     "role_paths",
+    "scope",
     "set_facets",
     "solve",
     "to_stored_query",
+    "walk_constraints",
     "walk_leaves",
 ]

@@ -15,12 +15,12 @@ The one rule to hold onto is what each of them takes: **a leaf takes a query
 # TODO: A note for whoever adds the next node type. The node types are purely additive:
 # a new one is one more member of the [Node][(m).Node] union, one more entry in
 # [NODE_TYPES][(m).NODE_TYPES], and one more branch in each of
-# [apply_to_leaves][(m).apply_to_leaves], [walk_leaves][(m).walk_leaves] and
-# [role_paths][(m).role_paths]. Nothing already here is reshaped. Those three functions
-# each end in a `TypeError` rather than a silent fallthrough, so a forgotten branch
-# fails loudly.
-# There is a fourth, in another module: `_eval` in
-# [esmporium.requirements.solve][], which dispatches on the node type and fails the
+# [apply_to_leaves][(m).apply_to_leaves], [walk_leaves][(m).walk_leaves],
+# [walk_constraints][(m).walk_constraints] and [role_paths][(m).role_paths]. Nothing
+# already here is reshaped. Those four functions each end in a `TypeError` rather than
+# a silent fallthrough, so a forgotten branch fails loudly.
+# There are two more in another module: `_eval_tree` and `_label` in
+# [esmporium.requirements.solve][], which dispatch on the node type and fail the
 # same way.
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ from esmporium.requirements.catalogue import (
 from esmporium.requirements.constraints import (
     AnyConstraint,
     ChecksItsLeaf,
+    ChecksItsRoles,
     Constraints,
     check_constraint,
 )
@@ -202,8 +203,10 @@ class DuplicateRoleError(ValueError):
             f"Roles {readable_list(self.roles)} are used more than once. "
             "A role names one dataset, so a repeat leaves no way to say which "
             "dataset is meant. "
-            "Give the leaves distinct roles, with `leaf(query=..., role=...)`. "
-            "A role may only repeat across the alternatives of an `any_of`, "
+            "Give the leaves distinct roles, with `leaf(query=..., role=...)`, or put "
+            "each in a `scope` of its own, which puts its name in front of every role "
+            "below it. "
+            "A role may also repeat across the alternatives of an `any_of`, "
             "because only one of those is ever used."
         )
 
@@ -523,7 +526,7 @@ class Leaf(BaseModel):
     called on a node above the leaf to give the same judgements to every leaf below it.
 
     A check which compares one leaf against another cannot go here, because it would
-    see only one of them. That belongs on the
+    see only one of them. That belongs on a [Scope][(m).Scope.constraints] or the
     [Requirement][(m).Requirement.constraints].
     """
 
@@ -784,8 +787,9 @@ class AllOf(BaseModel):
 
         Which means a check that *compares* leaves must not be put here. Pushed down, it
         would reach each leaf separately, where it would find only that leaf to compare
-        and pass without having compared anything. A check like that belongs on the
-        [Requirement][(m).Requirement.constraints], which sees every role at once.
+        and pass without having compared anything. A check like that belongs on a
+        [Scope][(m).Scope.constraints], which sees every role inside it at once, or on
+        the [Requirement][(m).Requirement.constraints], which sees every role.
 
         Parameters
         ----------
@@ -1012,7 +1016,146 @@ class OptionalNode(BaseModel):
         )
 
 
-Node = Annotated[Union[Leaf, AllOf, AnyOf, OptionalNode], Field(discriminator="kind")]
+class Scope(BaseModel):
+    """
+    A named part of the tree: its name goes in front of every role below it
+
+    Build one with [scope][(m).scope].
+
+    Two jobs, which is why it is one node rather than two:
+
+    - **It lets a role be used twice.** A role names one dataset in a group, so an
+      analysis which needs `tas` from abrupt-4xCO2 *and* from abrupt-2xCO2 in the same
+      group needs two names for it. Inside `scope("abrupt4x", ...)` the leaf `tas`
+      fills `abrupt4x.tas`, and its control `abrupt4x.control.tas`.
+    - **It holds the checks which compare the leaves inside it**, such as
+      [SameTimeRange][esmporium.requirements.SameTimeRange]. A failure fails the
+      scope, so `optional(scope(...))` drops the whole part rather than failing the
+      group.
+
+    It changes nothing about what is searched for: the queries below it are the same,
+    and only the roles they are filed under change.
+    """
+
+    model_config = NODE_MODEL_CONFIG
+
+    kind: Literal["scope"] = "scope"
+
+    name: str
+    """
+    Name put in front of every role below, e.g. `"abrupt4x"` giving `abrupt4x.tas`
+
+    The same rules as a [role][(m).Leaf.role]: not empty, no `.`, and not one of
+    [RESERVED_ROLES][esmporium.requirements.roles.RESERVED_ROLES].
+    """
+
+    child: Node
+    """What is inside the scope"""
+
+    constraints: Constraints = ()
+    """
+    Judgements the datasets inside this scope have to pass together
+
+    These see every role path inside the scope at once, named relative to it -- `tas`,
+    not `abrupt4x.tas` -- so the same check works whichever scope it is attached to.
+    A failure fails the scope, and whatever is around it decides what that costs.
+
+    Set here rather than with [with_constraints][(m).Scope.with_constraints], which
+    pushes each check down to every leaf, as it does on every other node.
+    """
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, value: str) -> str:
+        return check_role(value)
+
+    @model_validator(mode="after")
+    def _constraints_accept_its_roles(self) -> Scope:
+        check_constraints_accept_their_roles(self.constraints, role_paths(self.child))
+
+        return self
+
+    def where(self, query: QueryProtocol) -> Scope:
+        """
+        Add a query's facets to every leaf below this node
+
+        Parameters
+        ----------
+        query
+            Query whose facets to add, in any style
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingFacetsError
+            A leaf already sets one of these facets to a different value
+
+        ClashingFacetsError
+            A leaf already sets one of these facets to the same value, but in a
+            different home
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.where(query))
+
+    def with_lineage(self, lineage: Relation) -> Scope:
+        """
+        Set how every leaf below this node finds its related datasets
+
+        Parameters
+        ----------
+        lineage
+            The relation to use
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        ConflictingLineageError
+            A leaf below this node already has a different lineage
+
+        ValueError
+            `lineage`'s role is the role of a leaf below this node
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
+
+    def with_constraints(self, *constraints: AnyConstraint) -> Scope:
+        """
+        Add judgements every leaf below this node has to pass, one leaf at a time
+
+        The same as on every other node: each check is pushed down to each leaf. A
+        check which compares the leaves inside this scope goes in
+        [Scope.constraints][(m).Scope.constraints] instead, given to
+        [scope][(m).scope] when it is built.
+
+        Parameters
+        ----------
+        constraints
+            The judgements to add
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        NotAConstraintError
+            One of `constraints` cannot act as one
+        """
+        return apply_to_leaves(
+            self, lambda each_leaf: each_leaf.with_constraints(*constraints)
+        )
+
+
+Node = Annotated[
+    Union[Leaf, AllOf, AnyOf, OptionalNode, Scope], Field(discriminator="kind")
+]
 """
 Any node of a requirement tree
 
@@ -1024,10 +1167,10 @@ specific, and is what lets a stored requirement load back into the right node cl
 LeafUpdate = Callable[[Leaf], Leaf]
 """An update applied to every leaf below a node"""
 
-NodeT = TypeVar("NodeT", bound=Union[Leaf, AllOf, AnyOf, OptionalNode])
+NodeT = TypeVar("NodeT", bound=Union[Leaf, AllOf, AnyOf, OptionalNode, Scope])
 """Any node type, kept as itself by the helpers which update leaves"""
 
-NODE_TYPES: tuple[type, ...] = (Leaf, AllOf, AnyOf, OptionalNode)
+NODE_TYPES: tuple[type, ...] = (Leaf, AllOf, AnyOf, OptionalNode, Scope)
 """
 The concrete node types, i.e. the members of [Node][(m).Node]
 
@@ -1243,9 +1386,11 @@ class Requirement(BaseModel):
     control which has to cover whichever of several runs was chosen. A failure here
     fails the group, because nothing smaller was being judged.
 
-    The counterpart to [Leaf.constraints][(m).Leaf.constraints], and the choice between
-    them is a choice about what a failure should cost. A check which only ever looks at
-    one dataset wants to be on that leaf, so that a failure is local.
+    The counterpart to [Leaf.constraints][(m).Leaf.constraints] and
+    [Scope.constraints][(m).Scope.constraints], and the choice between them is a
+    choice about what a failure should cost. A check which only ever looks at one
+    dataset wants to be on that leaf, so that a failure is local; one comparing the
+    datasets of one part of the tree wants to be on that part's scope.
     """
 
     _accept_any_style = field_validator("where", mode="before")(accept_any_query_style)
@@ -1254,6 +1399,7 @@ class Requirement(BaseModel):
     def _check_tree(self) -> Requirement:
         check_root_is_not_optional(self.tree)
         check_roles_are_distinct(self.tree)
+        check_constraints_accept_their_roles(self.constraints, role_paths(self.tree))
         check_where_agrees_with_leaves(self.tree, self.where)
         check_lineages_do_not_start_at_their_target(self.tree, self.where)
         check_constraints_accept_their_leaves(self.tree, self.where)
@@ -1434,7 +1580,7 @@ def apply_to_leaves(node: NodeT, update: LeafUpdate) -> NodeT:
 
         return cast(NodeT, node.model_copy(update={"children": children}))
 
-    if isinstance(node, OptionalNode):
+    if isinstance(node, (OptionalNode, Scope)):
         child = apply_to_leaves(node.child, update)
 
         return cast(NodeT, node.model_copy(update={"child": child}))
@@ -1456,8 +1602,7 @@ def walk_leaves(node: Node, role_prefix: str = "") -> Iterator[tuple[str, Leaf]]
         `abrupt4x.field`, for a `node` that has `role="field"`,
         joined with [ROLE_SEPARATOR][esmporium.requirements.roles.ROLE_SEPARATOR]
 
-        Always empty for now. It is here because a node which renames the leaves below
-        it is what makes the same role usable twice.
+        Each [Scope][(m).Scope] passed on the way down adds its name.
 
     Yields
     ------
@@ -1478,6 +1623,44 @@ def walk_leaves(node: Node, role_prefix: str = "") -> Iterator[tuple[str, Leaf]]
             yield from walk_leaves(child, role_prefix)
     elif isinstance(node, OptionalNode):
         yield from walk_leaves(node.child, role_prefix)
+    elif isinstance(node, Scope):
+        yield from walk_leaves(node.child, f"{role_prefix}{node.name}{ROLE_SEPARATOR}")
+    else:
+        raise NotANodeError(node)
+
+
+def walk_constraints(node: Node) -> Iterator[AnyConstraint]:
+    """
+    Iterate over every constraint attached in a tree
+
+    Those on its leaves and those on its scopes, in tree order. Not the requirement's
+    own, which are not part of the tree.
+
+    Parameters
+    ----------
+    node
+        Node to walk
+
+    Yields
+    ------
+    :
+        Each constraint, as often as it is attached
+
+    Raises
+    ------
+    TypeError
+        `node` is not a node
+    """
+    if isinstance(node, Leaf):
+        yield from node.constraints
+    elif isinstance(node, (AllOf, AnyOf)):
+        for child in node.children:
+            yield from walk_constraints(child)
+    elif isinstance(node, OptionalNode):
+        yield from walk_constraints(node.child)
+    elif isinstance(node, Scope):
+        yield from node.constraints
+        yield from walk_constraints(node.child)
     else:
         raise NotANodeError(node)
 
@@ -1529,6 +1712,13 @@ def role_paths(node: Node) -> frozenset[str]:
     if isinstance(node, OptionalNode):
         return role_paths(node.child)
 
+    if isinstance(node, Scope):
+        # Prefixed, which is the whole point: `tas` in two scopes is two paths, so
+        # an `all_of` holding both finds no repeat.
+        return frozenset(
+            f"{node.name}{ROLE_SEPARATOR}{path}" for path in role_paths(node.child)
+        )
+
     raise NotANodeError(node)
 
 
@@ -1568,11 +1758,6 @@ def distinct_role_paths(nodes: Iterable[Node]) -> frozenset[str]:
     return frozenset(seen)
 
 
-# TODO future: Distinct *roles* is today's rule because every leaf sits at the
-# top level. R4
-# and R8 bring scopes, which rename the leaves below them, so one role becomes
-# legal in two scopes and only the role *path* has to stay distinct. That is why
-# this is built on `role_paths` rather than on roles.
 def check_roles_are_distinct(node: Node) -> None:
     """
     Check that no two leaves below a node fill the same role
@@ -1640,8 +1825,13 @@ def check_root_is_not_optional(tree: Node) -> None:
     Raises
     ------
     ValueError
-        `tree` is an `optional`
+        `tree` is an `optional`, or a `scope` around one
     """
+    # A scope renames what is inside it and changes nothing about whether it is
+    # needed, so an optional inside one is still the whole tree.
+    while isinstance(tree, Scope):
+        tree = tree.child
+
     if not isinstance(tree, OptionalNode):
         return
 
@@ -1837,6 +2027,38 @@ def check_constraints_accept_their_leaves(
         )
 
 
+def check_constraints_accept_their_roles(
+    constraints: Iterable[AnyConstraint], roles: frozenset[str]
+) -> None:
+    """
+    Let each check attached to a scope or a requirement refuse the roles it would see
+
+    A check which names roles says so by implementing
+    [ChecksItsRoles][esmporium.requirements.ChecksItsRoles]; one which does not is
+    simply not asked.
+
+    Returns nothing: this is here to raise, with whatever the check chose to raise.
+
+    Parameters
+    ----------
+    constraints
+        The checks attached to the scope or requirement
+
+    roles
+        The role paths it may fill, relative to it, as
+        [role_paths][(m).role_paths] gives them
+
+    Raises
+    ------
+    Exception
+        A check refused the roles, e.g. because it names one which is not there. The
+        type is the check's own, named for the mistake.
+    """
+    for constraint in constraints:
+        if isinstance(constraint, ChecksItsRoles):
+            constraint.check_roles(roles)
+
+
 def check_grouping_facets_are_modelled(
     group_by: Iterable[str], prefer: Iterable[str]
 ) -> None:
@@ -2004,6 +2226,75 @@ def optional(node: Node) -> OptionalNode:
         raise NotANodeError(node)
 
     return OptionalNode(child=node)
+
+
+def scope(name: str, node: Node, *, constraints: Iterable[AnyConstraint] = ()) -> Scope:
+    """
+    Name a part of the tree, putting the name in front of every role below it
+
+    Parameters
+    ----------
+    name
+        Name of the part, e.g. `"abrupt4x"`, giving `abrupt4x.tas`.
+        See [Scope.name][(m).Scope.name].
+
+    node
+        What is inside the scope
+
+    constraints
+        Judgements the datasets inside the scope have to pass together, which see
+        roles named relative to the scope.
+        See [Scope.constraints][(m).Scope.constraints].
+
+    Returns
+    -------
+    :
+        Node
+
+    Raises
+    ------
+    NotANodeError
+        `node` is not a node
+
+    ValueError
+        `name` is not a name a role could have
+
+    NotAConstraintError
+        One of `constraints` cannot act as one
+
+    Exception
+        One of `constraints` refuses the roles inside the scope, e.g. because it
+        names one which is not there. The type is that constraint's own -- see
+        [ChecksItsRoles][esmporium.requirements.ChecksItsRoles].
+
+    Examples
+    --------
+    The same leaves twice, once per experiment, which without the scopes would fill
+    `tas` twice:
+
+    >>> from esmporium.query import Query
+    >>> def gregory(experiment: str) -> Node:
+    ...     return all_of(
+    ...         leaf(Query(variable="tas"), "tas"),
+    ...         leaf(Query(variable="rlut"), "rlut"),
+    ...     ).where(Query(experiment=experiment))
+    >>> tree = all_of(
+    ...     scope("abrupt4x", gregory("abrupt-4xCO2")),
+    ...     optional(scope("abrupt2x", gregory("abrupt-2xCO2"))),
+    ... )
+    >>> sorted(role_paths(tree))
+    ['abrupt2x.rlut', 'abrupt2x.tas', 'abrupt4x.rlut', 'abrupt4x.tas']
+    """
+    if not isinstance(node, NODE_TYPES):
+        raise NotANodeError(node)
+
+    # As with `all_of`, checked here so the errors arrive as themselves rather than
+    # wrapped in a `ValidationError` by the validators which back them up.
+    check_role(name)
+    checked = tuple(check_constraint(each) for each in constraints)
+    check_constraints_accept_their_roles(checked, role_paths(node))
+
+    return Scope(name=name, child=node, constraints=checked)
 
 
 def requirement(  # noqa: PLR0913 - one argument per field of the requirement
@@ -2188,6 +2479,8 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     # Same order as that validator, so the two agree on which complaint comes first.
     check_root_is_not_optional(tree)
     check_roles_are_distinct(tree)
+    checked = tuple(check_constraint(each) for each in constraints)
+    check_constraints_accept_their_roles(checked, role_paths(tree))
     check_where_agrees_with_leaves(tree, canonical_where)
     check_grouping_facets_are_modelled(group_by, () if prefer is None else prefer)
 
@@ -2203,9 +2496,9 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         ),
         versions=versions,
         cardinality=cardinality,
-        constraints=tuple(constraints),
+        constraints=checked,
     )
 
 
-for _model in (Leaf, AllOf, AnyOf, OptionalNode, Requirement):
+for _model in (Leaf, AllOf, AnyOf, OptionalNode, Scope, Requirement):
     _model.model_rebuild()

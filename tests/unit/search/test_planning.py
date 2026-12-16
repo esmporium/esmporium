@@ -15,6 +15,7 @@ from esmporium.requirements import (
     leaf,
     optional,
     requirement,
+    scope,
     set_facets,
     walk_leaves,
 )
@@ -250,3 +251,50 @@ def test_a_lineage_inside_an_optional_part_is_planned():
     plan = to_search_plan(req)
 
     assert [query.experiment for query in plan.ancestry_until] == [("piControl",)]
+
+
+def test_carbon_closure():
+    # Carbon closure's shape, cut down: the same needs in one scope per experiment.
+    # A scope only renames, so the searches are those the leaves ask for, and the
+    # roles which asked are the prefixed ones.
+    needs = all_of(
+        any_of(
+            leaf(Query(variable="cLand"), "cLand"),
+            all_of(
+                leaf(Query(variable="cVeg"), "cVeg"),
+                leaf(Query(variable="cSoil"), "cSoil"),
+            ),
+        ),
+        leaf(Query(variable="rh"), "rh"),
+    )
+    req = a_requirement(
+        all_of(
+            scope("onepct", needs.where(Query(experiment="1pctCO2"))),
+            optional(scope("historical", needs.where(Query(experiment="historical")))),
+        )
+    )
+
+    planned = [
+        (leaf_search.roles, leaf_search.query.experiment, leaf_search.query.variable)
+        for leaf_search in to_search_plan(req).leaves
+    ]
+
+    assert planned == [
+        (("onepct.cLand",), ("1pctCO2",), ("cLand",)),
+        (("onepct.cVeg",), ("1pctCO2",), ("cVeg",)),
+        (("onepct.cSoil",), ("1pctCO2",), ("cSoil",)),
+        (("onepct.rh",), ("1pctCO2",), ("rh",)),
+        (("historical.cLand",), ("historical",), ("cLand",)),
+        (("historical.cVeg",), ("historical",), ("cVeg",)),
+        (("historical.cSoil",), ("historical",), ("cSoil",)),
+        (("historical.rh",), ("historical",), ("rh",)),
+    ]
+
+
+def test_two_scopes_asking_the_same_share_one_search():
+    tas = leaf(Query(variable="tas", experiment="abrupt-4xCO2"), "tas")
+    req = a_requirement(all_of(scope("one", tas), scope("two", tas)))
+
+    (only,) = to_search_plan(req).leaves
+
+    assert only.roles == ("one.tas", "two.tas")
