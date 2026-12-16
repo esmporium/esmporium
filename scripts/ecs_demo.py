@@ -24,8 +24,9 @@ all_of
 
 Three checks at two levels:
 
-- `Covers`, on every leaf: the piControl each dataset branched from covers every year
-  of it, ideally with twenty years to spare either side;
+- `Covers`, on every leaf: the piControl each dataset branched from covers the first
+  150 years of it, which is what the regression uses, ideally with twenty years to
+  spare either side. The dataset has to have those 150 years too;
 - `SameTimeRange`, on each scope: the four datasets of one experiment span the same
   years, since the regression uses them together. Overlapping but different is
   `Degraded`, a note naming the years they share;
@@ -54,8 +55,13 @@ outcomes:
 - `--model CESM2` is unsatisfied, correctly, measured 2026-12-16 (about three
   minutes): its abrupt-4xCO2 files publish `branch_time_in_child = -182500` days,
   i.e. a branch 500 years before the run's own data starts, so `Covers` refuses the
-  required scope. Its abrupt-2xCO2 and abrupt-0p5xCO2 publish 0 and pass. A
-  `ParentFix` stating the real value is how to correct it.
+  required scope. Its abrupt-2xCO2 and abrupt-0p5xCO2 publish 0 and pass.
+- `--model CESM2 --fix-cesm2` applies a `ParentFix` stating `0.0` instead, the day
+  the run's data starts. The fix is stored beside what the header said rather than
+  over it, and believed ahead of it, so the run now lines up with its control, from
+  piControl year 502, and the model is satisfied. The run is 999 years long, more
+  than the 1200-year piControl could hold from year 502, which is why `Covers` asks
+  for the first 150 years rather than all of them.
 
 With `--values`, a second pass reads every file's first and last time bounds, which
 checks the filename-based ranges the first pass rested on.
@@ -79,6 +85,7 @@ from esmporium.datasets import InformationSource, TimeDelta, TimeStep
 from esmporium.db import (
     DatabaseCatalogue,
     DatasetVersion,
+    ParentSimulation,
     ReadLocation,
     build_header_facts_provider,
     build_parent_searcher_with_file_access,
@@ -89,6 +96,7 @@ from esmporium.db import (
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import Dataset, DatasetVersionTimeRange
+from esmporium.fixes import ParentFix, ParentFixes, fixes_from_mapping
 from esmporium.query import Query, QueryCMIP6
 from esmporium.requirements import (
     Ancestors,
@@ -104,7 +112,7 @@ from esmporium.requirements import (
     scope,
     solve,
 )
-from esmporium.search import ResultProcessor, search
+from esmporium.search import ParentInfo, ResultProcessor, search
 
 MAX_ROUNDS = 8
 """How many solves to allow before giving up, well above the four or five it takes"""
@@ -117,16 +125,85 @@ TO_CONTROL = Ancestors(until=Query(experiment="piControl"), role="control")
 
 CONTROL_COVERS = Covers(
     role="control",
-    mode="containment",
+    mode="overlap",
+    min_overlap=TimeDelta(150, TimeStep.YEARS),
     pad=(TimeDelta(0, TimeStep.YEARS), TimeDelta(0, TimeStep.YEARS)),
     ideal_pad=(TimeDelta(20, TimeStep.YEARS), TimeDelta(20, TimeStep.YEARS)),
 )
 """
-The control covers every year of the run, and ideally twenty more either side
+The control covers the run's first 150 years, and ideally twenty more either side
+
+Overlap mode, so the run has to have those 150 years as well, and anything after them
+is not asked about.
 
 Not having the twenty years is `Degraded`, a note on a satisfied group, rather than a
 failure.
 """
+
+CESM2_FIXES: dict[ParentSimulation, ParentFix] = {
+    ParentSimulation(
+        project="CMIP6",
+        model="CESM2",
+        experiment="abrupt-4xCO2",
+        variant_label="r1i1p1f1",
+    ): ParentFix(
+        # The whole parent, as the header states it, but for `branch_time_in_child`:
+        # the most trusted source's row is believed whole, so a fix says everything.
+        info=ParentInfo(
+            parent_project="CMIP6",
+            parent_activity="CMIP",
+            parent_model="CESM2",
+            parent_experiment="piControl",
+            parent_variant_label="r1i1p1f1",
+            parent_time_units="days since 0001-01-01 00:00:00",
+            branch_time_in_parent=182865.0,
+            branch_time_in_child=0.0,
+        ),
+        reason=(
+            "the header publishes branch_time_in_child = -182500 days, 500 years "
+            "before the run's own data starts"
+        ),
+        evidence=(
+            "ASSUMPTION, not confirmed with NCAR. Read 2026-12-16 from "
+            "tas_Amon_CESM2_abrupt-4xCO2_r1i1p1f1_gn_000101-015012.nc: time is in "
+            "days since 0001-01-01 and its first bounds are (0.0, 31.0), so the data "
+            "starts at day 0, and an abrupt run starts at its branch. CESM2's "
+            "abrupt-2xCO2 and abrupt-0p5xCO2 publish 0.0. branch_time_in_parent "
+            "(182865, year 502) is kept as published, though both of those say 182500 "
+            "(year 501)."
+        ),
+    ),
+}
+"""
+The correction `--fix-cesm2` applies, kept in this script rather than in
+`esmporium.fixes.PARENT_FIXES` until it is confirmed
+"""
+
+
+def announced(fixes: ParentFixes) -> ParentFixes:
+    """
+    Wrap some fixes so that each simulation one is applied to is printed, once
+
+    Parameters
+    ----------
+    fixes
+        The fixes to apply
+
+    Returns
+    -------
+    :
+        The same fixes, which print as they are used
+    """
+    seen: set[ParentSimulation] = set()
+
+    def look_up(simulation: ParentSimulation) -> ParentFix | None:
+        fix = fixes(simulation)
+        if fix is not None and simulation not in seen:
+            seen.add(simulation)
+            print(f"  parent fix applied to {simulation}: {fix.reason}")
+        return fix
+
+    return look_up
 
 
 def abrupt(name: str, experiment: str) -> Scope:
@@ -342,7 +419,7 @@ def enrich(engine: Engine, inputs, workers: int, **kwargs) -> None:
 
 
 def run_the_loop(
-    engine: Engine, wanted: Requirement, workers: int
+    engine: Engine, wanted: Requirement, workers: int, fixes: ParentFixes | None
 ) -> list[SolveResult]:
     """
     Solve, run whatever step the answer asks for, and solve again, until it answers
@@ -357,6 +434,9 @@ def run_the_loop(
 
     workers
         Threads for reads from data nodes
+
+    fixes
+        Corrections to the parents headers publish, or `None` for none
 
     Returns
     -------
@@ -379,7 +459,7 @@ def run_the_loop(
                     result.find_parents_by_id_inputs,
                     until_experiment=("piControl",),
                     searcher=build_parent_searcher_with_file_access(),
-                    facts_provider=build_header_facts_provider(),
+                    facts_provider=build_header_facts_provider(fixes=fixes),
                     check_until_exists=False,
                 )
                 session.commit()
@@ -422,6 +502,11 @@ def main() -> None:
         help="then read every file's first and last time bounds, and solve again",
     )
     parser.add_argument(
+        "--fix-cesm2",
+        action="store_true",
+        help="correct CESM2 abrupt-4xCO2's published branch_time_in_child",
+    )
+    parser.add_argument(
         "--verbose", action="store_true", help="show every request at DEBUG"
     )
     arguments = parser.parse_args()
@@ -456,7 +541,8 @@ def main() -> None:
         print(f"  {', '.join(outcome.roles):<20} {found} record(s)")
     show_ranges(engine)
 
-    results = run_the_loop(engine, wanted, arguments.workers)
+    fixes = announced(fixes_from_mapping(CESM2_FIXES)) if arguments.fix_cesm2 else None
+    results = run_the_loop(engine, wanted, arguments.workers, fixes)
 
     if not arguments.values:
         return
