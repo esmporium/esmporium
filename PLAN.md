@@ -182,7 +182,7 @@ the constraint at once.
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
 | [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
-| [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built | 14a | done |
+| [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built; `FileTimeRange.calendar_raw` keeps the name as published | 14a | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1703,8 +1703,14 @@ compared.
 
 **What was decided:**
 
-- The database keeps the normalised name. The name as published is still in
-  `FileMetadataDoc`, and rows written before this are normalised when they load.
+- The database compares on the normalised name, and rows written before this are
+  normalised when they load. The name as published is kept too, as with times'
+  `start_raw`: `FileTimeRange.calendar_raw`, per file, because CESM2 mixes the
+  names within one version. The per-version tables (`DatasetVersionTimeAxis`,
+  `DatasetVersionBranchPoint`) get no raw column, since one version can have
+  published two names. The whole header is still in `FileMetadataDoc`.
+- The alias pairs are CF 1.11 §4.4.1 "Calendar", which publishes them as prose,
+  so they are written out by hand; a test checks them against `cftime`.
 - The names kept are the ones `cftime` gives back: `noleap`, `all_leap`, `standard`.
 - Names are lower-cased first, as `cftime` does. No CMIP file with a capitalised
   calendar has been seen; this is inferred, not measured.
