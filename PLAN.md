@@ -2,7 +2,7 @@
 
 What we are building, in the order we mean to build it.
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 ## What changed about this document
 
@@ -114,7 +114,7 @@ interpreted.
 | **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
-| **14a** | CF calendar aliases are one calendar | 3 | 14 | ready |
+| **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
@@ -182,6 +182,7 @@ the constraint at once.
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
 | [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
+| [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built | 14a | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -260,8 +261,8 @@ read from search records, filenames and file headers, in parallel and within a b
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
 Step 13 is done too, so a requirement can say "this or else that" and "this if it is
 there", and step 14 is done, so one role can be used in several named parts and their
-datasets checked for spanning the same period. Next is step 14a, a small fix so that
-two CF names for one calendar count as one, then step 15; the order from there is in
+datasets checked for spanning the same period. Step 14a is done too, so two CF names
+for one calendar count as one. Next is step 15; the order from there is in
 the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
@@ -1641,6 +1642,8 @@ What landed differently from the sketch above, and why:
 
 ## 14a. CF calendar aliases are one calendar
 
+DONE: See PR #93.
+
 *New step, added 2026-12-16.* A small PR straight after 14, before 15: the
 Sibling branch rebases onto it. Lettered rather than numbered so no step after it
 moves, as 12a to 12c and 15b are. It needs nothing from 15, and 15 needs nothing
@@ -1698,12 +1701,20 @@ compared.
    `365_day` one; `SameTimeRange` passes across the aliases; `noleap` against
    `standard` is still refused.
 
-**To decide in that PR:**
+**What was decided:**
 
-- Does the database keep the name as published, or the normalised one?
-  Normalising when a `TimeAxis` is built stores the normalised one.
+- The database keeps the normalised name. The name as published is still in
+  `FileMetadataDoc`, and rows written before this are normalised when they load.
+- The names kept are the ones `cftime` gives back: `noleap`, `all_leap`, `standard`.
+- Names are lower-cased first, as `cftime` does. No CMIP file with a capitalised
+  calendar has been seen; this is inferred, not measured.
+- `TimeDelta` is normalised as well as `TimeAxis`, so a `Covers` padding in
+  `365_day` applies on a `noleap` axis.
+- A name not in the map passes through unchanged and is not checked. Calendars
+  which really differ, and typos, are still refused by the strict checks.
+- `canonical_calendar` and `CALENDAR_ALIASES` are public, in `esmporium.datasets`.
 - `proleptic_gregorian` is **not** an alias of `standard` (they differ before
-  1582). Say so beside the map, so nobody adds it.
+  1582), and `julian` is its own calendar; the comment beside the map says so.
 
 ## 15. `Sibling`
 
@@ -2148,8 +2159,8 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
-- **CF calendar aliases are treated as different calendars.** Now step 14a,
-  which holds what was measured and the fix.
+- ~~**CF calendar aliases are treated as different calendars.**~~ Fixed by step
+  14a ([#93](https://github.com/esmporium/esmporium/pull/93)).
 
 ## Out of scope, named as follow-ups
 
