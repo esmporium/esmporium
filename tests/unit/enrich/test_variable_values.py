@@ -66,6 +66,7 @@ def time_variable(
     return ParsedTimeVariable(
         name="time",
         axis=NOLEAP_DAYS,
+        calendar_raw="noleap",
         bounds_variable=bounds,
         climatology_variable=climatology,
     )

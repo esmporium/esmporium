@@ -17,6 +17,7 @@ import importlib
 import pytest
 
 from esmporium.datasets.time import (
+    CALENDAR_ALIASES,
     CalendarOnANaturalAxisError,
     DeltaCalendarMismatchError,
     MismatchedTimeAxisError,
@@ -31,6 +32,7 @@ from esmporium.datasets.time import (
     TimeStep,
     TimeUnits,
     UnknownCalendarError,
+    canonical_calendar,
     convert_time_point,
     convert_time_range,
     total_months,
@@ -342,6 +344,17 @@ def test_plus_dated_by_nominal_other_calendar_refused():
         on(axis, 1850, 1, 1).plus(TimeDelta(2, YEARS, "noleap"))
 
 
+def test_plus_dated_by_nominal_in_an_alias_of_the_axis_calendar():
+    """
+    Two years as `365_day` counts them is two years as `noleap` does: one calendar
+    """
+    axis = daily("noleap")
+
+    landed = on(axis, 1850, 1, 1).plus(TimeDelta(2, YEARS, "365_day"))
+
+    assert date_at(landed) == "1852-01-01"
+
+
 def test_plus_dated_by_nominal_in_any_calendar_crosses():
     """
     Saying so is all it takes, and it is said where it is done
@@ -599,6 +612,37 @@ def test_converting_a_midnight_bound_onto_a_monthly_axis_lands_in_that_month():
 def test_converting_between_dated_axes_in_different_calendars_is_refused():
     with pytest.raises(MismatchedTimeAxisError):
         convert_time_point(TimePoint(0, daily("noleap")), daily("360_day"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *CALENDAR_ALIASES,
+        *CALENDAR_ALIASES.values(),
+        "360_day",
+        "julian",
+        "proleptic_gregorian",
+        "Gregorian",
+        "NOLEAP",
+    ],
+)
+def test_canonical_calendar_agrees_with_cftime(name):
+    """
+    Our alias map is written out by hand, so `cftime`, which does the arithmetic,
+    checks it
+    """
+    assert canonical_calendar(name) == cftime.datetime(1, 1, 1, calendar=name).calendar
+
+
+def test_converting_between_two_names_for_one_calendar():
+    """
+    A `365_day` file counted from another date moves onto a `noleap` axis
+    """
+    converted = convert_time_point(
+        TimePoint(0, daily("365_day", epoch="1950-01-01")), daily("noleap")
+    )
+
+    assert converted == TimePoint(365 * 100, daily("noleap"))
 
 
 def test_converting_onto_an_axis_which_does_not_know_its_calendar_says_so():

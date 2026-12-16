@@ -67,7 +67,20 @@ class ParsedTimeVariable:
     """
 
     axis: TimeAxis
-    """The units and calendar its values are on"""
+    """
+    The units and calendar its values are on
+
+    The calendar as [canonical_calendar][esmporium.datasets.canonical_calendar] gives
+    it; [calendar_raw][(c).calendar_raw] is what the file published.
+    """
+
+    calendar_raw: str
+    """
+    The time variable's `calendar` attribute, as published, e.g. `365_day`
+
+    Kept beside the canonical name on [axis][(c).axis], so what the file said is never
+    lost to our reading of it.
+    """
 
     bounds_variable: str | None
     """
@@ -352,6 +365,7 @@ def _parse_time_variable(
     return ParsedTimeVariable(
         name=name,
         axis=TimeAxis(units=units, calendar=calendar),
+        calendar_raw=calendar,
         bounds_variable=_as_text(attributes.get(CF_BOUNDS_ATTRIBUTE)) or None,
         climatology_variable=(
             _as_text(attributes.get(CF_CLIMATOLOGY_ATTRIBUTE)) or None

@@ -182,17 +182,78 @@ The same in every CF calendar: none of them has leap seconds,
 so a day is twenty-four hours everywhere.
 """
 
+# `proleptic_gregorian` is not an alias of `standard`: `standard` is Julian before
+# 1582-10-15 and `proleptic_gregorian` is Gregorian all the way back, so the two
+# disagree on dates before then. `julian` is its own calendar too. Neither belongs here.
+CALENDAR_ALIASES: Mapping[str, str] = {
+    "365_day": "noleap",
+    "366_day": "all_leap",
+    "gregorian": "standard",
+}
+"""
+The CF calendars which have two names, from the second name to the one we use
+
+Each pair is one calendar under two names, at every frequency.
+The pairs are the ones the CF conventions define, in
+[section 4.4.1, "Calendar"](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#calendar)
+of CF 1.11, which also calls `gregorian` a deprecated name for `standard`.
+CF publishes them as prose, not as a list a program can read,
+so they are written out here.
+The names we keep are the ones `cftime` gives back,
+which a test checks against `cftime` itself.
+See [canonical_calendar][(m).canonical_calendar].
+"""
+
+
+def canonical_calendar(name: str) -> str:
+    """
+    Get the one name we use for a CF calendar
+
+    Parameters
+    ----------
+    name
+        A calendar name, as published
+
+    Returns
+    -------
+    :
+        The name in lower case, with an alias replaced by the name it stands for
+        (see [CALENDAR_ALIASES][(m).CALENDAR_ALIASES]).
+        Any other name is returned lower-cased and otherwise unchanged:
+        whether it is a calendar at all is not checked here.
+
+    Examples
+    --------
+    >>> canonical_calendar("365_day")
+    'noleap'
+
+    >>> canonical_calendar("366_day")
+    'all_leap'
+
+    >>> canonical_calendar("Gregorian")
+    'standard'
+
+    >>> canonical_calendar("proleptic_gregorian")
+    'proleptic_gregorian'
+
+    >>> canonical_calendar("360_day")
+    '360_day'
+    """
+    lowered = name.lower()
+
+    return CALENDAR_ALIASES.get(lowered, lowered)
+
+
 _DAYS_PER_NOMINAL_STEP_BY_CALENDAR: Mapping[str, Mapping[TimeStep, int]] = {
     "noleap": {TimeStep.YEARS: 365},
-    "365_day": {TimeStep.YEARS: 365},
     "all_leap": {TimeStep.YEARS: 366},
-    "366_day": {TimeStep.YEARS: 366},
     "360_day": {TimeStep.YEARS: 360, TimeStep.MONTHS: 30},
 }
 """
 How many days a year or a month is, in the calendars where that is fixed
 
-Only these. In `standard`, `gregorian`, `julian` and `proleptic_gregorian`
+Only these, keyed by [canonical_calendar][(m).canonical_calendar] name.
+In `standard`, `julian` and `proleptic_gregorian`
 a year is 365 or 366 days depending on which year it is,
 and in every calendar but `360_day` a month is 28 to 31 days depending on which month.
 Those need a point to count from, which is [TimePoint.plus][(m).TimePoint.plus].
@@ -379,6 +440,9 @@ class TimeAxis:
     """
     The CF calendar name, e.g. `standard`, `noleap`, `360_day`
 
+    Stored as [canonical_calendar][(m).canonical_calendar] gives it, so `365_day`
+    is kept as `noleap`: one calendar has one name here, whichever a file published.
+
     Always `None` on a natural axis. On a dated axis `None` means the calendar is not
     known, and such an axis is comparable with nothing, itself included: guessing a
     calendar is how a day count silently comes out wrong.
@@ -386,7 +450,7 @@ class TimeAxis:
 
     def __post_init__(self) -> None:
         """
-        Check a natural axis does not carry a calendar
+        Check a natural axis does not carry a calendar, and name the calendar one way
 
         Raises
         ------
@@ -395,6 +459,9 @@ class TimeAxis:
         """
         if self.units.is_natural and self.calendar is not None:
             raise CalendarOnANaturalAxisError(self.units, self.calendar)
+
+        if self.calendar is not None:
+            object.__setattr__(self, "calendar", canonical_calendar(self.calendar))
 
     def is_comparable_with(self, other: TimeAxis) -> bool:
         """
@@ -438,6 +505,12 @@ class TimeAxis:
         >>> noleap.is_comparable_with(gregorian)
         False
 
+        Two names for one calendar are one calendar:
+
+        >>> day_365 = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "365_day")
+        >>> noleap.is_comparable_with(day_365)
+        True
+
         >>> unknown = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"))
         >>> unknown.is_comparable_with(unknown)
         False
@@ -466,6 +539,8 @@ class TimeAxis:
 
         # Strict on purpose: different calendars are never comparable,
         # so nothing slips through by accident.
+        # Two CF names for one calendar (`365_day` and `noleap`) are already one name
+        # here, made so when the axis was built, so this only refuses real differences.
         # We may have to loosen this once we work with real data at scale,
         # because some models use different calendars for a control and its experiments.
         # Sometimes that can be worked around
@@ -883,11 +958,15 @@ class TimeDelta:
     calendar: str | None = None
     """
     The CF calendar the length was measured in, or `None` for any calendar
+
+    Stored as [canonical_calendar][(m).canonical_calendar] gives it, as
+    [TimeAxis.calendar][(m).TimeAxis.calendar] is, so a delta in `365_day` applies
+    on a `noleap` axis.
     """
 
     def __post_init__(self) -> None:
         """
-        Check the length is whole where it has to be
+        Check the length is whole where it has to be, and name the calendar one way
 
         Raises
         ------
@@ -896,6 +975,9 @@ class TimeDelta:
         """
         if self.step.is_calendar_free and not float(self.count).is_integer():
             raise FractionalCalendarFreeDeltaError(self.count, self.step)
+
+        if self.calendar is not None:
+            object.__setattr__(self, "calendar", canonical_calendar(self.calendar))
 
     def __str__(self) -> str:
         """

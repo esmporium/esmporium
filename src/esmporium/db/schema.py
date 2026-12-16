@@ -2545,7 +2545,18 @@ class FileTimeRange(EsmporiumBase, table=True):
     """
     The CF calendar of a dated axis, e.g. `noleap`
 
-    Always `None` on a natural axis, which needs none.
+    Always `None` on a natural axis, which needs none. The name
+    [canonical_calendar][esmporium.datasets.canonical_calendar] gives, so a file which
+    published `365_day` has `noleap` here, and `365_day` in
+    [calendar_raw][(c).calendar_raw].
+    """
+
+    calendar_raw: str | None = None
+    """
+    The file's `calendar` attribute, as published, e.g. `365_day`
+
+    `None` when the source does not look at the time variable's attributes, as a
+    filename does not. Kept even when no range was read, as `start_raw` is.
     """
 
     assumption: Assumption | None = Field(default=None, sa_type=AutoString)
@@ -2566,6 +2577,7 @@ class FileTimeRange(EsmporiumBase, table=True):
         file_id: int,
         start_raw: str,
         end_raw: str,
+        calendar_raw: str | None = None,
     ) -> "FileTimeRange":
         """
         Initialise from a parsed range and the raw values it was parsed from
@@ -2584,6 +2596,10 @@ class FileTimeRange(EsmporiumBase, table=True):
         end_raw
             Where the file ends, as published
 
+        calendar_raw
+            The file's `calendar` attribute, as published, or `None` when the source
+            did not look at it
+
         Returns
         -------
         :
@@ -2599,6 +2615,7 @@ class FileTimeRange(EsmporiumBase, table=True):
             end_exclusive=sourced.range.end_exclusive.value,
             units=units,
             calendar=calendar,
+            calendar_raw=calendar_raw,
             assumption=sourced.assumption,
         )
 
@@ -2610,6 +2627,7 @@ class FileTimeRange(EsmporiumBase, table=True):
         source: InformationSource,
         start_raw: str,
         end_raw: str,
+        calendar_raw: str | None = None,
     ) -> "FileTimeRange":
         """
         Initialise from raw values which give no range on any axis
@@ -2630,12 +2648,22 @@ class FileTimeRange(EsmporiumBase, table=True):
         end_raw
             Where the file ends, as published
 
+        calendar_raw
+            The file's `calendar` attribute, as published, or `None` when the source
+            did not look at it
+
         Returns
         -------
         :
             Initialised object
         """
-        return cls(file_id=file_id, source=source, start_raw=start_raw, end_raw=end_raw)
+        return cls(
+            file_id=file_id,
+            source=source,
+            start_raw=start_raw,
+            end_raw=end_raw,
+            calendar_raw=calendar_raw,
+        )
 
     def to_sourced(self) -> SourcedTimeRange | None:
         """

@@ -495,6 +495,23 @@ def test_dated_ranges_which_agree_pass(entries):
     assert solution.notes == ()
 
 
+def test_dated_ranges_in_two_names_for_one_calendar_pass(entries):
+    """
+    CESM2 names its calendar `noleap` in one dataset and `365_day` in another
+    """
+    catalogue = catalogue_with_time_info(
+        abrupt4x(entries),
+        time_ranges={
+            1: dated(0, 36500, calendar="noleap"),
+            2: dated(0, 36500, calendar="365_day"),
+        },
+    )
+
+    (solution,) = solve(one_scope(), catalogue).satisfied.values()
+
+    assert solution.notes == ()
+
+
 def test_dated_ranges_which_overlap_name_the_days_they_share(entries):
     catalogue = catalogue_with_time_info(
         abrupt4x(entries),

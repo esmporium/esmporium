@@ -1693,7 +1693,9 @@ def _uncrossable(hops: Sequence[_Hop], subject: str) -> MissingFeature | None:
         # Strict on purpose, as `TimeAxis.is_comparable_with` is: some models use
         # different calendars for a control and its experiments, and whether that
         # matters depends on the data, so any loosening has to say which case it
-        # allows rather than dropping the check.
+        # allows rather than dropping the check. Two CF names for one calendar
+        # (`365_day` and `noleap`) were made one name when the axes were built, so
+        # this only refuses calendars which really differ.
         if child.calendar != parent.calendar:
             return MissingFeature(
                 f"{subject}: #{hop.child.id} is in calendar {child.calendar!r} and "

@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from esmporium.datasets.time import (
+    CALENDAR_ALIASES,
     BranchPoint,
     EmptyTimeRangeError,
     FractionalCalendarFreeDeltaError,
@@ -20,6 +21,7 @@ from esmporium.datasets.time import (
     TimeStep,
     TimeUnits,
     UnknownTimeUnitsError,
+    canonical_calendar,
     seconds_on_axis,
     spanned,
     total_months,
@@ -199,6 +201,79 @@ def test_ranges_in_different_calendars_cannot_be_compared():
 
     with pytest.raises(MismatchedTimeAxisError):
         noleap.contains(gregorian)
+
+
+# ------------------------------------------------------------- calendar aliases
+
+
+@pytest.mark.parametrize(
+    "alias, name",
+    [
+        pytest.param("365_day", "noleap", id="365_day"),
+        pytest.param("366_day", "all_leap", id="366_day"),
+        pytest.param("gregorian", "standard", id="gregorian"),
+    ],
+)
+def test_two_names_for_one_calendar_are_one_axis(alias, name):
+    """
+    CESM2 publishes `noleap` and `365_day` for one calendar, even within one dataset
+    """
+    epoch = TimeUnits(TimeStep.DAYS, "1850-01-01")
+    aliased = TimeAxis(epoch, alias)
+
+    assert aliased.calendar == name
+    assert aliased.is_comparable_with(TimeAxis(epoch, name))
+    assert aliased == TimeAxis(epoch, name)
+
+
+def test_every_alias_names_a_calendar_which_is_not_itself_an_alias():
+    """
+    One step from an alias to the name we keep, never a chain
+    """
+    assert not set(CALENDAR_ALIASES.values()) & set(CALENDAR_ALIASES)
+
+
+@pytest.mark.parametrize(
+    "published, expected",
+    [
+        pytest.param("NOLEAP", "noleap", id="upper-case"),
+        pytest.param("Gregorian", "standard", id="mixed-case-alias"),
+        pytest.param("360_day", "360_day", id="no-alias"),
+        pytest.param("julian", "julian", id="julian"),
+        pytest.param("proleptic_gregorian", "proleptic_gregorian", id="proleptic"),
+        pytest.param("noleep", "noleep", id="unknown-passes-through"),
+    ],
+)
+def test_canonical_calendar(published, expected):
+    assert canonical_calendar(published) == expected
+
+
+def test_proleptic_gregorian_is_not_standard():
+    """
+    They disagree before 1582, so they are two calendars, not two names
+    """
+    epoch = TimeUnits(TimeStep.DAYS, "1850-01-01")
+
+    assert not TimeAxis(epoch, "proleptic_gregorian").is_comparable_with(
+        TimeAxis(epoch, "standard")
+    )
+
+
+def test_ranges_in_two_names_for_one_calendar_can_be_compared():
+    day_365 = TimeRange.from_values(
+        0, 3650, TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "365_day")
+    )
+
+    assert TimeRange.from_values(0, 3650, DAILY_NOLEAP).contains(day_365)
+
+
+def test_a_time_delta_takes_the_one_name_for_its_calendar():
+    assert TimeDelta(2, TimeStep.YEARS, "365_day") == TimeDelta(
+        2, TimeStep.YEARS, "noleap"
+    )
+    assert TimeDelta(2, TimeStep.YEARS, "365_day").in_steps(TimeStep.DAYS) == TimeDelta(
+        730, TimeStep.DAYS, "noleap"
+    )
 
 
 def test_a_dated_range_which_does_not_know_its_calendar_is_not_compared():

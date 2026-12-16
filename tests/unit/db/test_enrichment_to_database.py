@@ -20,7 +20,9 @@ from esmporium.datasets import (
     ContainerFormat,
     HeaderReadOutcome,
     InformationSource,
+    SourcedTimeRange,
     TimeAxis,
+    TimeRange,
     TimeStep,
     TimeUnits,
     total_months,
@@ -55,6 +57,7 @@ from esmporium.db import (
     plan_enrichment,
     sources_for,
 )
+from esmporium.db.enrichment_to_database import _combine
 from esmporium.db.results_to_database import flushed_id
 from esmporium.headers import ReadBudget
 from esmporium.query import QueryCMIP6
@@ -766,6 +769,9 @@ class TestTimeValues:
             (file,) = _rows(
                 session, FileTimeRange, source=InformationSource.VARIABLE_VALUES
             )
+            (from_filename,) = _rows(
+                session, FileTimeRange, source=InformationSource.FILENAME
+            )
             ranges = {
                 row.units: row
                 for row in _rows(
@@ -776,6 +782,9 @@ class TestTimeValues:
             }
 
         assert file.calendar == "noleap"
+        assert file.calendar_raw == "noleap"
+        # A filename says nothing about the calendar.
+        assert from_filename.calendar_raw is None
         assert set(ranges) == {"months", "days since 0240-01-01"}
         natural = ranges["months"]
         assert (natural.start, natural.end_exclusive) == (
@@ -1015,3 +1024,26 @@ class TestBranchPoints:
             )
 
         assert set(report.dataset_version_ids) == {parent, child}
+
+
+def test_a_version_whose_files_name_one_calendar_two_ways_combines():
+    """
+    CESM2 abrupt-4xCO2 tas v20190927: `000101-015012` says `noleap`, `015101-019912`
+    says `365_day`, both counted from 0001-01-01
+    """
+    epoch = TimeUnits(TimeStep.DAYS, "0001-01-01")
+    first = TimeRange.from_values(0, 150 * 365, TimeAxis(epoch, "noleap"))
+    second = TimeRange.from_values(150 * 365, 199 * 365, TimeAxis(epoch, "365_day"))
+
+    combined = _combine(
+        [
+            SourcedTimeRange(first, InformationSource.VARIABLE_VALUES),
+            SourcedTimeRange(second, InformationSource.VARIABLE_VALUES),
+        ]
+    )
+
+    assert combined is not None
+    assert combined.is_contiguous
+    assert combined.range == TimeRange.from_values(
+        0, 199 * 365, TimeAxis(epoch, "noleap")
+    )
