@@ -116,6 +116,7 @@ interpreted.
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
 | **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
+| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | blocked by 15 |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
@@ -1746,6 +1747,75 @@ would never match. And "the same period" compares year labels, so it relies on a
 labelling a run and its sibling control alike; a centre counting the control from
 year 1 and the experiment from 1850 would fail a pair which is fine. Open one real
 ERF pair's ranges first and decide from those.
+
+**Sibling fixes, added in the same PR (2026-12-16).** The rule leaves some choices
+ambiguous (MIROC6 published piClim-control as r1i1p1f1 and r11i1p1f1), and a user who
+knows the answer needs a way to say so. `solve(..., sibling_fixes=...)` takes
+`sibling_fixes_from_mapping({SiblingFixKey(...): SiblingFix(variant_label, reason)})`:
+
+- **Key:** project, model and sibling experiment, optionally narrowed to the run's
+  experiment and/or variant. The most specific fix wins. Two fixes that tie, one
+  naming only the experiment and one only the variant, are refused if they disagree.
+- **A fix chooses the simulation.** It overrides the physics index and the
+  preferences, and the explanation says when the physics index differs. The variable
+  must still be reported the same way.
+- **A fix whose sibling isn't found is unsatisfied, naming the fix.** It never falls
+  back to the rule.
+- **Every matcher is handed the fix**, so a custom one can use or ignore it.
+- **No fixes ship.** Fixes are not part of the requirement, so its hash is
+  unchanged.
+- **Where the code lives:** `esmporium/requirements/sibling_fixes.py`, because
+  `esmporium.requirements` may not import `esmporium.fixes`. The names are
+  re-exported from `esmporium.fixes`.
+- **Parent fixes renamed:** `fixes_from_mapping` is now `parent_fixes_from_mapping`,
+  and the `fixes=` argument of `build_header_facts_provider` is now `parent_fixes=`.
+
+## 15b. `Spans`: a minimum length for one dataset
+
+*New step, added 2026-12-16.* The follow-up to step 15, and the PR straight after it.
+It shares 15's number because it finishes 15's use cases, as 12a, 12b and 12c share
+one: numbering it 16 would have moved every step after it again.
+
+**Why.** Transient ERF (`09-erf-transient`) compares piClim-histall, about 1850 to
+2014, with the mean of a piClim-control. `SameTimeRange` is the wrong check there:
+measured on 2026-12-16, 0 of 76 transient pairs (CMIP6 Amon `rlut`) had the same
+range, and they never will. So step 15 gave 09 no time check at all, and a
+piClim-control of any length is accepted. What the analysis needs is "the control
+is at least 30 years long", which is a check on one dataset by itself.
+
+**Shape, a sketch to settle when we get there:**
+
+- `Spans(role="control", at_least=TimeDelta(30, TimeStep.YEARS))`, a constraint
+  that reads time information, in its own module beside `covers.py` and
+  `same_time_range.py`. It shares range reading with them through
+  `recorded_ranges.py` and imports nothing from `covers.py`.
+- Outcomes: long enough passes. Shorter fails, naming the length it has. No range
+  recorded is `NeedsEnrichment`, asking for the same fact `Covers` and
+  `SameTimeRange` ask for. A length it cannot compare, such as a count of months
+  against years with no calendar to convert by, is `MissingFeature`.
+- Where it goes: on a leaf, naming `self` or a lineage member (`control`, `end`,
+  `chain.<i>`), as the leaf form of `SameTimeRange` does. Unlike `SameTimeRange`, a
+  leaf without a lineage is fine, because one dataset is enough to measure.
+  "piControl at least 500 years" (`end` of an `Ancestors`) is the same check.
+
+**Open questions:**
+
+- Should a shorter dataset fail, or degrade with an `ideal_at_least`, as `Covers`
+  has `min_overlap` and `ideal_min_overlap`?
+- Is an `at_most` wanted?
+- Does a gap in the range fail, as it does for `SameTimeRange`?
+- Is 30 years whole years on the natural axis, or the extent of the dated range?
+  `TimeDelta.in_steps` already makes 360 months equal 30 years.
+- **Check live first:** are any published piClim-control runs shorter than 30
+  years? Known so far: most are 30, CESM2-WACCM 32 to 33, NorESM2-LM p2 90.
+
+Use case: `09-erf-transient` gains `Spans(role="control", at_least=30 years)` on
+each leaf, and `scripts/erf_demo.py --transient` runs the enrich loop as the
+timeslice case already does.
+
+Tests: `test_spans_passes_a_long_enough_dataset`,
+`test_spans_fails_naming_the_length`, `test_spans_asks_for_enrichment_without_a_range`,
+`test_spans_on_a_sibling_measures_the_sibling`, `test_spans_on_a_plain_leaf`.
 
 ## 16. Version pinning
 

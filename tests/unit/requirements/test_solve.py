@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from esmporium.datasets import TimeDelta, TimeStep
-from esmporium.query import Query, QueryCMIP5
+from esmporium.query import Query, QueryCanonical, QueryCMIP5
 from esmporium.requirements import (
     Ancestors,
     Cardinality,
@@ -1567,7 +1567,7 @@ def test_a_relation_which_is_not_one_is_refused(dataset):
     # added to `Relation` without a branch in the solver fails loudly. Called directly
     # because the tree refuses to hold one, which is the point.
     with pytest.raises(TypeError, match="Expected a relation"):
-        _lineage(dataset(1), "not a relation", A_CONTEXT, "field")
+        _lineage(dataset(1), "not a relation", QueryCanonical(), A_CONTEXT, "field")
 
 
 def test_the_parent_lookup_is_told_which_versions_count(dataset):

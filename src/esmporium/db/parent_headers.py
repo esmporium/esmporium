@@ -515,7 +515,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
     parsers: Mapping[
         str, GlobalAttributesParser
     ] = GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT,
-    fixes: ParentFixes | None = None,
+    parent_fixes: ParentFixes | None = None,
     prefer_local: bool = True,
     observer: HeaderReadCallObserver | None = None,
     record_health: bool = True,
@@ -544,13 +544,13 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
         Which parser turns each project's attributes into a parent. See
         [GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT][esmporium.enrich.GLOBAL_ATTRIBUTES_PARSERS_BY_PROJECT].
 
-    fixes
+    parent_fixes
         Corrections for simulations whose published parent is wrong, or `None` for none
 
-        Pass `fixes_from_mapping(PARENT_FIXES)` from [esmporium.fixes][] to apply the
-        ones we have evidence for. Applied **as well as** reading the header, never
-        instead of it: both rows are kept, which is the whole point of holding one per
-        source, and
+        Pass `parent_fixes_from_mapping(PARENT_FIXES)` from [esmporium.fixes][] to
+        apply the ones we have evidence for. Applied **as well as** reading the
+        header, never instead of it: both rows are kept, which is the whole point of
+        holding one per source, and
         [PARENT_INFO_TRUST_ORDER][esmporium.datasets.PARENT_INFO_TRUST_ORDER] makes
         the reader believe the fix. So what a file said stays visible beside the
         correction to it, and a fix can be reviewed later against metadata that may
@@ -683,7 +683,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
 
         provider(session, dataset_version_ids)
 
-        if fixes is None:
+        if parent_fixes is None:
             return
 
         applied = 0
@@ -694,7 +694,7 @@ def build_header_facts_provider(  # noqa: PLR0913 - one argument per injection s
                 experiment=dataset.experiment,
                 variant_label=dataset.variant_label,
             )
-            fix = fixes(simulation)
+            fix = parent_fixes(simulation)
             if fix is None:
                 continue
 

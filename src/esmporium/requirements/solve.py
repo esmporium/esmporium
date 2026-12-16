@@ -33,7 +33,7 @@ from enum import Enum
 
 from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint
 from esmporium.formatting import readable_list
-from esmporium.query import QueryProtocol, project_specific_facet_names
+from esmporium.query import QueryCanonical, QueryProtocol, project_specific_facet_names
 from esmporium.requirements.catalogue import (
     Catalogue,
     CatalogueEntry,
@@ -55,8 +55,27 @@ from esmporium.requirements.constraints import (
     Pass,
     reads_time_info,
 )
-from esmporium.requirements.relations import Ancestors, Lineage, Relation
+from esmporium.requirements.relations import (
+    Ancestors,
+    Lineage,
+    Relation,
+    Sibling,
+    sibling_query,
+)
 from esmporium.requirements.roles import ROLE_SEPARATOR
+from esmporium.requirements.sibling_fixes import (
+    SIBLING_FIX_FACETS,
+    SiblingFix,
+    SiblingFixes,
+    SiblingFixKey,
+    no_sibling_fixes,
+)
+from esmporium.requirements.sibling_matching import (
+    DEFAULT_SIBLING_MATCHER,
+    SIBLING_MATCHERS_BY_PROJECT,
+    SiblingMatcher,
+    sibling_matcher_for,
+)
 from esmporium.requirements.tree import (
     AllOf,
     AnyOf,
@@ -885,6 +904,16 @@ class _Context:
     Held for the same reason as `needs_facets`.
     """
     group: dict[str, str | None]
+    sibling_matchers: Mapping[str, SiblingMatcher] = field(
+        default_factory=lambda: SIBLING_MATCHERS_BY_PROJECT
+    )
+    """
+    The rule choosing a sibling, per project, as [solve][(m).solve] was given them
+    """
+    sibling_fixes: SiblingFixes = no_sibling_fixes
+    """
+    The user's choices of sibling, as [solve][(m).solve] was given them
+    """
 
 
 def _sortable(key: GroupKey) -> tuple[str, ...]:
@@ -1461,8 +1490,192 @@ def _ancestor_lineage(
     )
 
 
+def _sibling_lineage(
+    entry: CatalogueEntry,
+    sibling: Sibling,
+    query: QueryCanonical,
+    ctx: _Context,
+    subject: str,
+) -> tuple[_Hop, ...] | NodeResultNotOk:
+    """
+    Find a dataset's sibling by matching facets
+
+    Parameters
+    ----------
+    entry
+        Dataset whose sibling is wanted, i.e. the one filling the leaf's role
+
+    sibling
+        The relation to resolve
+
+    query
+        The leaf's effective query, which the sibling's query is built from
+
+    ctx
+        What is being solved
+
+    subject
+        Role path being filled, used in the explanation
+
+    Returns
+    -------
+    :
+        One hop, the sibling, with no branch points: there is no link between the two
+        to have one.
+
+        Or why there is none: `unsatisfied` when nothing matches, and `ambiguous` when
+        several match equally well, naming them. Never `needs_find_parents`: a sibling
+        is found from what a search saved, with no parent links involved.
+    """
+    looked_for = sibling_query(query, sibling)
+    if matches(sibling.query, entry):
+        # The same rule `check_lineage_does_not_start_at_target` applies when the
+        # requirement is built, for the datasets where only the data says so.
+        return NodeResultNotOk(
+            ExplanationStatusNotOk.UNSATISFIED,
+            Explanation(
+                subject,
+                ExplanationStatusNotOk.UNSATISFIED,
+                f"{_describe_entry(entry)} already matches "
+                f"{describe_query(sibling.query)}, which is what its sibling is "
+                "looked for with, so the only sibling it could have is itself. "
+                "Either this dataset is not one the requirement meant to select, or "
+                "the sibling's `query` names the wrong experiment.",
+            ),
+        )
+
+    candidates = [
+        candidate
+        for candidate in ctx.found[
+            _query_lookup_key(looked_for, ctx.requirement.versions)
+        ]
+        if candidate.id != entry.id
+    ]
+    fixed = _sibling_fix(entry, looked_for, candidates, ctx.sibling_fixes)
+    if isinstance(fixed, str):
+        return NodeResultNotOk(
+            ExplanationStatusNotOk.AMBIGUOUS,
+            Explanation(subject, ExplanationStatusNotOk.AMBIGUOUS, fixed),
+        )
+
+    fix, fixed_candidates = fixed
+    matcher = sibling_matcher_for(entry.project, ctx.sibling_matchers)
+    outcome = matcher(entry, fixed_candidates, fix)
+    if outcome.sibling is not None:
+        return (_Hop(outcome.sibling, outcome.basis or "", ()),)
+
+    if outcome.is_ambiguous:
+        return NodeResultNotOk(
+            ExplanationStatusNotOk.AMBIGUOUS,
+            Explanation(
+                subject,
+                ExplanationStatusNotOk.AMBIGUOUS,
+                f"the sibling of {_describe_entry(entry)} could be any of "
+                f"{', '.join(_describe_entry(each) for each in outcome.candidates)}: "
+                f"{outcome.reason}",
+            ),
+        )
+
+    return NodeResultNotOk(
+        ExplanationStatusNotOk.UNSATISFIED,
+        Explanation(
+            subject,
+            ExplanationStatusNotOk.UNSATISFIED,
+            f"no sibling of {_describe_entry(entry)} matching "
+            f"{describe_query(looked_for)}: {outcome.reason}",
+        ),
+    )
+
+
+def _sibling_fix(
+    entry: CatalogueEntry,
+    looked_for: QueryCanonical,
+    candidates: Sequence[CatalogueEntry],
+    fixes: SiblingFixes,
+) -> tuple[SiblingFix | None, Sequence[CatalogueEntry]] | str:
+    """
+    Find the user's choice of sibling for one dataset, if they made one
+
+    Parameters
+    ----------
+    entry
+        Dataset whose sibling is wanted
+
+    looked_for
+        The query the sibling is looked for with
+
+    candidates
+        What that query found, the dataset itself excluded
+
+    fixes
+        The user's choices
+
+    Returns
+    -------
+    :
+        The fix, and the candidates in the experiment it is for. Or no fix, and every
+        candidate.
+
+        Or, as a message, why no one fix applies: a sibling looked for in several
+        experiments can have a fix in more than one of them, and which to use is not
+        something to guess.
+    """
+    model = entry.facet("model")
+    if model is None:
+        return None, candidates
+
+    experiments = sorted(
+        {
+            *set_facets(looked_for).get("experiment", ()),
+            *(
+                experiment
+                for candidate in candidates
+                if (experiment := candidate.facet("experiment")) is not None
+            ),
+        }
+    )
+    found = {
+        experiment: fix
+        for experiment in experiments
+        if (
+            fix := fixes(
+                SiblingFixKey(
+                    project=entry.project,
+                    model=model,
+                    sibling_experiment=experiment,
+                    experiment=entry.facet("experiment"),
+                    variant_label=entry.facet("variant_label"),
+                )
+            )
+        )
+        is not None
+    }
+    if not found:
+        return None, candidates
+
+    if len(found) > 1:
+        return (
+            f"the sibling of {_describe_entry(entry)} is looked for in "
+            f"{readable_list(experiments)}, and fixes choose a sibling in more than "
+            f"one of them ({readable_list(list(found))}), so which applies is not "
+            "clear. Narrow the sibling's query to one experiment."
+        )
+
+    ((experiment, fix),) = found.items()
+
+    return fix, [
+        candidate
+        for candidate in candidates
+        if candidate.facet("experiment") == experiment
+    ]
+
+
 def _lineage(
-    entry: CatalogueEntry, lineage: Relation, ctx: _Context, subject: str
+    entry: CatalogueEntry,
+    lineage: Relation,
+    query: QueryCanonical,
+    ctx: _Context,
+    subject: str,
 ) -> tuple[_Hop, ...] | NodeResultNotOk:
     """
     Resolve one dataset's related datasets
@@ -1474,6 +1687,9 @@ def _lineage(
 
     lineage
         The relation to resolve
+
+    query
+        The effective query of the leaf the relation hangs off
 
     ctx
         What is being solved
@@ -1495,10 +1711,13 @@ def _lineage(
     if isinstance(lineage, Ancestors):
         return _ancestor_lineage(entry, lineage, ctx, subject)
 
-    # Unreachable while `Relation` has one member, which is why the type checkers are
-    # told to allow it. It is here so that a relation added to that union without a
-    # branch above fails loudly instead of being walked as if it were ancestry, which
-    # is the same bargain the node dispatches make.
+    if isinstance(lineage, Sibling):
+        return _sibling_lineage(entry, lineage, query, ctx, subject)
+
+    # Unreachable while every member of `Relation` has a branch above, which is why
+    # the type checkers are told to allow it. It is here so that a relation added to
+    # that union without a branch fails loudly instead of being walked as if it were
+    # ancestry, which is the same bargain the node dispatches make.
     msg = (  # type: ignore[unreachable]
         f"Expected a relation, got {type(lineage).__name__}: {lineage!r}. "
         "Every member of `Relation` needs a branch here."
@@ -1593,8 +1812,9 @@ def _eval_lineage(
     roles: dict[str, tuple[CatalogueEntry, ...]] = {}
     lineages: list[Lineage] = []
     parts: list[Explanation] = []
+    query = effective_query(leaf, ctx.requirement.where)
     for entry in chosen:
-        hops = _lineage(entry, lineage, ctx, f"{role_prefix}{leaf.role}")
+        hops = _lineage(entry, lineage, query, ctx, f"{role_prefix}{leaf.role}")
         if isinstance(hops, NodeResultNotOk):
             return hops
 
@@ -1602,6 +1822,7 @@ def _eval_lineage(
             Lineage(
                 members=(entry, *(hop.parent for hop in hops)),
                 end_role=lineage.role,
+                kind=lineage.kind,
                 branch_points=(
                     tuple(hop.branch_points or () for hop in hops)
                     if ctx.needs_time_info
@@ -1627,7 +1848,9 @@ def _in_group(entry: CatalogueEntry, ctx: _Context) -> bool:
     return all(entry.facet(facet) == value for facet, value in ctx.group.items())
 
 
-def _constraint_view(result: NodeResultOk, role_prefix: str) -> ConstraintView:
+def _constraint_view(
+    result: NodeResultOk, role_prefix: str, leaf: str | None = None
+) -> ConstraintView:
     """
     Get what a constraint attached at a prefix can see
 
@@ -1638,6 +1861,9 @@ def _constraint_view(result: NodeResultOk, role_prefix: str) -> ConstraintView:
 
     role_prefix
         Prefix of the part of the tree being checked
+
+    leaf
+        Role of the leaf the constraint is attached to, if it is attached to one
 
     Returns
     -------
@@ -1656,15 +1882,17 @@ def _constraint_view(result: NodeResultOk, role_prefix: str) -> ConstraintView:
             for path, chains in result.lineages.items()
             if path.startswith(role_prefix)
         },
+        leaf=leaf,
     )
 
 
-def _evaluate_constraints(
+def _evaluate_constraints(  # noqa: PLR0913 - the view's parts, and what is judged
     constraints: Sequence[AnyConstraint],
     result: NodeResultOk,
     ctx: _Context,
     subject: str,
     role_prefix: str,
+    leaf: str | None = None,
 ) -> NodeResult:
     """
     Run the constraints attached to a node against what it resolved to
@@ -1698,13 +1926,18 @@ def _evaluate_constraints(
     role_prefix
         Prefix of the part of the tree being checked
 
+    leaf
+        Role of the leaf they are attached to, relative to `role_prefix`, or `None`
+        for a scope or the requirement. See
+        [ConstraintView.leaf][esmporium.requirements.ConstraintView.leaf].
+
     Returns
     -------
     :
         `result`, with the notes of any degraded or commented pass added, or why a
         constraint was not met
     """
-    view = _constraint_view(result, role_prefix)
+    view = _constraint_view(result, role_prefix, leaf)
     notes = list(result.notes)
     degraded: list[Explanation] = []
 
@@ -1858,7 +2091,9 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
     # "the control covers this run" is a fact about both ends of it. The view holds only
     # what this leaf filled -- its own role and the roles its lineage named -- which is
     # what makes a failure here local to this leaf.
-    return _evaluate_constraints(leaf.constraints, filled, ctx, path, role_prefix)
+    return _evaluate_constraints(
+        leaf.constraints, filled, ctx, path, role_prefix, leaf.role
+    )
 
 
 def _distinguishing_facets(alternatives: Sequence[Node]) -> list[str]:
@@ -2297,7 +2532,10 @@ def group_facets(requirement: Requirement) -> tuple[str, ...]:
     return (*requirement.group_by, *requirement.group_by_other_terms)
 
 
-def facets_read(requirement: Requirement) -> frozenset[str]:
+def facets_read(
+    requirement: Requirement,
+    sibling_matchers: Mapping[str, SiblingMatcher] = SIBLING_MATCHERS_BY_PROJECT,
+) -> frozenset[str]:
     """
     Get every facet a solve of this requirement will ask an entry about
 
@@ -2310,6 +2548,10 @@ def facets_read(requirement: Requirement) -> frozenset[str]:
     ----------
     requirement
         Requirement being solved
+
+    sibling_matchers
+        The rules which will choose any sibling, whose facets are read on every
+        candidate. See [solve][(m).solve].
 
     Returns
     -------
@@ -2357,6 +2599,21 @@ def facets_read(requirement: Requirement) -> frozenset[str]:
     ... )
     >>> sorted(facets_read(req))
     ['experiment', 'model', 'variable']
+
+    And a sibling's query, with every facet the rules choosing a sibling compare,
+    because those are read on the dataset and on each candidate:
+
+    >>> from esmporium.requirements import Sibling
+    >>> req = requirement(
+    ...     name="four",
+    ...     tree=leaf(Query(variable="rlut"), "rlut").with_lineage(
+    ...         Sibling(query=Query(experiment="piClim-control"), role="control")
+    ...     ),
+    ...     group_by=("model",),
+    ... )
+    >>> sorted(facets_read(req))  # doctest: +NORMALIZE_WHITESPACE
+    ['experiment', 'grid_label', 'institution', 'model', 'processing_id', 'project',
+     'reporting_interval', 'variable', 'variant_label']
     """
     named = {
         *group_facets(requirement),
@@ -2373,8 +2630,18 @@ def facets_read(requirement: Requirement) -> frozenset[str]:
         # A lineage's `until` is matched against each parent, so a parent which was
         # not built to answer for those facets cannot answer the question which
         # decides whether the walk has finished.
-        if each_leaf.lineage is not None:
+        if isinstance(each_leaf.lineage, Ancestors):
             named |= set_facets(each_leaf.lineage.until).keys()
+
+        # A sibling is chosen by comparing facets of the dataset and each candidate,
+        # whichever project's rule ends up doing it, so every rule's facets are read.
+        # A fix is looked up by the dataset's model, experiment and variant, and the
+        # experiment of each candidate, whether or not any fix was given.
+        if isinstance(each_leaf.lineage, Sibling):
+            named |= set_facets(each_leaf.lineage.query).keys()
+            named |= SIBLING_FIX_FACETS
+            for matcher in (*sibling_matchers.values(), DEFAULT_SIBLING_MATCHER):
+                named |= matcher.facets_read
 
     return frozenset(named)
 
@@ -2438,17 +2705,46 @@ def _lookup_key(leaf: Leaf, requirement: Requirement) -> LookupKey:
     ClashingFacetsError
         The leaf's effective query sets the same facet in more than one place
     """
-    asked = asked_facets(effective_query(leaf, requirement.where))
+    return _query_lookup_key(
+        effective_query(leaf, requirement.where), requirement.versions
+    )
+
+
+def _query_lookup_key(query: QueryCanonical, versions: VersionFilter) -> LookupKey:
+    """
+    Get what decides the answer to a lookup of one query
+
+    Parameters
+    ----------
+    query
+        The query asked
+
+    versions
+        The versions which count
+
+    Returns
+    -------
+    :
+        The key
+
+    Raises
+    ------
+    ClashingFacetsError
+        `query` sets the same facet in more than one place
+    """
+    asked = asked_facets(query)
 
     return (
         tuple(sorted(asked.modelled.items())),
         tuple(sorted(asked.literal.items())),
-        requirement.versions,
+        versions,
     )
 
 
 def _candidates_by_lookup(
-    requirement: Requirement, catalogue: Catalogue
+    requirement: Requirement,
+    catalogue: Catalogue,
+    sibling_matchers: Mapping[str, SiblingMatcher] = SIBLING_MATCHERS_BY_PROJECT,
 ) -> dict[LookupKey, tuple[CatalogueEntry, ...]]:
     """
     Ask the catalogue once per distinct question
@@ -2466,11 +2762,17 @@ def _candidates_by_lookup(
     catalogue
         Datasets available
 
+    sibling_matchers
+        The rules which will choose any sibling, so that their facets are loaded
+
     Returns
     -------
     :
         Each distinct question (see [_lookup_key][(m)._lookup_key]) -> the datasets
         it matches, before grouping
+
+        A sibling's query is one of the questions, because which dataset needs a
+        sibling is only known per group but what the sibling could be is not.
 
         Two leaves asking the same question share one answer, and so one lookup.
         Keyed by the question rather than the role path, because two alternatives of
@@ -2481,15 +2783,22 @@ def _candidates_by_lookup(
     ClashingFacetsError
         A leaf's effective query sets the same facet in more than one place
     """
-    needs = facets_read(requirement)
+    needs = facets_read(requirement, sibling_matchers)
     needs_time_info = time_info_read(requirement)
 
-    answers: dict[LookupKey, tuple[CatalogueEntry, ...]] = {}
+    questions: list[QueryCanonical] = []
     for _, each_leaf in walk_leaves(requirement.tree):
-        key = _lookup_key(each_leaf, requirement)
+        query = effective_query(each_leaf, requirement.where)
+        questions.append(query)
+        if isinstance(each_leaf.lineage, Sibling):
+            questions.append(sibling_query(query, each_leaf.lineage))
+
+    answers: dict[LookupKey, tuple[CatalogueEntry, ...]] = {}
+    for query in questions:
+        key = _query_lookup_key(query, requirement.versions)
         if key not in answers:
             answers[key] = catalogue.find(
-                effective_query(each_leaf, requirement.where),
+                query,
                 versions=requirement.versions,
                 needs_facets=needs,
                 needs_time_info=needs_time_info,
@@ -2640,7 +2949,13 @@ def _group_values(
     )
 
 
-def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
+def solve(
+    requirement: Requirement,
+    catalogue: Catalogue,
+    *,
+    sibling_matchers: Mapping[str, SiblingMatcher] = SIBLING_MATCHERS_BY_PROJECT,
+    sibling_fixes: SiblingFixes = no_sibling_fixes,
+) -> SolveResult:
     """
     Solve a requirement against a catalogue, group by group
 
@@ -2662,6 +2977,18 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
 
     catalogue
         The datasets available
+
+    sibling_matchers
+        The rule choosing a [Sibling][esmporium.requirements.Sibling], per project.
+        Defaults to the pre-built ones; pass a mapping of your own to replace one,
+        e.g. `{**SIBLING_MATCHERS_BY_PROJECT, "CMIP6": my_matcher}`. See
+        [esmporium.requirements.sibling_matching][].
+
+    sibling_fixes
+        Which sibling to use for the runs where you know better than the rule, e.g.
+        `sibling_fixes_from_mapping({SiblingFixKey("CMIP6", "MIROC6",
+        "piClim-control"): SiblingFix("r1i1p1f1", reason="...")})`. None by default.
+        See [esmporium.requirements.sibling_fixes][].
 
     Returns
     -------
@@ -2699,8 +3026,8 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
         status: {} for status in ExplanationStatusNotOk
     }
 
-    needs = facets_read(requirement)
-    found = _candidates_by_lookup(requirement, catalogue)
+    needs = facets_read(requirement, sibling_matchers)
+    found = _candidates_by_lookup(requirement, catalogue, sibling_matchers)
 
     facets = group_facets(requirement)
     for group_values in _group_values(requirement, found):
@@ -2714,6 +3041,8 @@ def solve(requirement: Requirement, catalogue: Catalogue) -> SolveResult:
             needs_facets=needs,
             needs_time_info=time_info_read(requirement),
             group=group_dict,
+            sibling_matchers=sibling_matchers,
+            sibling_fixes=sibling_fixes,
         )
 
         evaluated = _eval_tree(requirement.tree, ctx, role_prefix="")

@@ -50,11 +50,12 @@ from esmporium.requirements.catalogue import (
 from esmporium.requirements.constraints import (
     AnyConstraint,
     ChecksItsLeaf,
+    ChecksItsLineage,
     ChecksItsRoles,
     Constraints,
     check_constraint,
 )
-from esmporium.requirements.relations import Ancestors, Relation
+from esmporium.requirements.relations import Ancestors, Relation, Sibling
 from esmporium.requirements.roles import ROLE_SEPARATOR, check_role
 
 NODE_MODEL_CONFIG = ConfigDict(frozen=True, extra="forbid")
@@ -183,6 +184,45 @@ class LineageStartsAtTargetError(ValueError):
             "records no parent for it, so this lineage would never resolve. "
             "Name the experiment the chain really ends at, or, to trace a dataset "
             "back to another of its own kind, say in `until` how the two differ."
+        )
+
+
+class SiblingOfItsOwnKindError(ValueError):
+    """
+    Raised when a leaf's datasets already match what its sibling is looked for with
+    """
+
+    def __init__(
+        self, role: str, sibling_role: str, facets: Mapping[str, tuple[str, ...]]
+    ) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        role
+            Role of the leaf
+
+        sibling_role
+            Role the sibling is filed under
+
+        facets
+            Facets the sibling's `query` sets, as
+            [set_facets][esmporium.requirements.set_facets] gives them
+        """
+        self.role = role
+        self.sibling_role = sibling_role
+        self.facets = dict(facets)
+        described = ", ".join(
+            f"{facet}={'|'.join(values)}" for facet, values in self.facets.items()
+        )
+        super().__init__(
+            f"Leaf {role!r} selects only datasets which already match the `query` of "
+            f"its sibling filed under {sibling_role!r} ({described}), so every "
+            "dataset it chooses would be looked for a sibling of its own kind, and "
+            "the only one that rule can find is the dataset itself. Name the "
+            "experiment the leaf is for, e.g. the piClim run rather than "
+            "piClim-control."
         )
 
 
@@ -510,7 +550,9 @@ class Leaf(BaseModel):
     A lineage adds roles rather than changing this one: a leaf `field` with
     `Ancestors(role="control")` fills `field` and `control.field`, and `chain.0.field`
     and so on for any parents in between. See
-    [Ancestors][esmporium.requirements.Ancestors].
+    [Ancestors][esmporium.requirements.Ancestors], and
+    [Sibling][esmporium.requirements.Sibling] for a related dataset which is not an
+    ancestor, found by matching facets instead.
     """
 
     constraints: Constraints = ()
@@ -563,6 +605,10 @@ class Leaf(BaseModel):
     @model_validator(mode="after")
     def _constraints_accept_this_leaf(self) -> Leaf:
         check_constraints_accept_a_leaf(self.role, self.query, self.constraints)
+        if self.lineage is not None:
+            check_constraints_accept_a_lineage(
+                self.role, self.lineage, self.constraints
+            )
 
         return self
 
@@ -644,6 +690,15 @@ class Leaf(BaseModel):
 
         LineageStartsAtTargetError
             This leaf selects only datasets which match where `lineage` says to stop
+
+        SiblingOfItsOwnKindError
+            `lineage` is a [Sibling][esmporium.requirements.Sibling] and this leaf
+            selects only datasets which match what the sibling is looked for with
+
+        Exception
+            One of this leaf's constraints refuses `lineage`. The type is that
+            constraint's own -- see
+            [ChecksItsLineage][esmporium.requirements.ChecksItsLineage].
         """
         if self.lineage is not None and self.lineage != lineage:
             raise ConflictingLineageError(self.role, self.lineage.role, lineage.role)
@@ -652,6 +707,7 @@ class Leaf(BaseModel):
         # `model_copy` runs no validators at all.
         check_lineage_role_differs(self.role, lineage)
         check_lineage_does_not_start_at_target(self.role, self.query, lineage)
+        check_constraints_accept_a_lineage(self.role, lineage, self.constraints)
 
         return self.model_copy(update={"lineage": lineage})
 
@@ -690,6 +746,8 @@ class Leaf(BaseModel):
         # `with_lineage` gives: `model_copy` runs no validators at all.
         added = tuple(check_constraint(each) for each in constraints)
         check_constraints_accept_a_leaf(self.role, self.query, added)
+        if self.lineage is not None:
+            check_constraints_accept_a_lineage(self.role, self.lineage, added)
 
         return self.model_copy(update={"constraints": (*self.constraints, *added)})
 
@@ -1893,25 +1951,27 @@ def check_lineage_does_not_start_at_target(
     Raises
     ------
     LineageStartsAtTargetError
-        Every dataset the query can select matches the lineage's `until`
-    """
-    if not isinstance(lineage, Ancestors):
-        # Unreachable while `Relation` has one member, which is why the type checkers
-        # are told to allow it, the way `_lineage`'s dispatch in
-        # `esmporium.requirements.solve` is. Nothing to check either way: a relation
-        # with no `until` does not walk back to anything, so it has no target to be
-        # starting at.
-        return  # type: ignore[unreachable]
+        `lineage` is an [Ancestors][esmporium.requirements.Ancestors] and every
+        dataset the query can select matches its `until`
 
-    until = set_facets(lineage.until)
+    SiblingOfItsOwnKindError
+        `lineage` is a [Sibling][esmporium.requirements.Sibling] and every dataset the
+        query can select matches its `query`
+    """
+    target = set_facets(
+        lineage.until if isinstance(lineage, Ancestors) else lineage.query
+    )
     asked = set_facets(query)
     if any(
         facet not in asked or not set(asked[facet]) <= set(values)
-        for facet, values in until.items()
+        for facet, values in target.items()
     ):
         return
 
-    raise LineageStartsAtTargetError(role, lineage.role, until)
+    if isinstance(lineage, Sibling):
+        raise SiblingOfItsOwnKindError(role, lineage.role, target)
+
+    raise LineageStartsAtTargetError(role, lineage.role, target)
 
 
 def check_lineages_do_not_start_at_their_target(
@@ -1981,6 +2041,42 @@ def check_constraints_accept_a_leaf(
             constraint.check_leaf(role, query)
 
 
+def check_constraints_accept_a_lineage(
+    role: str, lineage: Relation | None, constraints: Iterable[AnyConstraint]
+) -> None:
+    """
+    Let each of a leaf's checks refuse its lineage, before any data is involved
+
+    A check which can refuse one says so by implementing
+    [ChecksItsLineage][esmporium.requirements.ChecksItsLineage]; one which does not is
+    simply not asked.
+
+    Returns nothing: this is here to raise, with whatever the check chose to raise.
+
+    Parameters
+    ----------
+    role
+        Role of the leaf, which the check names in its error
+
+    lineage
+        The leaf's lineage. `None` only when the requirement is built, which is when a
+        leaf having none is final -- see
+        [check_constraints_accept_their_leaves][(m).check_constraints_accept_their_leaves].
+
+    constraints
+        The checks attached to the leaf
+
+    Raises
+    ------
+    Exception
+        A check refused the lineage. The type is the check's own, named for the
+        mistake.
+    """
+    for constraint in constraints:
+        if isinstance(constraint, ChecksItsLineage):
+            constraint.check_lineage(role, lineage)
+
+
 def check_constraints_accept_their_leaves(
     tree: Node, where: QueryCanonical | None
 ) -> None:
@@ -2024,6 +2120,11 @@ def check_constraints_accept_their_leaves(
             f"{role_prefix}{each_leaf.role}",
             effective_query(each_leaf, where),
             each_leaf.constraints,
+        )
+        # With the lineage as it is now, `None` included: the tree is finished, so a
+        # leaf which has none is one which will never have one.
+        check_constraints_accept_a_lineage(
+            f"{role_prefix}{each_leaf.role}", each_leaf.lineage, each_leaf.constraints
         )
 
 
@@ -2482,6 +2583,8 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     checked = tuple(check_constraint(each) for each in constraints)
     check_constraints_accept_their_roles(checked, role_paths(tree))
     check_where_agrees_with_leaves(tree, canonical_where)
+    check_lineages_do_not_start_at_their_target(tree, canonical_where)
+    check_constraints_accept_their_leaves(tree, canonical_where)
     check_grouping_facets_are_modelled(group_by, () if prefer is None else prefer)
 
     return Requirement(

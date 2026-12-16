@@ -48,7 +48,7 @@ from pydantic import BaseModel, PlainSerializer, PlainValidator
 
 from esmporium.query import QueryCanonical
 from esmporium.requirements.catalogue import Catalogue, CatalogueEntry
-from esmporium.requirements.relations import Lineage
+from esmporium.requirements.relations import Lineage, Relation
 
 ISSUE_TRACKER_URL = "https://github.com/esmporium/esmporium/issues"
 """
@@ -317,6 +317,15 @@ class ConstraintView:
     where the order of the chain and which end is which are what matter.
     """
 
+    leaf: str | None = None
+    """
+    Role of the leaf this check is attached to (relative to `prefix`), if it is one
+
+    `None` for a check on a scope or the requirement. A check which reads roles
+    differently on a leaf -- by its lineage's names, `self` and `control`, rather than
+    by role path -- uses this to tell which it is looking at.
+    """
+
 
 class Constraint(Protocol[CatalogueT_contra]):
     """
@@ -476,6 +485,58 @@ class ChecksItsRoles(Protocol):
         ------
         Exception
             The roles cannot be what this constraint judges. The type is the
+            constraint's own to choose, and should be named for the mistake.
+        """
+        ...
+
+
+@runtime_checkable
+class ChecksItsLineage(Protocol):
+    """
+    A constraint which can refuse the lineage of the leaf it is attached to
+
+    Optional, like [ChecksItsLeaf][(m).ChecksItsLeaf]. Asked whenever a leaf gains a
+    lineage or a check while it has one, and once more for every leaf when the
+    [Requirement][esmporium.requirements.Requirement] is built, which is the only
+    time it is asked about a leaf with **no** lineage: a leaf may be given its check
+    before its lineage, so "has none" is only final once the requirement is.
+
+    Examples
+    --------
+    >>> class NeedsALineage:
+    ...     def check_lineage(self, role, lineage):
+    ...         if lineage is None:
+    ...             msg = f"{role!r} has no lineage to check"
+    ...             raise ValueError(msg)
+    ...
+    ...     def evaluate(self, view, catalogue):
+    ...         return Pass()
+
+    >>> NeedsALineage().check_lineage("tas", None)
+    Traceback (most recent call last):
+    ...
+    ValueError: 'tas' has no lineage to check
+    """
+
+    def check_lineage(self, role: str, lineage: Relation | None) -> None:
+        """
+        Refuse a lineage this constraint cannot judge
+
+        Returns nothing: this is here to raise.
+
+        Parameters
+        ----------
+        role
+            Role of the leaf, to name in the error
+
+        lineage
+            The leaf's lineage, or `None` once the requirement is built and the leaf
+            has none
+
+        Raises
+        ------
+        Exception
+            The lineage cannot be what this constraint judges. The type is the
             constraint's own to choose, and should be named for the mistake.
         """
         ...

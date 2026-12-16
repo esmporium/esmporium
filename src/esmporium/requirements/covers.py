@@ -57,7 +57,6 @@ from esmporium.requirements.constraints import (
     ISSUE_TRACKER_URL,
     ConstraintView,
     Degraded,
-    EnrichmentInput,
     Fail,
     MissingFeature,
     MissingTimeFact,
@@ -68,9 +67,9 @@ from esmporium.requirements.constraints import (
 from esmporium.requirements.recorded_ranges import (
     bounds_were_read,
     is_natural,
-    joined_messages,
     needs_enrichment,
     no_judgeable_range,
+    worst_outcome,
 )
 
 if TYPE_CHECKING:
@@ -78,7 +77,7 @@ if TYPE_CHECKING:
 
     from esmporium.datasets import BranchPoint
     from esmporium.query import QueryCanonical
-    from esmporium.requirements.relations import Lineage
+    from esmporium.requirements.relations import Lineage, Relation
 
 NO_PADDING: tuple[TimeDelta, TimeDelta] = (
     TimeDelta(0, TimeStep.YEARS),
@@ -92,9 +91,8 @@ the soft check is never looser than the hard one.
 """
 
 
-# TODO: recording a decision so that step 14 in PLAN.md does not optimise it
-# away. `Covers` and the `SameTimeRange` which is still to come (PLAN step 14, for the
-# siblings of step 15) look like one check with a flag, and they are not:
+# A note for developers, recording a decision so that it is not optimised away.
+# `Covers` and `SameTimeRange` look like one check with a flag, and they are not:
 #
 #   Covers          ancestry. The two runs' axes do *not* line up, and the branch
 #                   points between them are what resolve that. No branch point means
@@ -142,6 +140,35 @@ class CoversNeedsATimeAxisError(ValueError):
             "from this leaf, or widen its query -- a leaf which selects fixed fields "
             "among others is fine, and reports those candidates as failing when it is "
             "solved."
+        )
+
+
+class CoversOnASiblingError(ValueError):
+    """
+    Raised when a `Covers` is attached to a leaf whose lineage is a sibling
+    """
+
+    def __init__(self, role: str, sibling_role: str) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        role
+            Role of the leaf
+
+        sibling_role
+            Role the sibling is filed under
+        """
+        self.role = role
+        self.sibling_role = sibling_role
+        super().__init__(
+            f"Leaf {role!r} has a `Covers` check and its lineage is a `Sibling`, "
+            f"filed under {sibling_role!r}. `Covers` maps a run onto an ancestor "
+            "through the branch point between them, and there is no branch point "
+            "between siblings. To require the two to span the same period, use "
+            '`SameTimeRange(roles=("self", ' + repr(sibling_role) + "))` on the leaf "
+            "instead."
         )
 
 
@@ -382,6 +409,32 @@ class Covers(BaseModel):
         if no_time_axis:
             raise CoversNeedsATimeAxisError(role, intervals, projects)
 
+    def check_lineage(self, role: str, lineage: Relation | None) -> None:
+        """
+        Refuse a sibling, which has no branch point to cover through
+
+        Returns nothing: this is here to raise. See
+        [ChecksItsLineage][esmporium.requirements.ChecksItsLineage].
+
+        A leaf with no lineage at all is not refused here, and is reported when it is
+        solved.
+
+        Parameters
+        ----------
+        role
+            Role of the leaf, named in the error
+
+        lineage
+            The leaf's lineage, if it has one
+
+        Raises
+        ------
+        CoversOnASiblingError
+            `lineage` is a [Sibling][esmporium.requirements.Sibling]
+        """
+        if lineage is not None and lineage.kind == "sibling":
+            raise CoversOnASiblingError(role, lineage.role)
+
     def evaluate(self, view: ConstraintView, catalogue: Catalogue) -> Outcome:
         """
         Evaluate whether every lineage in view meets the constraint
@@ -442,7 +495,7 @@ class Covers(BaseModel):
             subject = f"{view.prefix}{leaf_role}"
             outcomes.extend(self._judge(lineage, subject) for lineage in lineages)
 
-        return _worst(outcomes)
+        return worst_outcome(outcomes)
 
     def _unsupported_spans(self) -> tuple[TimeDelta, ...]:
         """
@@ -503,6 +556,14 @@ class Covers(BaseModel):
             `role` or `target` is not in this lineage, or `role` is not an ancestor of
             `target`
         """
+        if lineage.kind == "sibling":
+            # Refused when the requirement is built (`check_lineage`), so only a view
+            # built by hand reaches this.
+            return Fail(
+                f"{subject}: {lineage.end_role!r} is a sibling, not an ancestor, so "
+                "there is no branch point to cover through"
+            )
+
         members = lineage.members
         target_index = lineage.index_of(self.target)
         role_index = lineage.index_of(self.role)
@@ -929,8 +990,8 @@ class Covers(BaseModel):
                 )
             )
 
-        # `MissingFeature` before `NeedsEnrichment`, for the reason `_worst` gives:
-        # enriching will not make a convention we do not know into one we do.
+        # `MissingFeature` before `NeedsEnrichment`, for the reason `worst_outcome`
+        # gives: enriching will not make a convention we do not know into one we do.
         if unknown:
             unknown.sort(key=lambda entry: entry.id)
             one = len(unknown) == 1
@@ -1489,7 +1550,7 @@ def _mapped_through(hops: Sequence[_Hop], subject: str) -> _Alignment | Outcome:
     dataset branched off it, 182500 here.
 
     Everything which can stop the mapping is checked first, in the order the outcomes
-    rank (see [_worst][(m)._worst]):
+    rank (see [worst_outcome][esmporium.requirements.recorded_ranges.worst_outcome]):
 
     1. [_ends_off_their_runs][(m)._ends_off_their_runs]: `Fail` if a branch point is
        not on its own runs' axes;
@@ -2106,49 +2167,3 @@ def _described_pad(pad: tuple[TimeDelta, TimeDelta]) -> str:
 # headline. `NeedsEnrichment` sits below `MissingFeature` for the same reason it does in
 # the solver's own priority -- enriching will not make an unsupported requirement
 # supported -- and `Degraded` last, because it is the only one which still passes.
-def _worst(outcomes: Sequence[Outcome]) -> Outcome:
-    """
-    Reduce one outcome per lineage to one outcome for the check
-
-    Parameters
-    ----------
-    outcomes
-        One outcome per lineage judged
-
-    Returns
-    -------
-    :
-        The worst of them, with the messages of every outcome of that kind joined
-
-        `NeedsEnrichment` is the one which really has to be joined rather than picked
-        from: its whole value is that one call to the enricher clears every dataset
-        the solve could not judge, so every input has to survive.
-    """
-    failed = [outcome for outcome in outcomes if isinstance(outcome, Fail)]
-    if failed:
-        return Fail(joined_messages(failed))
-
-    unsupported = [
-        outcome for outcome in outcomes if isinstance(outcome, MissingFeature)
-    ]
-    if unsupported:
-        return MissingFeature(joined_messages(unsupported))
-
-    needed = [outcome for outcome in outcomes if isinstance(outcome, NeedsEnrichment)]
-    if needed:
-        inputs: dict[EnrichmentInput, None] = {}
-        for outcome in needed:
-            inputs.update(dict.fromkeys(outcome.inputs))
-
-        return NeedsEnrichment(joined_messages(needed), inputs=tuple(inputs))
-
-    degraded = [outcome for outcome in outcomes if isinstance(outcome, Degraded)]
-    if degraded:
-        return Degraded(joined_messages(degraded))
-
-    # A pass can carry what it assumed, and that has to survive as well.
-    commented = [
-        outcome for outcome in outcomes if isinstance(outcome, Pass) and outcome.message
-    ]
-
-    return Pass(joined_messages(commented))

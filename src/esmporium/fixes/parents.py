@@ -72,7 +72,7 @@ class ParentFixes(Protocol):
 
     A seam rather than a lookup, so that where fixes *live* can change without anything
     that uses them changing. Today the only implementation is
-    [fixes_from_mapping][(m).fixes_from_mapping] over
+    [parent_fixes_from_mapping][(m).parent_fixes_from_mapping] over
     [PARENT_FIXES][(m).PARENT_FIXES]; a later one reading a file a user can edit will
     satisfy the same protocol and need no caller to be touched.
     """
@@ -116,7 +116,9 @@ def no_parent_fixes(simulation: ParentSimulation) -> ParentFix | None:
     return None
 
 
-def fixes_from_mapping(fixes: Mapping[ParentSimulation, ParentFix]) -> ParentFixes:
+def parent_fixes_from_mapping(
+    fixes: Mapping[ParentSimulation, ParentFix],
+) -> ParentFixes:
     """
     Build a [ParentFixes][(m).ParentFixes] from a mapping of them
 
@@ -138,7 +140,7 @@ def fixes_from_mapping(fixes: Mapping[ParentSimulation, ParentFix]) -> ParentFix
     ...     experiment="abrupt4xCO2",
     ...     variant_label="r1i1p1",
     ... )
-    >>> lookup = fixes_from_mapping(PARENT_FIXES)
+    >>> lookup = parent_fixes_from_mapping(PARENT_FIXES)
     >>> lookup(simulation).info.parent_variant_label
     'r1i1p1'
 

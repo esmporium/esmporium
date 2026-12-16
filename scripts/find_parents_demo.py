@@ -51,7 +51,7 @@ from esmporium.db import (
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import Dataset, DatasetVersion, File
-from esmporium.fixes import PARENT_FIXES, fixes_from_mapping
+from esmporium.fixes import PARENT_FIXES, parent_fixes_from_mapping
 from esmporium.query import QueryCMIP5, QueryCMIP6, QueryCMIP7
 from esmporium.search import search_single_project
 
@@ -230,8 +230,10 @@ def main() -> None:
                 until_experiment=until,
                 searcher=build_parent_searcher_with_file_access(),
                 facts_provider=build_header_facts_provider(
-                    fixes=(
-                        None if arguments.no_fixes else fixes_from_mapping(PARENT_FIXES)
+                    parent_fixes=(
+                        None
+                        if arguments.no_fixes
+                        else parent_fixes_from_mapping(PARENT_FIXES)
                     ),
                     executors=executors,
                 ),

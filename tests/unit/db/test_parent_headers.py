@@ -29,7 +29,7 @@ from esmporium.db import (
     preferred_parent_info,
 )
 from esmporium.db.results_to_database import flushed_id
-from esmporium.fixes import PARENT_FIXES, ParentFix, fixes_from_mapping
+from esmporium.fixes import PARENT_FIXES, ParentFix, parent_fixes_from_mapping
 from esmporium.search import ParentInfo
 
 NODE = "esgf.example.org"
@@ -639,7 +639,7 @@ class TestApplyingAFixAlongsideAHeader:
                 build_header_facts_provider(
                     client=client,
                     record_health=False,
-                    fixes=fixes_from_mapping(PARENT_FIXES),
+                    parent_fixes=parent_fixes_from_mapping(PARENT_FIXES),
                 )(session, [version_id])
                 session.commit()
 
@@ -664,7 +664,7 @@ class TestApplyingAFixAlongsideAHeader:
                 build_header_facts_provider(
                     client=client,
                     record_health=False,
-                    fixes=fixes_from_mapping(PARENT_FIXES),
+                    parent_fixes=parent_fixes_from_mapping(PARENT_FIXES),
                 )(session, [version_id])
                 session.commit()
 
@@ -697,7 +697,7 @@ class TestApplyingAFixAlongsideAHeader:
                 build_header_facts_provider(
                     client=client,
                     record_health=False,
-                    fixes=fixes_from_mapping(PARENT_FIXES),
+                    parent_fixes=parent_fixes_from_mapping(PARENT_FIXES),
                 )(session, [version_id])
                 session.commit()
 
@@ -723,7 +723,7 @@ class TestApplyingAFixAlongsideAHeader:
                 build_header_facts_provider(
                     client=client,
                     record_health=False,
-                    fixes=fixes_from_mapping(PARENT_FIXES),
+                    parent_fixes=parent_fixes_from_mapping(PARENT_FIXES),
                 )(session, [version_id])
                 session.commit()
 
@@ -785,7 +785,7 @@ class TestApplyingAFixAlongsideAHeader:
                 build_header_facts_provider(
                     client=client,
                     record_health=False,
-                    fixes=fixes_from_mapping({simulation: mine}),
+                    parent_fixes=parent_fixes_from_mapping({simulation: mine}),
                 )(session, [version_id])
                 session.commit()
 
@@ -825,7 +825,7 @@ def test_a_fix_is_not_reapplied_to_a_version_that_already_has_one(
             provider = build_header_facts_provider(
                 client=client,
                 record_health=False,
-                fixes=fixes_from_mapping(PARENT_FIXES),
+                parent_fixes=parent_fixes_from_mapping(PARENT_FIXES),
             )
             provider(session, [version_id])
             session.commit()
