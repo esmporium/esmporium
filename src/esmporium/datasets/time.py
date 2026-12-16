@@ -194,7 +194,13 @@ CALENDAR_ALIASES: Mapping[str, str] = {
 The CF calendars which have two names, from the second name to the one we use
 
 Each pair is one calendar under two names, at every frequency.
-The names we keep are the ones `cftime` gives back.
+The pairs are the ones the CF conventions define, in
+[section 4.4.1, "Calendar"](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html#calendar)
+of CF 1.11, which also calls `gregorian` a deprecated name for `standard`.
+CF publishes them as prose, not as a list a program can read,
+so they are written out here.
+The names we keep are the ones `cftime` gives back,
+which a test checks against `cftime` itself.
 See [canonical_calendar][(m).canonical_calendar].
 """
 

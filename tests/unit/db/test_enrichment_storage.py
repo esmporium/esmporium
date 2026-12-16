@@ -296,6 +296,34 @@ def test_a_daily_filename_row_holds_only_its_raw_stamps(engine, a_dataset_versio
     assert row.to_sourced() is None
 
 
+def test_a_file_range_keeps_the_calendar_as_published(engine, a_dataset_version):
+    """
+    The row holds the canonical name to compare on, and what the file said beside it
+    """
+    published = TimeRange.from_values(
+        0.0, 60225.0, TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "365_day")
+    )
+    with Session(engine) as session:
+        file_id = _a_file(session, a_dataset_version(session))
+        session.add(
+            FileTimeRange.from_sourced(
+                SourcedTimeRange(published, InformationSource.VARIABLE_VALUES),
+                file_id=file_id,
+                start_raw="0.0",
+                end_raw="60225.0",
+                calendar_raw="365_day",
+            )
+        )
+        session.commit()
+
+        row = session.exec(select(FileTimeRange)).one()
+        sourced = row.to_sourced()
+
+    assert (row.calendar, row.calendar_raw) == ("noleap", "365_day")
+    assert sourced is not None
+    assert sourced.range == HISTORICAL_DAYS
+
+
 def test_a_version_with_no_time_axis_records_no_range(engine, a_dataset_version):
     """An `fx` version is recorded as such, so nothing fetches for it again"""
     with Session(engine) as session:

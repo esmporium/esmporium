@@ -17,6 +17,7 @@ import importlib
 import pytest
 
 from esmporium.datasets.time import (
+    CALENDAR_ALIASES,
     CalendarOnANaturalAxisError,
     DeltaCalendarMismatchError,
     MismatchedTimeAxisError,
@@ -31,6 +32,7 @@ from esmporium.datasets.time import (
     TimeStep,
     TimeUnits,
     UnknownCalendarError,
+    canonical_calendar,
     convert_time_point,
     convert_time_range,
     total_months,
@@ -610,6 +612,26 @@ def test_converting_a_midnight_bound_onto_a_monthly_axis_lands_in_that_month():
 def test_converting_between_dated_axes_in_different_calendars_is_refused():
     with pytest.raises(MismatchedTimeAxisError):
         convert_time_point(TimePoint(0, daily("noleap")), daily("360_day"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *CALENDAR_ALIASES,
+        *CALENDAR_ALIASES.values(),
+        "360_day",
+        "julian",
+        "proleptic_gregorian",
+        "Gregorian",
+        "NOLEAP",
+    ],
+)
+def test_canonical_calendar_agrees_with_cftime(name):
+    """
+    Our alias map is written out by hand, so `cftime`, which does the arithmetic,
+    checks it
+    """
+    assert canonical_calendar(name) == cftime.datetime(1, 1, 1, calendar=name).calendar
 
 
 def test_converting_between_two_names_for_one_calendar():

@@ -769,6 +769,9 @@ class TestTimeValues:
             (file,) = _rows(
                 session, FileTimeRange, source=InformationSource.VARIABLE_VALUES
             )
+            (from_filename,) = _rows(
+                session, FileTimeRange, source=InformationSource.FILENAME
+            )
             ranges = {
                 row.units: row
                 for row in _rows(
@@ -779,6 +782,9 @@ class TestTimeValues:
             }
 
         assert file.calendar == "noleap"
+        assert file.calendar_raw == "noleap"
+        # A filename says nothing about the calendar.
+        assert from_filename.calendar_raw is None
         assert set(ranges) == {"months", "days since 0240-01-01"}
         natural = ranges["months"]
         assert (natural.start, natural.end_exclusive) == (

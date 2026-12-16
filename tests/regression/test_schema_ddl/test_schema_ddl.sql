@@ -299,6 +299,7 @@ CREATE TABLE filetimerange (
 	end_exclusive FLOAT,
 	units VARCHAR,
 	calendar VARCHAR,
+	calendar_raw VARCHAR,
 	assumption VARCHAR,
 	recorded_at DATETIME NOT NULL,
 	CONSTRAINT pk_filetimerange PRIMARY KEY (id),

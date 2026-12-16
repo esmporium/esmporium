@@ -1394,6 +1394,7 @@ def _record_file_values(
                     source=source,
                     start_raw=start_raw,
                     end_raw=end_raw,
+                    calendar_raw=time_variable.calendar_raw,
                 ),
                 run=run,
             )
@@ -1405,7 +1406,11 @@ def _record_file_values(
     _write_file_range(
         session,
         FileTimeRange.from_sourced(
-            parsed.dated, file_id=read.file_id, start_raw=start_raw, end_raw=end_raw
+            parsed.dated,
+            file_id=read.file_id,
+            start_raw=start_raw,
+            end_raw=end_raw,
+            calendar_raw=time_variable.calendar_raw,
         ),
         run=run,
     )
@@ -1538,6 +1543,7 @@ def _write_file_range(session: Session, built: FileTimeRange, *, run: _Run) -> N
             "end_exclusive",
             "units",
             "calendar",
+            "calendar_raw",
             "assumption",
             "recorded_at",
         ):

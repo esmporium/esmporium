@@ -243,6 +243,7 @@ def test_what_a_recorded_file_s_variables_say(recording):
     assert str(time.axis.units) == recording.units
     # Some recordings publish `365_day`, which the axis keeps as `noleap`.
     assert time.axis.calendar == canonical_calendar(recording.calendar)
+    assert time.calendar_raw == recording.calendar
     if recording.name == "cmip7-netcdf4-climatology":
         assert (time.bounds_variable, time.climatology_variable) == (
             None,
