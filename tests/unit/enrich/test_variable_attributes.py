@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from esmporium.datasets.time import TimeStep, UnknownTimeUnitsError
+from esmporium.datasets.time import (
+    TimeStep,
+    UnknownTimeUnitsError,
+    canonical_calendar,
+)
 from esmporium.enrich.variable_attributes import (
     ManyTimeVariablesError,
     NoCalendarError,
@@ -237,7 +241,8 @@ def test_what_a_recorded_file_s_variables_say(recording):
     assert time is not None
     assert time.name == "time"
     assert str(time.axis.units) == recording.units
-    assert time.axis.calendar == recording.calendar
+    # Some recordings publish `365_day`, which the axis keeps as `noleap`.
+    assert time.axis.calendar == canonical_calendar(recording.calendar)
     if recording.name == "cmip7-netcdf4-climatology":
         assert (time.bounds_variable, time.climatology_variable) == (
             None,

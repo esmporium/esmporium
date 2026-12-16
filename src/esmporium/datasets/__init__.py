@@ -45,6 +45,7 @@ from esmporium.datasets.recorded_time import (
     preferred_time_range,
 )
 from esmporium.datasets.time import (
+    CALENDAR_ALIASES,
     MONTHS_PER_YEAR,
     BranchPoint,
     CalendarOnANaturalAxisError,
@@ -67,6 +68,7 @@ from esmporium.datasets.time import (
     UnknownCalendarError,
     UnknownTimeUnitsError,
     VersionTimeRange,
+    canonical_calendar,
     check_time_point_value,
     convert_time_point,
     convert_time_range,
@@ -79,6 +81,7 @@ from esmporium.datasets.time import (
 
 __all__ = [
     "BRANCH_TIME_IN_CHILD_BY_PROJECT",
+    "CALENDAR_ALIASES",
     "DATASET_FACET_COLUMNS",
     "MONTHS_PER_YEAR",
     "NO_SPAN_STATUSES",
@@ -126,6 +129,7 @@ __all__ = [
     "VersionTimeRange",
     "branch_point_on",
     "branch_time_in_child_convention",
+    "canonical_calendar",
     "check_parent_info_source",
     "check_time_point_value",
     "convert_time_point",
