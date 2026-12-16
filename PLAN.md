@@ -1770,6 +1770,10 @@ knows the answer needs a way to say so. `solve(..., sibling_fixes=...)` takes
 - **Parent fixes renamed:** `fixes_from_mapping` is now `parent_fixes_from_mapping`,
   and the `fixes=` argument of `build_header_facts_provider` is now `parent_fixes=`.
 
+**Why siblings are matched when solving rather than stored:** see *Sibling
+relationships in the database* under
+[Out of scope](#out-of-scope-named-as-follow-ups).
+
 ## 15b. `Spans`: a minimum length for one dataset
 
 *New step, added 2026-12-16.* The follow-up to step 15, and the PR straight after it.
@@ -2251,6 +2255,19 @@ Not steps of their own, but written down so they are not lost:
 - **Narrowing auxiliary searches.** Auxiliary queries inherit nothing, so they find fx data for
   every model. If that proves too broad, narrow first and widen only when nothing is found, the
   way `ancestry_until` is handled. [I'm not convinced the logic of this is right, let's see when we get to auxiliary]
+- **Sibling relationships in the database.** Come back to this. Ideally the database
+  would record which runs are siblings, as it records parents. It doesn't yet, because
+  the relationship is complicated: is the sibling the run you take a difference from,
+  and must the two share a time axis? So for now siblings are matched by facets when
+  solving (step 15), using rules and fixes the user passes in. This also points to a
+  gap in how climate data is managed. Should it be easy to tell which experiments to
+  compare with which, or is that a boundary where the user has to decide or know for
+  themselves, because the information can't be provided in advance? It is probably a
+  spectrum. For the ERF timeslice experiments the sibling control is essential:
+  without it the calculation can't be done with confidence. For another kind of
+  analysis, the user decides what to compare or bring together, and no index could
+  capture the links they want to use. Step 15's rules and fixes sit at the
+  user-decides end. (Raised in review of step 15, 2026-12-16.)
 - **Calendars.** ~~`time_range` and `branch_time_in_parent` stay plain fractional
   years.~~ **Decided the other way at step 12c**, which stores natural units and,
   where the time variable's attributes give us one, a calendar. Fractional years looked
