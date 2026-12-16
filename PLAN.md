@@ -114,6 +114,7 @@ interpreted.
 | **12c** | Enrichment: the time information ESGF does not publish | 3 | 12a | done · [#70](https://github.com/esmporium/esmporium/pull/70) to [#88](https://github.com/esmporium/esmporium/pull/88) |
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
+| **14a** | CF calendar aliases are one calendar | 3 | 14 | ready |
 | 15 | `Sibling` | 3 | 14 | blocked by 14 |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
@@ -259,7 +260,9 @@ read from search records, filenames and file headers, in parallel and within a b
 `SolveResult` hands the versions it chose to `enrich_by_id` and `download_by_id`.
 Step 13 is done too, so a requirement can say "this or else that" and "this if it is
 there", and step 14 is done, so one role can be used in several named parts and their
-datasets checked for spanning the same period. Next is step 15; the order from there is in the steps table, and the reasons are in
+datasets checked for spanning the same period. Next is step 14a, a small fix so that
+two CF names for one calendar count as one, then step 15; the order from there is in
+the steps table, and the reasons are in
 [Why the order is what it is](#why-the-order-is-what-it-is). **Phase 4 has not
 started**: it opens with downloading monthly data at scale on the server (step 19)
 once `Aux` lands, and step 20 (data loading) wants a design pass of its own before it
@@ -1636,6 +1639,72 @@ What landed differently from the sketch above, and why:
 - **No separate `test_round_trip_and_hash` over `ECS` and `CARBON_CLOSURE`**:
   `test_use_case` round-trips and hashes every use case, those two included.
 
+## 14a. CF calendar aliases are one calendar
+
+*New step, added 2026-12-16.* A small PR straight after 14, before 15: the
+Sibling branch rebases onto it. Lettered rather than numbered so no step after it
+moves, as 12a to 12c and 15b are. It needs nothing from 15, and 15 needs nothing
+from it.
+
+CF names some calendars twice: `noleap` and `365_day`, `all_leap` and `366_day`,
+`standard` and `gregorian`. Each pair is **one calendar under two names**, at every
+frequency, daily included. That is a different question from two calendars which
+really differ (`noleap` against `standard`), where whether it matters depends on the
+frequency; that one stays `MissingFeature` in `Covers` and is not part of this.
+
+**What the code does.** Every calendar check compares the name as published:
+`TimeAxis.is_comparable_with` (`self.calendar == other.calendar`), the range and
+point conversions in `datasets/time.py` that check `calendar !=`, `Covers` lining
+up a child and parent (`covers.py`, `child.calendar != parent.calendar`), and
+`SameTimeRange`'s different-calendars `Fail`.
+
+**Measured (2026-12-16), from `scripts/ecs_demo.py --model CESM2`:**
+
+- The names differ across experiments: the stored axes say `365_day` for the abrupt
+  runs and `noleap` for piControl.
+- **They also differ within one dataset.** CESM2 abrupt-4xCO2 tas v20190927:
+  `..._000101-015012.nc` says `noleap` and `..._015101-019912.nc` says `365_day`
+  (both headers read).
+- The time axis is read from one file per simulation and copied to every variable
+  in it. The stored `365_day` for tas came from rsdt's `015101-019912` file.
+
+**Why nothing broke.** `preferred_time_range` and `Covers` take a natural-axis
+range (a count of months or years, no calendar) before a dated one, branch points
+are derived on natural axes wherever both runs have one, and even daily data gets a
+month count (`natural_step_for`). So for CMIP monthly data the name is almost never
+compared.
+
+**Where it would break**, read from the code and not seen in a run:
+
+- `SameTimeRange` would `Fail` on "different calendars" for dated ranges.
+- `Covers` would answer `MissingFeature` for a child and parent "in different
+  calendars".
+- `--values` on CESM2: `parse_variable_values` records a dated range per file as
+  well as a natural one, and `_combine` in `db/enrichment_to_database.py` would fail
+  to put a `365_day` file onto a `noleap` one. It logs "cannot combine the ranges of
+  a version's files" and the version gets no dated range. The natural range still
+  combines, so the solve does not change.
+
+**The fix:**
+
+1. One alias map beside `_DAYS_PER_NOMINAL_STEP_BY_CALENDAR` in
+   `esmporium/datasets/time.py` (`365_day` to `noleap`, `366_day` to `all_leap`,
+   `gregorian` to `standard`), folding in that table's duplicate keys, so there is
+   one list of CF calendar names rather than two which can drift apart.
+2. Normalise once, where a `TimeAxis` is built, so every check above gets it,
+   rather than loosening the strict same-calendar checks one by one (their comments
+   ask that any loosening say which case it allows).
+3. Tests: the aliases are comparable; `_combine` joins a `noleap` file with a
+   `365_day` one; `SameTimeRange` passes across the aliases; `noleap` against
+   `standard` is still refused.
+
+**To decide in that PR:**
+
+- Does the database keep the name as published, or the normalised one?
+  Normalising when a `TimeAxis` is built stores the normalised one.
+- `proleptic_gregorian` is **not** an alias of `standard` (they differ before
+  1582). Say so beside the map, so nobody adds it.
+
 ## 15. `Sibling`
 
 *Step 18 until 2026-12-15; was R10.* Lands right after step 14, whose
@@ -2079,23 +2148,8 @@ Not steps of their own, but written down so they are not lost:
   sensible way to cache).
 - **Preferencing search APIs by past performance beyond speed.** PR1.7 ranks by speed
   only; ranking by results-per-project was left for later.
-- **CF calendar aliases are treated as different calendars.** CF names some calendars
-  twice: `noleap` and `365_day`, `all_leap` and `366_day`, `standard` and
-  `gregorian`. `TimeAxis.is_comparable_with` compares the name as published, so one
-  calendar under its two names is "two calendars". Found running
-  `scripts/ecs_demo.py --model CESM2` (2026-12-16): its abrupt runs' time variables
-  say `365_day` and its piControl's says `noleap`. Nothing broke there, because those
-  comparisons were on natural axes (counts of months), which carry no calendar. On
-  dated axes it would, for data which is fine: `SameTimeRange` would `Fail` on
-  "different calendars", and `Covers` would answer `MissingFeature` for a child and
-  parent "in different calendars" (both read from the code -- `covers.py`'s
-  `child.calendar != parent.calendar` -- not seen in a run). The fix is to map each
-  alias to one name when a calendar is read or compared, rather than loosening the
-  strict same-calendar check, whose comment asks that any loosening say which case it
-  allows. Put that mapping beside `_DAYS_PER_NOMINAL_STEP_BY_CALENDAR` in
-  `esmporium/datasets/time.py`, which already lists `noleap`/`365_day` and
-  `all_leap`/`366_day` as separate keys, so there is one list of CF calendar names
-  rather than two which can drift apart.
+- **CF calendar aliases are treated as different calendars.** Now step 14a,
+  which holds what was measured and the fix.
 
 ## Out of scope, named as follow-ups
 
