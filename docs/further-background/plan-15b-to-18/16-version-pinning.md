@@ -98,6 +98,14 @@ Fine for a leaf which selects exactly one dataset, wrong for every fan-out, whic
 most of our use cases. And the control found through `Ancestors` is not pinned at
 all, since it is not the leaf's dataset.
 
+Why a bare version cannot stand alone: a version is a publication date, and it names
+no dataset. Thousands of datasets share any one date (a centre publishes every
+variable of a batch together), and one requirement over 40 models touches 40
+different dates. So a pin has to say *which dataset* as well as which version. That
+is what the key in C is for. The one place a bare version is enough is a leaf whose
+query already names exactly one dataset, which is what B is good for; see
+[V1](#questions).
+
 **C. Per dataset, on the requirement** (recommended).
 
 ```python
@@ -115,9 +123,9 @@ requirement(
     the leaf's datasets           ✔
     siblings                      ✔  (found by find)
     aux datasets (step 18)        ✔  (found by find)
-    controls through Ancestors    checked, not chosen: the link records the
-                                  parent's version (R3), so a pin which disagrees
-                                  is unsatisfied, naming both versions
+    controls through Ancestors    a pin on the parent's own key chooses its
+                                  version; a pin on the child alone does not
+                                  (see "Pins and parents" below)
   a dataset with no pin           → newest, as today
 ```
 
@@ -150,11 +158,63 @@ so it is an addition to C rather than a replacement. See [V8](#questions).
 | pinned version retracted, `allow_retracted=False` | not found, the explanation naming the retraction |
 | pinned version retracted, `allow_retracted=True` | the entry is the pinned version |
 | several versions pinned for one dataset | any of them counts; the newest wins until step 17 lets a ranking choose |
-| pin on a parent which disagrees with the link's recorded version | unsatisfied, naming both versions (the link is the record; we do not re-choose a parent) |
+| child pinned, parent not | the parent is the version the link chose, as today (see *Pins and parents*) |
+| parent pinned to a version of the dataset the link names | the parent **is** the pinned version, replacing the link's choice; the explanation says the pin chose it |
+| parent pinned to a version the linked parent dataset does not have, or one that is retracted (without `allow_retracted`) | unsatisfied, naming the pin and the versions the parent dataset does have |
 | pin given in the requirement whose dataset no `find` returned | a note on the result, listing unused pins (see V4) |
 
 `v20191112` and `20191112` are both accepted and stored without the `v`, because
 Solr refuses `version=v20191112` and every stored version is written without it.
+
+## Pins and parents
+
+**A parent's version is not a fact about the data; it is a choice we made.** No CMIP
+vocabulary records a parent *version*, only the parent run (model, experiment,
+variant). A parent link records two things with two confidences
+(`DatasetParentLink`):
+
+- `parent_dataset_id`: **which dataset**, a fact read from the child's file header;
+- `parent_dataset_version_id`: **which version of it**, a selection made by
+  `choose_parent_version` when the link is recorded: the only version if there is
+  one, retracted ones dropped, then one carrying the child's own version string (the
+  same publication batch), else the newest.
+
+Every version of the parent dataset publishes the same run the child branched from.
+
+**So a child's pin does not reach its parent, and "parent on or before the child's
+version" is wrong.** A version is a publication date, and the branch happened on the
+modelling centre's disks before either run was published, so a child routinely
+predates every release of its parent. Measured on live CMIP6 (2026-11-05):
+
+```text
+  UKESM1-0-LL historical   v20190406                        ← the child
+  UKESM1-0-LL piControl    v20190410  v20200630  v20200828  ← its parent:
+                           every version is AFTER the child
+
+  rule "parent on or before the child's pinned version"
+      → no parent at all → the chain stops
+```
+
+What a pin does along a chain:
+
+```text
+  pin on the child only      child   = the pinned version
+                             parent  = the link's choice (prefers the child's batch)
+
+  pin on the parent too      child   = the pinned version
+                             parent  = the pinned version, if it is a version of the
+                                       dataset the link names; the dataset itself is
+                                       still the link's, which we never re-choose
+                                       otherwise unsatisfied, naming the pin and the
+                                       versions the parent dataset has
+
+  pin on the parent only     the same: a pin is keyed by dataset, so it applies to
+                             that dataset wherever it turns up
+```
+
+This changes what `parent_of` does since R3, where the filter only checked the link's
+version: a pin now **chooses** among the linked dataset's versions. The parent dataset
+stays the link's; only its version moves. See [V11](#questions).
 
 ## `VersionFilter` becomes `allow_retracted`
 
@@ -206,10 +266,10 @@ anything else, then descending within each kind. See [V9](#questions).
 
 | File | Change |
 |---|---|
-| `requirements/catalogue.py` | `VersionFilter` deleted; `Catalogue.find(..., allow_retracted=, version_pins=)`; `parent_of(..., allow_retracted=, version_pins=)` checks a pinned parent; `InMemoryCatalogue` groups entries by `id_project_specific` to apply pins; `passes_version_filter` replaced |
+| `requirements/catalogue.py` | `VersionFilter` deleted; `Catalogue.find(..., allow_retracted=, version_pins=)`; `parent_of(..., allow_retracted=, version_pins=)`: a pin on the parent's key chooses among the linked parent dataset's versions, replacing the link's version choice (a change from R3, where the version was only checked); `InMemoryCatalogue` groups entries by `id_project_specific` to apply pins; `passes_version_filter` replaced |
 | `requirements/tree.py` | `Requirement.versions` → `allow_retracted: bool`; new `version_pins: dict[str, tuple[str, ...]]`, keys checked for shape, versions normalised (no `v`); `requirement()` gains both |
 | `requirements/solve.py` | lookup keys carry `allow_retracted` rather than a filter; explanation for a pinned dataset not found; unused-pins note; `SolveResult.version_pins()` |
-| `db/database_catalogue.py` | `version_clause` → a retracted clause; pins applied in `_newest_per_dataset` (rename: `_version_per_dataset`); version ordering fixed |
+| `db/database_catalogue.py` | `version_clause` → a retracted clause; pins applied in `_newest_per_dataset` (rename: `_version_per_dataset`); version ordering fixed; `parent_of` reads the link's `parent_dataset_id` and, when that dataset is pinned, looks up the pinned version instead of `parent_dataset_version_id` |
 | `db/results_to_database.py` | sticky retraction (if V7 says so) |
 | `db/*` by-query helpers | `versions=` → `allow_retracted=`, plus `version_pins=` |
 | `search/search/planning.py` | nothing (V3) |
@@ -221,7 +281,10 @@ anything else, then descending within each kind. See [V9](#questions).
 `test_pinned_version_absent_is_unsatisfied_naming_the_pin`,
 `test_pinned_retracted_version_fails_with_reason`,
 `test_pinned_retracted_version_used_with_allow_retracted`,
-`test_pin_applies_to_a_sibling`, `test_pinned_parent_mismatch_names_both_versions`,
+`test_pin_applies_to_a_sibling`, `test_child_pin_leaves_parent_to_the_link`,
+`test_parent_pin_chooses_parent_version`,
+`test_parent_pin_not_a_version_of_the_parent_is_unsatisfied`,
+`test_cut_off_date_does_not_apply_to_parents` (if V8),
 `test_pin_accepts_leading_v`, `test_pin_set_chooses_newest_pinned`,
 `test_unused_pin_is_noted`, `test_version_pins_round_trip_from_a_solve`,
 `test_cmip5_date_version_beats_short_version`, `test_retraction_is_sticky` (if V7),
@@ -238,9 +301,16 @@ and the requirement hash test showing pins are part of identity.
 
 **V1. Where the pin is written: per dataset on the requirement (C).** I'd do C, with
 `SolveResult.version_pins()` to generate it, because our requirements fan out over
-many datasets and a version only means something for one. B (a pin on a leaf) is
-the PLAN's shape and works only when a leaf selects one dataset. Do you want B as
-well, as shorthand for that case? I'd leave it out: C covers it with one entry.
+many datasets and a version only means something for one: a version is a
+publication date shared by thousands of datasets, so on its own it names none of
+them. The key is ESGF's own name for the dataset minus its version, already on every
+entry, and usually generated rather than typed.
+
+B (a bare version on a leaf) is the PLAN's shape and is a real option as shorthand
+for a leaf whose query names exactly one dataset, refused when the leaf selects more
+than one, since that is where it goes wrong. It saves typing the key in that one
+case, at the cost of a second way to pin. I'd still start with C alone and add B if
+writing keys by hand turns out to be common. Do you want B in 16?
 
 **V2. Raw queries get pins too.** `find_datasets` and the three `by_query` helpers
 gain `version_pins=` beside `allow_retracted=`, because they share `find`. The PLAN
@@ -288,7 +358,10 @@ ESGF un-retracting a version, which would make this wrong?
 **V8. A cut-off date (D)?** `published_on_or_before="20210101"` is cheap (one SQL
 clause) and gives "the archive as of the paper" for CMIP6 and CMIP7 in one setting.
 It does not work for CMIP5's `1`/`2`/`4` versions. I'd leave it out of 16 and list it
-as a follow-up, to keep the PR to one idea. Want it in?
+as a follow-up, to keep the PR to one idea. Want it in? Whenever it lands, it applies
+only to the datasets `find` chooses, **never to parents**: a child routinely predates
+every release of its parent (see *Pins and parents*), so a cut-off before the parent's
+first release would end the chain.
 
 **V9. Fix version ordering here.** 8-digit dates above anything else, then
 descending. I'd fix it in this PR, since it is in the function this PR rewrites.
@@ -300,3 +373,13 @@ variables (`cmip5.output1.CSIRO-BOM.ACCESS1-0.historical.mon.atmos.Amon.r1i1p1`)
 a CMIP5 pin needs the variable too. I'd accept `"<id>|<variable>"` for CMIP5 keys and
 plain `"<id>"` for CMIP6 and CMIP7, checked when the requirement is built. See also
 [X1](index.md#questions). Or key every project on `(id, variable)` for uniformity?
+
+**V11. Does a child's pin carry to its parent?** No: the parent keeps the version its
+link chose, which already prefers a release from the child's own publication batch.
+A pin on the parent's own key chooses the parent's version from the dataset the link
+names; only a version that dataset does not have (or a retracted one, without
+`allow_retracted`) is unsatisfied. A rule tying the parent to the child, such as
+"parent on or before the child's version", is rejected: a child routinely predates
+every release of its parent (UKESM1-0-LL historical v20190406, piControl first
+released 20190410), so it would end real chains. This replaces the PLAN's "a pin on a
+child carries, a pin on a parent checks". Agreed?
