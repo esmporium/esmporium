@@ -50,6 +50,7 @@ reduces to containment.
 (d) is different in kind: where an experiment "starts" is the branch point, which
 only a lineage has. It is closer to `Covers` than to this. **Recommended: not in
 15b** (see [S4](#questions)).
+[Do d) in this PR too. It's a good check to have and nicely stronger than just 'length']
 
 ## The shape
 
@@ -58,7 +59,7 @@ Spans(
     role="self",                              # or "control", "end", "chain.0"
     at_least=TimeDelta(30, TimeStep.YEARS),   # required
     ideal_at_least=None,                      # optional: shorter than this → Degraded
-    within=None,                              # optional: ("1995-01", "2014-12")
+    within=None,                              # optional: ("1995-01", "2014-12") [Need to think carefully about units we support here]
 )
 ```
 
@@ -75,6 +76,7 @@ Spans(
 - **`within`**: inclusive first and last labels, `"YYYY"` or `"YYYY-MM"`, the way
   `SameTimeRange` already prints ranges (`1850-01 to 2014-12`). When given, only the
   part of the range inside the window counts.
+  [Yep I don't love the units for this. Let's consider whether we should insist on datetime or cftime.datetime objects or something that is more robust than strings]
 
 ### Examples
 
@@ -168,7 +170,7 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
   `esmporium.datasets`. So a `Spans` and a `Covers` on the same dataset ask the
   enricher for the same fact in the same words.
 - **Imports nothing from `covers.py`**, keeping the guard that nothing special-cases
-  `Covers`.
+  `Covers`. [I don't know what this guard is. I don't think we need to keep it, am I wrong?]
 - **The window parser** (`"1995"` / `"1995-01"` to a natural-axis value) is new. It
   belongs in `esmporium.datasets.time` beside `total_months` and `year_and_month`,
   since `SameTimeRange._described` does the reverse.
@@ -209,6 +211,7 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
   span at least the same length as piClim-histall". piClim-control runs 30 to 50
   years and piClim-histall 165 to 251, so a relative length would fail every pair.
   An absolute 30 years is what the PLAN chose; see [S2](#questions).
+  [Claude is write on all this: my notes for 09 were just wrong]
 - **piControl lengths vary enough that "at least 500 years" is a real filter**: 32
   of 85 would fail it.
 
@@ -238,7 +241,7 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 
 ## Not in this PR
 
-- "From the start" (d), see [S4](#questions).
+- "From the start" (d), see [S4](#questions). [See comments above]
 - `at_most` (see [S3](#questions)).
 - A relative length (`at_least_as_long_as="self"`, see [S2](#questions)).
 - A string shorthand for lengths (`at_least="30 years"`): the TODO in `covers.py`
@@ -251,15 +254,18 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 (c) are (a) with the range clipped first, and three classes would mean three
 copies of steps 1 to 5 above. The alternative is `Spans(at_least=)` plus a separate
 `HasPeriod(start=, end=)`, which reads more plainly for (b) but is the same code.
+[One class. I guess (d) will need its own thing though]
 
 **S2. Absolute length, not relative.** The prototype's 09 says "at least the same
 length as piClim-histall", which no real pair meets (30-50 years against 165-251).
 I'd build only an absolute `at_least` and record in the use case why: the analysis
 averages the control, so it needs enough years to average, not as many years as the
 run. Correct me if a relative length is wanted for something else.
+[Correct, only need absolute length for now]
 
 **S3. `at_most`?** I'd leave it out: no use case asks for a maximum, and "too long"
 is never a reason an analysis cannot run, since you can use a subset.
+[Agree]
 
 **S4. "From the start" (d).** I'd leave it for later. It needs the branch point, so
 it is a `Covers`-like check, and our use cases are served by (a) as long as
@@ -268,29 +274,35 @@ have not checked how often a dataset starts later than its branch point. If you 
 it, it could be a later `starts_at_branch=True`
 on `Spans` reading the lineage's branch point. Is there a use case behind your
 "at least 30 years from the start" that (a) does not cover?
+[Add this in. We don't want the nasty surprise of "we have 100 years, but not from the branch point"]
 
 **S5. A gap fails.** A gapped range is `Fail`, as for `SameTimeRange`. The
 alternative, measuring the longest unbroken piece, needs where the gap is, and we
 store only `is_contiguous`. I'd fail, naming the gap, and revisit if a real case
 shows up. Agreed?
+[Agree]
 
 **S6. `role` required, or defaulting to `"self"`?** `Covers.target` defaults to
 `"self"`, as "role naming rather than part of the question". But here `role` *is*
 the question (which dataset is measured), and 09's role is `"control"`, not `self`.
 I'd make it required. A one-word answer is enough.
+[Yep keep it required]
 
 **S7. Refused as a scope's or requirement's own constraint.** I'd refuse it there
 with a message pointing at `.with_constraints()`, so there is one way to write
 it. The alternative is to accept role paths there (`Spans(role="control.rlut")`),
 which is a second spelling of the same check.
+[Let's keep one spelling for now, we can always add in second spellings later if we think they make life much easier]
 
 **S8. Which use cases gain it in this PR?** Only 09, which is the case that
 motivated the step. ECS's "150 years of abrupt-4xCO2" and TCR's "1pctCO2 at least
 140 years" are good examples, but they are not in the use cases' stated needs, so I'd
 put them in the tests and the docstring, not in `use_cases.py`. Want them added to
 the use cases instead?
+[Alter the ECS and TCR examples so the span is in there too. I should have put the span in from the start, I just forget (you can't do gregory calculations on 20 years of data, for example)]
 
 **S9. Name.** `Spans` is the PLAN's name, and the old `Span` value type is gone
 (#80 replaced it with `TimeDelta`), so there is no clash. Alternatives: `MinLength`,
 `LongEnough`. I'd keep `Spans`, which reads well with `within`:
 "spans at least 20 years within 1995-2014".
+[Agree, spans is good]
