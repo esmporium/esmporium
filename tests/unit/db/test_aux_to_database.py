@@ -15,16 +15,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from esmporium.db import (
+    AuxFixError,
     AuxLinkSource,
     AuxLinkStatus,
     DatabaseCatalogue,
+    DatasetVersion,
     DatasetVersionAuxLink,
     find_aux_by_id,
 )
+from esmporium.fixes import AuxFix
 from esmporium.query import Query
 from esmporium.requirements import (
     CLOSEST_FIRST,
     Aux,
+    DatasetRef,
+    DatasetRefNotFoundError,
     ExplanationStatusNotOk,
     FindAuxInput,
     SameModelGrid,
@@ -252,3 +257,84 @@ def test_the_solve_loop_through_find_aux_by_id(engine, data, a_dataset_version):
     assert first.find_aux_by_id_inputs == (FindAuxInput(data[0], "sftlf"),)
     (solution,) = second.satisfied.values()
     assert solution.one("nbp.sftlf").experiment == "piControl"
+
+
+# ------------------------------------------------------------------------ AuxFix
+
+
+def a_fix(session, a_dataset_version, *, aux_ref=None, version="20261008", **data):
+    """Store piControl's sftlf and get a fix naming it for every UKESM1-3-LL nbp"""
+    aux_id = a_dataset_version(session, **sftlf("piControl"))
+    aux = session.get(DatasetVersion, aux_id)
+    return AuxFix(
+        data=DatasetRef(model="UKESM1-3-LL", variable="nbp", **data),
+        variable="sftlf",
+        aux=aux_ref or DatasetRef(id=aux.dataset_id),
+        aux_version=version,
+        why="the modelling centre's land mask for every run",
+    ), aux_id
+
+
+def test_aux_fix_applied_before_linker(engine, data, a_dataset_version):
+    def no_search(session, query):
+        msg = "a fixed input is never searched for"
+        raise AssertionError(msg)
+
+    with Session(engine) as session:
+        fix, aux_id = a_fix(session, a_dataset_version)
+        report = run(session, data, no_search, linker=SameRun(), fixes=[fix])
+        links = [link_of(session, each) for each in data]
+
+    assert set(report.found) == {FindAuxInput(each, "sftlf") for each in data}
+    assert {link.aux_dataset_version_id for link in links} == {aux_id}
+
+
+def test_aux_fix_recorded_with_why(engine, data, a_dataset_version):
+    with Session(engine) as session:
+        fix, _ = a_fix(session, a_dataset_version)
+        run(session, data[:1], None, fixes=[fix])
+        link = link_of(session, data[0])
+
+    assert link.source == AuxLinkSource.FIX
+    assert link.basis == "fix: the modelling centre's land mask for every run"
+
+
+def test_aux_fix_overrides_a_linker_link(engine, data, a_dataset_version):
+    searcher = FakeSearcher(a_dataset_version, [sftlf("1pctCO2")])
+    with Session(engine) as session:
+        run(session, data[:1], searcher, linker=SameRun())
+        assert link_of(session, data[0]).source == AuxLinkSource.LINKER
+
+        fix, aux_id = a_fix(session, a_dataset_version)
+        run(session, data[:1], searcher, fixes=[fix])
+        link = link_of(session, data[0])
+
+    assert (link.source, link.aux_dataset_version_id) == (AuxLinkSource.FIX, aux_id)
+
+
+def test_aux_fix_aux_ref_must_match_one(engine, data, a_dataset_version):
+    with Session(engine) as session:
+        a_dataset_version(session, **sftlf("historical"))
+        fix, _ = a_fix(session, a_dataset_version, aux_ref=DatasetRef(variable="sftlf"))
+
+        with pytest.raises(DatasetRefNotFoundError, match="2 datasets"):
+            run(session, data[:1], None, fixes=[fix])
+
+
+def test_aux_fix_version_not_held_raises(engine, data, a_dataset_version):
+    with Session(engine) as session:
+        fix, _ = a_fix(session, a_dataset_version, version="v19990101")
+
+        with pytest.raises(AuxFixError, match="19990101, which we do not hold"):
+            run(session, data[:1], None, fixes=[fix])
+
+
+def test_aux_fix_has_to_say_why():
+    with pytest.raises(ValueError, match="has to say why"):
+        AuxFix(
+            data=DatasetRef(id=1),
+            variable="sftlf",
+            aux=DatasetRef(id=2),
+            aux_version="1",
+            why="",
+        )

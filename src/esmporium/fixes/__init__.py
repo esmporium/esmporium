@@ -14,6 +14,8 @@ Two kinds of fix:
 - **parents**, correcting a simulation whose published parent is wrong or missing. See
   [esmporium.fixes.parents][]. And which *release* of the parent a child's link uses,
   which nothing published says. See [esmporium.fixes.parent_versions][].
+- **aux**, which aux dataset goes with some data where the linker's rule is wrong for
+  it. See [esmporium.fixes.aux][].
 - **siblings**, choosing which simulation a run is compared with where nothing
   published says, e.g. which of two piClim-control runs an ERF uses. Defined in
   [esmporium.requirements.sibling_fixes][], beside the rules they override, because
@@ -21,6 +23,7 @@ Two kinds of fix:
   [esmporium.db][]), and re-exported here so that every fix is found in one place.
 """
 
+from esmporium.fixes.aux import AUX_FIXES, AuxFix
 from esmporium.fixes.parent_versions import PARENT_VERSION_FIXES, ParentVersionFix
 from esmporium.fixes.parents import (
     PARENT_FIXES,
@@ -38,8 +41,10 @@ from esmporium.requirements.sibling_fixes import (
 )
 
 __all__ = [
+    "AUX_FIXES",
     "PARENT_FIXES",
     "PARENT_VERSION_FIXES",
+    "AuxFix",
     "ParentFix",
     "ParentFixes",
     "ParentVersionFix",

@@ -34,7 +34,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, col, select
 
-from esmporium.db.database_catalogue import find_datasets, to_catalogue_entry
+from esmporium.datasets import bare_version
+from esmporium.db.database_catalogue import (
+    find_datasets,
+    resolve_dataset_ref,
+    to_catalogue_entry,
+)
 from esmporium.db.results_to_database import (
     build_result_processor,
     check_engine_is_configured,
@@ -58,9 +63,12 @@ from esmporium.search import search_single_project
 from esmporium.search.search_api_facade.selectors import DEFAULT_SEARCH_API_SELECTOR
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import httpx
 
-    from esmporium.requirements import AuxLinker
+    from esmporium.fixes import AuxFix
+    from esmporium.requirements import AuxLinker, DatasetRef
     from esmporium.search.health import SearchAPICallObserver
     from esmporium.search.search_api_facade.selectors import SearchAPIFacadeSelector
 
@@ -137,6 +145,7 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
     client: httpx.Client | None = None,
     api_call_observer: SearchAPICallObserver | None = None,
     searcher: AuxSearcher | None = None,
+    fixes: Iterable[AuxFix] = (),
 ) -> AuxLinkReport:
     """
     Find and link the aux dataset of some data versions, given by id
@@ -170,6 +179,12 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
     searcher
         Searches and saves, in place of a real search
 
+    fixes
+        [AuxFix][esmporium.fixes.AuxFix]es: an input a fix covers is linked to the
+        fix's aux version with no search and no linker, recorded with
+        `source=FIX` and the fix's `why` as its basis, whether or not it was linked
+        before. Pass [AUX_FIXES][esmporium.fixes.AUX_FIXES] for ours.
+
     Returns
     -------
     :
@@ -179,9 +194,16 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
     ------
     UnknownDatasetVersionError
         An input names a version the database does not hold
+
+    DatasetRefNotFoundError
+        A fix's `aux` names no dataset, or several
+
+    AuxFixError
+        A fix's aux version is not held, or two fixes cover one input
     """
     check_engine_is_configured(session)
     wanted = list(dict.fromkeys(inputs))
+    fixed = _fixed(session, fixes, wanted)
     existing = {
         (link.dataset_version_id, link.aux_variable): link
         for link in session.exec(
@@ -196,6 +218,8 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
     skipped: list[FindAuxInput] = []
     to_do: list[FindAuxInput] = []
     for each in wanted:
+        if each in fixed:
+            continue
         held = existing.get((each.dataset_version_id, each.aux_variable))
         if held is not None and held.status == AuxLinkStatus.FOUND and not relink:
             skipped.append(each)
@@ -242,6 +266,16 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
                 source=AuxLinkSource.LINKER,
                 held=existing.get((each.dataset_version_id, each.aux_variable)),
             )
+
+    for each, (fix, aux) in fixed.items():
+        outcomes[each] = _record(
+            session,
+            each,
+            AuxLinkDecision(aux, 1, (), f"fix: {fix.why}"),
+            linker=_fix_form(fix),
+            source=AuxLinkSource.FIX,
+            held=existing.get((each.dataset_version_id, each.aux_variable)),
+        )
 
     def having(status: AuxLinkStatus) -> tuple[FindAuxInput, ...]:
         return tuple(each for each, got in outcomes.items() if got == status)
@@ -357,3 +391,122 @@ def _record(  # noqa: PLR0913 - one argument per column the link needs
     session.flush()
 
     return status
+
+
+class AuxFixError(ValueError):
+    """
+    Raised when an aux fix cannot be applied as written
+    """
+
+
+def _fixed(
+    session: Session, fixes: Iterable[AuxFix], wanted: Sequence[FindAuxInput]
+) -> dict[FindAuxInput, tuple[AuxFix, CatalogueEntry]]:
+    """
+    Work out which inputs a fix decides, and the aux version it names
+
+    Parameters
+    ----------
+    session
+        Session to read with
+
+    fixes
+        The fixes
+
+    wanted
+        The inputs
+
+    Returns
+    -------
+    :
+        Input -> the fix covering it and the aux version it names
+
+    Raises
+    ------
+    DatasetRefNotFoundError
+        A fix's `aux` names no dataset, or several
+
+    AuxFixError
+        A fix's aux version is not held, or two fixes cover one input
+    """
+    resolved: list[tuple[AuxFix, frozenset[int], CatalogueEntry]] = []
+    for fix in fixes:
+        aux_id = resolve_dataset_ref(session, fix.aux)
+        rows = [
+            (dataset, version)
+            for dataset, version in session.exec(
+                select(Dataset, DatasetVersion)
+                .join(DatasetVersion, col(DatasetVersion.dataset_id) == col(Dataset.id))
+                .where(col(Dataset.id) == aux_id)
+            )
+            if bare_version(version.version) == fix.aux_version
+        ]
+        if not rows:
+            msg = (
+                f"The aux fix for {fix.variable} names #{aux_id} at "
+                f"{fix.aux_version}, which we do not hold. Search for it first."
+            )
+            raise AuxFixError(msg)
+
+        dataset, version = rows[0]
+        aux = to_catalogue_entry(dataset, version, facets_loaded=frozenset())
+        resolved.append((fix, _matching(session, fix.data), aux))
+
+    if not resolved:
+        return {}
+
+    datasets = {
+        version.id: version.dataset_id
+        for version in session.exec(
+            select(DatasetVersion).where(
+                col(DatasetVersion.id).in_([each.dataset_version_id for each in wanted])
+            )
+        )
+    }
+    covered: dict[FindAuxInput, tuple[AuxFix, CatalogueEntry]] = {}
+    for each in wanted:
+        for fix, data_ids, aux in resolved:
+            if fix.variable != each.aux_variable:
+                continue
+            if datasets.get(each.dataset_version_id) not in data_ids:
+                continue
+            if each in covered:
+                msg = (
+                    f"Two aux fixes cover {each.aux_variable} of data version "
+                    f"#{each.dataset_version_id}; one input has one fix."
+                )
+                raise AuxFixError(msg)
+            covered[each] = (fix, aux)
+
+    return covered
+
+
+def _matching(session: Session, ref: DatasetRef) -> frozenset[int]:
+    """
+    Get every stored dataset a fix's `data` ref matches, which may be many
+
+    An ID names one dataset, and its filters double-check it; filters alone match
+    every dataset which has them.
+    """
+    if ref.id is not None:
+        return frozenset({resolve_dataset_ref(session, ref)})
+
+    statement = select(Dataset).where(
+        *(col(getattr(Dataset, name)) == value for name, value in ref.filters().items())
+    )
+    return frozenset(
+        dataset.id for dataset in session.exec(statement) if dataset.id is not None
+    )
+
+
+def _fix_form(fix: AuxFix) -> str:
+    """Get what a link made by a fix records as its linker"""
+    return json.dumps(
+        {
+            "type": "esmporium.fixes.aux:AuxFix",
+            "variable": fix.variable,
+            "aux_version": fix.aux_version,
+            "why": fix.why,
+        },
+        sort_keys=True,
+    )
