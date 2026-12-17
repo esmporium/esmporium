@@ -147,8 +147,8 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
         The session to write with. Does not commit.
 
     inputs
-        Data version and aux variable, e.g.
-        [SolveResult.find_aux_by_id_inputs][esmporium.requirements.SolveResult.find_aux_by_id_inputs]
+        Data version and aux variable, as
+        [FindAuxInput][esmporium.requirements.FindAuxInput]s
 
     linker
         Which aux version goes with which data version. See

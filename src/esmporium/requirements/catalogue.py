@@ -1014,11 +1014,11 @@ class FoundDatasets(tuple[CatalogueEntry, ...]):
 
     A tuple of the entries, so it reads as one, carrying beside them:
 
-    - [ambiguous][(c).ambiguous]: datasets whose versions are still tied after every
-      version ranker (always, with `version_rank=()`, when more than one is left).
-      Reported, never an error, so a lookup over 40 models lists every such dataset at
-      once and answers for the rest.
-    - [unhonoured_pins][(c).unhonoured_pins]: pinned datasets which matched, and whose
+    - `ambiguous`: datasets whose versions are still tied after every version ranker
+      (always, with `version_rank=()`, when more than one is left). Reported, never an
+      error, so a lookup over 40 models lists every such dataset at once and answers
+      for the rest.
+    - `unhonoured_pins`: pinned datasets which matched, and whose
       pinned version is not held or is retracted. They are not found at all.
     """
 
@@ -1404,7 +1404,7 @@ class Catalogue(Protocol):
         version_rank
             How to choose between the versions of one dataset, most important first.
             A dataset whose versions are still tied after every ranker is reported in
-            [ambiguous][(m).FoundDatasets.ambiguous]. See
+            `ambiguous`. See
             [Requirement.version_rank][esmporium.requirements.Requirement.version_rank].
 
         needs_facets
@@ -1737,7 +1737,7 @@ class InMemoryCatalogue:
         version_rank
             How to choose between the versions of one dataset, most important first.
             A dataset whose versions are still tied after every ranker is reported in
-            [ambiguous][(m).FoundDatasets.ambiguous]. See
+            `ambiguous`. See
             [Requirement.version_rank][esmporium.requirements.Requirement.version_rank].
 
         needs_facets
