@@ -18,7 +18,7 @@ already in the code or the design note:
 4. **Unmodelled facets live in a second field**, `prefer_other_terms`, always applied
    after the modelled ones.
 5. **"Only the latest" is a filter** (`LATEST_NOT_RETRACTED`), where it should be a
-   preference. Step 16 deletes the filter (recommended), so this step adds the
+   preference. Step 16 deletes the filter, so this step adds the
    preference.
 
 ## Two choices, not one
@@ -46,7 +46,7 @@ apply to either:
                   └──────────────────────────────────────────────┘
 ```
 
-**Recommended: keep them as two stages** with two settings, `version_rank` and
+**Decided: two stages** ([R1](#decisions)), with two settings, `version_rank` and
 `rank`. The alternative, one ranking over every version of every dataset, breaks
 two things already relied on:
 
@@ -77,10 +77,11 @@ requirement(
         FacetRank("variable", ("uas", "sfcWind")),  # breaks what is left
     ),
     version_rank=(
-        PreferVersions({"CMIP6.CMIP....tas.gn": ("20191112",)}),
-        NewestVersion(),                            # the default, alone
+        LatestFirst(),                              # ESGF's flag first
+        NewestVersion(),                            # then newest (the default, alone)
     ),
     allow_retracted=False,                          # from step 16
+    version_pins=(...),                             # from step 16: exclusions
     cardinality=Cardinality.ONE,
 )
 ```
@@ -118,11 +119,28 @@ A ranker can never refuse: an unlisted value ranks after every listed one, as
 | `FacetRank(facet, order, other_terms=True)` | `rank` | `prefer_other_terms` | by a facet as a search document names it, unchecked |
 | `NewestVersion()` | `version_rank` | "newest by version string" in `find` | 8-digit dates first, then descending (step 16's fix) |
 | `LatestFirst()` | `version_rank` | `LATEST_NOT_RETRACTED` | versions ESGF flags `latest` first |
-| `PreferVersions({key: versions})` | `version_rank` | nothing (new) | listed versions first, a "soft pin" |
 
-`NewestVersion()` is always the last word, added if the user's tuple does not end
-with it, because two versions of one dataset must never tie: a dataset is one entry.
-[Can't we just raise an error instead if we end up with more than one dataset once all the rankers have been applied?]
+There is no soft pin (`PreferVersions` in the first draft): a hard pin from step 16 is
+enough ([R5](#decisions)).
+
+**Nothing is silently added to break a tie.** The first draft appended
+`NewestVersion()` to every `version_rank` so that two versions of one dataset could
+never tie. Instead, as you suggested, a tie left after every ranker is reported:
+
+```text
+  version_rank (per dataset, in find)     rank (per role, in _choose)
+  ───────────────────────────────────     ────────────────────────────
+  default (NewestVersion(),): never ties  ties go to cardinality, as today:
+  user's own tuple, 2+ versions left:       ONE → ambiguous, naming each
+    → ambiguous, naming the versions        ALL → keeps every one
+  version_rank=() : "never choose for me"
+    → ambiguous whenever 2+ versions
+```
+
+So both stages end the same way: anything still tied is `ambiguous`, never a quiet
+pick. `version_rank=()` is exactly step 16's `one_version_only=True`, so that flag is
+deleted here and `version_rank=()` replaces it. (`find_datasets` called directly
+raises `SeveralVersionsError`, as in 16.)
 
 ### Writing your own
 
@@ -141,19 +159,18 @@ Stored as `{"type": "mypackage.rankers:PreferInstitution", "institution": "MOHC"
 so the requirement reloads and hashes exactly as one with a user-defined
 `Constraint` does today.
 
-### Shorthand
+### No shorthand
 
-`rank={"grid_label": ("gn", "gr"), "variable": ("uas", "sfcWind")}` is accepted and
-turned into `FacetRank`s **in the order written**. Today's `prefer` dict is stored
-with sorted keys, so its order is not part of the requirement; after this step it is,
-because it changes the answer.
-[Get rid of the short-hand. We don't need it and the breaking change is fine]
+`rank` takes rankers only: `rank=(FacetRank("grid_label", ("gn", "gr")),)`. The
+`prefer={...}` dict is removed, not carried over as a shorthand ([R4](#decisions)).
+Every `prefer=` in tests, scripts and docs is rewritten. The order of the tuple is
+part of the requirement and of its hash, because it changes the answer.
 
 ## How rankers are stored: import path, not a registry
 
 The PLAN's first instinct was a registry: store a name, and have the user pass a
-`prefer_registry` at run time, as normalisers work. **Recommended instead: the
-`Constraint` pattern**, a pydantic model stored with its import path. What goes
+`prefer_registry` at run time, as normalisers work. **Decided instead: the
+`Constraint` pattern** ([R2](#decisions)), a pydantic model stored with its import path. What goes
 wrong with each:
 
 ```text
@@ -182,8 +199,11 @@ forget and has no place for parameters. The import path also reuses tested
 machinery: `_load_constraint`'s import-and-resolve, `NotSerialisableConstraintError`'s
 check that it is a pydantic model, and `UnresolvableConstraintError`.
 
-[Yep good. Note the 'code changed, hash did not' as an issue that we can't solve.
-If you want to be able to inject things, you have to accept this risk.]
+**"Code changed, hash did not" is accepted, not solved.** A requirement's hash covers
+a ranker's import path and fields, never its code, so editing a ranker's code changes
+answers under the same hash. The same is already true of a user-defined `Constraint`.
+Anything that can be injected carries this risk; the price of injection is accepting
+it. The `Ranker` protocol's docstring says so, as should `Constraint`'s.
 
 ## What moves where
 
@@ -193,8 +213,9 @@ If you want to be able to inject things, you have to accept this risk.]
 - `check_grouping_facets_are_modelled` checks each `FacetRank` without
   `other_terms=True` when the requirement is built, as it checks `prefer` today.
 - `_ambiguous_message` stops quoting the `prefer` dict and asks each ranker to
-  describe itself (`describe() -> str`), so a custom ranker's name appears in "ranking
-  by X did not narrow this to one".
+  describe itself (`describe() -> str`, required on the protocol, [R9](#decisions)),
+  so a custom ranker appears in "ranking by X did not narrow this to one".
+- step 16's `one_version_only` is deleted, replaced by `version_rank=()`.
 - `facets_read` (what `find` must load, step 2's `needs_facets`) asks each ranker
   which facets it reads, as `SiblingMatcher.facets_read` does.
 - `version_rank` is handed to every `find`, and so is part of every lookup key, as
@@ -207,10 +228,11 @@ If you want to be able to inject things, you have to accept this risk.]
        (allow_retracted, version pins)                    ← step 16
            │
            ▼ Python, per dataset
-  version_rank, in order, then NewestVersion            ← step 17
+  version_rank, in order                                ← step 17
            │
            ▼
-  one entry per dataset, as today
+  one entry per dataset, as today; a dataset whose versions are
+  still tied is reported (ambiguous in a solve)
 ```
 
 The SQL already orders by version and the Python already keeps one per dataset
@@ -221,12 +243,12 @@ datasets, and dataset rankers never see two versions of one dataset.
 ## Tests
 
 `test_rank_applies_in_the_order_written`, `test_rank_order_is_part_of_the_hash`,
-`test_rank_dict_shorthand_keeps_order`, `test_unlisted_value_ranks_last_not_dropped`,
+`test_rank_refuses_a_dict`, `test_unlisted_value_ranks_last_not_dropped`,
 `test_user_defined_ranker_round_trips`, `test_ranker_must_be_a_pydantic_model`,
 `test_unresolvable_ranker_import_path`, `test_facet_rank_other_terms_unchecked`,
-`test_unrankable_facet_raised_by_facet_rank`, `test_prefer_versions_soft_pin`,
-`test_prefer_versions_falls_back_to_newest`, `test_latest_first`,
-`test_newest_version_always_breaks_version_ties`,
+`test_unrankable_facet_raised_by_facet_rank`, `test_latest_first`,
+`test_version_tie_after_rankers_is_ambiguous`, `test_empty_version_rank_is_one_version_only`,
+`test_ranker_without_describe_refused`,
 `test_cardinality_all_still_one_per_dataset`,
 `test_ambiguous_message_describes_each_ranker`; and every `prefer=` in tests, scripts
 and the design note rewritten.
@@ -237,66 +259,25 @@ and the design note rewritten.
   copy of" or "prefer the version this tracked requirement used last time". Both are
   good uses, and both need database access inside a ranker. The protocol is kept to
   `rank(candidates)` so these can come later as a second, optional method, the way
-  `ChecksItsLeaf` sits beside `Constraint`. See [R7](#questions).
+  `ChecksItsLeaf` sits beside `Constraint`. See [R7](#decisions).
 - Ranking siblings or aux candidates with the user's `rank`: their choice is made
-  by the per-project matchers (`sibling_matching.py`, and step 18's aux ladder), with
-  fixes as the override. See [R8](#questions).
+  by the per-project matchers (`sibling_matching.py`, and step 18's aux linkers, which
+  take their own rankers when the links are written), with fixes as the override.
+  See [R8](#decisions).
 
-[both good]
+## Decisions
 
-## Questions
+Answered on the `-zn` branch, 2026-12-17. No open questions remain for this step.
 
-**R1. Two stages.** `version_rank` (inside `find`, per dataset) and `rank` (in
-`_choose`, per role). I'd keep two, for the Cardinality.ALL and R3 reasons drawn
-above. One-word answer is enough.
-[Agree]
-
-**R2. Import path, not a registry.** I'd store rankers the way constraints are
-stored, for the reasons drawn above, which reverses the PLAN's registry instinct.
-Agreed, or is there something about normalisers' registry you want for rankers
-specifically?
-[Agree]
-
-**R3. Rename to `rank`.** `prefer` → `rank` and `prefer_other_terms` → folded into
-`FacetRank(..., other_terms=True)`. The PLAN keeps a separate `rank_other_terms`
-field; with an ordered tuple the user can now put an unmodelled facet *before* a
-modelled one, so the separate field (whose only job was "always after") is no longer
-needed. I'd fold it in. `group_by_other_terms` is untouched.
-[Agree]
-
-**R4. Order is part of the requirement.** The dict shorthand keeps insertion order
-and the order is hashed. That answers the design note's open question ("when two
-entries disagree") with "the first one written wins". Agreed?
-[Agree, but also note suggestion to remove short-hand above]
-
-**R5. `PreferVersions` keyed by dataset.** A soft pin uses the same key as step 16's
-hard pins ([X1](index.md#questions)). With `version_pins` (16) and `PreferVersions`
-(17) there are two ways to name a version, one excluding and one ranking. I'd keep
-both, since they are the two halves the PLAN describes. Do you want the soft one at
-all, or is a hard pin enough for your use?
-[I think hard pin is fine, see other comments though and clarify if anything is unclear]
-
-**R6. Default `version_rank`.** `(NewestVersion(),)`, newest by version string, which
-is what `find` does today. The alternative, `LatestFirst()` (ESGF's `latest` flag),
-is a snapshot which nodes disagree on and which goes stale. I'd keep "newest" as the
-default and offer `LatestFirst` for "what ESGF currently calls current".
-[Agree]
-
-**R7. Rankers see only the candidates.** `rank(candidates)` and nothing else, in this
-PR. Database-aware ranking (local copies, last time's choice) as a later optional
-method. Agreed, or is "prefer what we have already downloaded" wanted now? It would
-save re-downloading when a newer version appears.
-[Agree, don't need to prefer already downloaded now, there are other ways to pin to only downloaded datasets if that is needed]
-
-**R8. Siblings and aux keep their own matchers.** The requirement's `rank` applies to
-the datasets a leaf selects; which sibling or aux dataset matches is decided by the
-per-project rules, with fixes to override. I'd keep it that way, since a sibling is
-"the same simulation, another experiment", which is not a preference. Correct me if
-you want `rank` to reach them.
-[Agree]
-
-**R9. `describe()` on the protocol.** Each ranker says what it does in words, for
-"ranking by X did not narrow this to one". I'd require it (`FacetRank` writes
-`grid_label: gn, gr`), with a fallback to the class name if missing, as messages
-already fall back elsewhere. Required or optional?
-[Required]
+| | Question | Decided |
+|---|---|---|
+| R1 | Two stages | Yes |
+| R2 | Import path, not a registry | Yes; "code changed, hash did not" is an accepted risk |
+| R3 | Rename to `rank`, fold `prefer_other_terms` into `FacetRank` | Yes |
+| R4 | Order is part of the requirement | Yes, and the dict shorthand is removed |
+| R5 | Soft pin (`PreferVersions`) | Not built: hard pins are enough |
+| R6 | Default `version_rank` | `(NewestVersion(),)` |
+| R7 | Rankers see only the candidates | Yes; "prefer what is downloaded" not needed |
+| R8 | Siblings and aux keep their own matchers | Yes |
+| R9 | `describe()` | Required |
+| (new) | Tie left after every ranker | Reported as `ambiguous`, never broken by an appended `NewestVersion()` |
