@@ -19,9 +19,25 @@ time axis. The use cases name them explicitly; there is no built-in mapping from
 
 What you asked for, in two modes:
 
-- **required**: "I need aux for each dataset, or the dataset is no use to me";
-- **optional**: "I would like aux, but go ahead without it, and tell me which
-  datasets did not have it".
+- **required**: "every data dataset the leaf chose (and, by default, each member of
+  its lineage) needs an aux dataset linked to it, or that data dataset is no use to
+  me and its leaf is unsatisfied";
+- **optional**: "link an aux dataset where there is one, go ahead without it where
+  there is not, and tell me which data datasets had none".
+
+Two things "dataset" does **not** mean here:
+
+- **Not one aux dataset each.** The check is per *data* dataset, but the aux dataset
+  linked to it may be shared: a model that publishes one `sftlf`, in piControl, gives
+  that same aux dataset to every one of its runs (one-to-many). "Each data dataset has
+  aux" means each one has *a* link, not its own copy.
+- **Not "at least one somewhere".** A model with aux for piControl but none reachable
+  for a regridded `gr` ocean run is unsatisfied for that run (when required), even
+  though aux exists for the model. The unit judged is always the data dataset filling
+  a role in a group, so the outcome is per group, as every other check's is.
+
+Wherever this doc says a dataset "has" or "lacks" aux below, it means a data dataset
+with or without a link to an aux dataset.
 
 ## What the archive actually does (measured 2026-12-17)
 
