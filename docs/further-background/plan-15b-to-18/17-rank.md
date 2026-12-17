@@ -122,6 +122,7 @@ A ranker can never refuse: an unlisted value ranks after every listed one, as
 
 `NewestVersion()` is always the last word, added if the user's tuple does not end
 with it, because two versions of one dataset must never tie: a dataset is one entry.
+[Can't we just raise an error instead if we end up with more than one dataset once all the rankers have been applied?]
 
 ### Writing your own
 
@@ -146,6 +147,7 @@ so the requirement reloads and hashes exactly as one with a user-defined
 turned into `FacetRank`s **in the order written**. Today's `prefer` dict is stored
 with sorted keys, so its order is not part of the requirement; after this step it is,
 because it changes the answer.
+[Get rid of the short-hand. We don't need it and the breaking change is fine]
 
 ## How rankers are stored: import path, not a registry
 
@@ -179,6 +181,9 @@ Both have the "code changed, hash did not" gap; only the registry adds a thing t
 forget and has no place for parameters. The import path also reuses tested
 machinery: `_load_constraint`'s import-and-resolve, `NotSerialisableConstraintError`'s
 check that it is a pydantic model, and `UnresolvableConstraintError`.
+
+[Yep good. Note the 'code changed, hash did not' as an issue that we can't solve.
+If you want to be able to inject things, you have to accept this risk.]
 
 ## What moves where
 
@@ -237,50 +242,61 @@ and the design note rewritten.
   by the per-project matchers (`sibling_matching.py`, and step 18's aux ladder), with
   fixes as the override. See [R8](#questions).
 
+[both good]
+
 ## Questions
 
 **R1. Two stages.** `version_rank` (inside `find`, per dataset) and `rank` (in
 `_choose`, per role). I'd keep two, for the Cardinality.ALL and R3 reasons drawn
 above. One-word answer is enough.
+[Agree]
 
 **R2. Import path, not a registry.** I'd store rankers the way constraints are
 stored, for the reasons drawn above, which reverses the PLAN's registry instinct.
 Agreed, or is there something about normalisers' registry you want for rankers
 specifically?
+[Agree]
 
 **R3. Rename to `rank`.** `prefer` → `rank` and `prefer_other_terms` → folded into
 `FacetRank(..., other_terms=True)`. The PLAN keeps a separate `rank_other_terms`
 field; with an ordered tuple the user can now put an unmodelled facet *before* a
 modelled one, so the separate field (whose only job was "always after") is no longer
 needed. I'd fold it in. `group_by_other_terms` is untouched.
+[Agree]
 
 **R4. Order is part of the requirement.** The dict shorthand keeps insertion order
 and the order is hashed. That answers the design note's open question ("when two
 entries disagree") with "the first one written wins". Agreed?
+[Agree, but also note suggestion to remove short-hand above]
 
 **R5. `PreferVersions` keyed by dataset.** A soft pin uses the same key as step 16's
 hard pins ([X1](index.md#questions)). With `version_pins` (16) and `PreferVersions`
 (17) there are two ways to name a version, one excluding and one ranking. I'd keep
 both, since they are the two halves the PLAN describes. Do you want the soft one at
 all, or is a hard pin enough for your use?
+[I think hard pin is fine, see other comments though and clarify if anything is unclear]
 
 **R6. Default `version_rank`.** `(NewestVersion(),)`, newest by version string, which
 is what `find` does today. The alternative, `LatestFirst()` (ESGF's `latest` flag),
 is a snapshot which nodes disagree on and which goes stale. I'd keep "newest" as the
 default and offer `LatestFirst` for "what ESGF currently calls current".
+[Agree]
 
 **R7. Rankers see only the candidates.** `rank(candidates)` and nothing else, in this
 PR. Database-aware ranking (local copies, last time's choice) as a later optional
 method. Agreed, or is "prefer what we have already downloaded" wanted now? It would
 save re-downloading when a newer version appears.
+[Agree, don't need to prefer already downloaded now, there are other ways to pin to only downloaded datasets if that is needed]
 
 **R8. Siblings and aux keep their own matchers.** The requirement's `rank` applies to
 the datasets a leaf selects; which sibling or aux dataset matches is decided by the
 per-project rules, with fixes to override. I'd keep it that way, since a sibling is
 "the same simulation, another experiment", which is not a preference. Correct me if
 you want `rank` to reach them.
+[Agree]
 
 **R9. `describe()` on the protocol.** Each ranker says what it does in words, for
 "ranking by X did not narrow this to one". I'd require it (`FacetRank` writes
 `grid_label: gn, gr`), with a fallback to the class name if missing, as messages
 already fall back elsewhere. Required or optional?
+[Required]
