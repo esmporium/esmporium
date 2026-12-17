@@ -27,7 +27,7 @@ from esmporium.db import (
     to_requirement,
 )
 from esmporium.query import Query, QueryCMIP6
-from esmporium.requirements import Cardinality, all_of, leaf, requirement
+from esmporium.requirements import Cardinality, FacetRank, all_of, leaf, requirement
 
 
 def a_requirement(name="gregory-method", variable="tas", **overrides):
@@ -133,8 +133,10 @@ def test_everything_about_a_requirement_survives_the_round_trip(engine):
         tree=all_of(leaf(QueryCMIP6(variable_id="tas"), "field")),
         group_by=("model", "variant_label"),
         group_by_other_terms=("cordex-cmip6:driving_source_id",),
-        prefer={"grid_label": ("gn", "gr")},
-        prefer_other_terms={"product": ("output1",)},
+        rank=(
+            FacetRank("grid_label", ("gn", "gr")),
+            FacetRank("product", ("output1",), other_terms=True),
+        ),
         cardinality=Cardinality.ALL,
         where=Query(project="CMIP6"),
     )

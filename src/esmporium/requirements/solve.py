@@ -33,7 +33,7 @@ from enum import Enum
 
 from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint
 from esmporium.formatting import readable_list
-from esmporium.query import QueryCanonical, QueryProtocol, project_specific_facet_names
+from esmporium.query import QueryCanonical, QueryProtocol
 from esmporium.requirements.catalogue import (
     AmbiguousVersions,
     Catalogue,
@@ -59,6 +59,17 @@ from esmporium.requirements.constraints import (
     reads_time_info,
 )
 from esmporium.requirements.dataset_ref import DatasetRef, VersionPin
+from esmporium.requirements.facet_checks import (
+    UnrankableFacetError,
+    check_project_facets_are_shared,
+    unanswerable_facets,
+)
+from esmporium.requirements.ranking import (
+    Ranker,
+    best_by,
+    describe_rankers,
+    facets_ranked_on,
+)
 from esmporium.requirements.relations import (
     Ancestors,
     Lineage,
@@ -296,123 +307,6 @@ class UngroupableFacetError(ValueError):
         )
 
 
-class UnrankableFacetError(ValueError):
-    """
-    Raised when nothing in a tie records a facet the requirement prefers on
-
-    Only for [Requirement.prefer][esmporium.requirements.Requirement.prefer].
-    `prefer_other_terms` is the escape hatch: a name there which nothing records
-    ranks every candidate equally, so it narrows nothing and the tie is reported as
-    [ExplanationStatusNotOk.AMBIGUOUS][(m).ExplanationStatusNotOk] instead.
-    """
-
-    def __init__(self, facets: Iterable[str], subject: str, candidates: int) -> None:
-        """
-        Initialise the error
-
-        Parameters
-        ----------
-        facets
-            The facets no remaining candidate can answer for
-
-        subject
-            What was being filled, e.g. a role path
-
-        candidates
-            How many candidates were tied
-        """
-        self.facets = tuple(sorted(facets))
-        self.subject = subject
-        self.candidates = candidates
-        super().__init__(
-            f"Cannot rank the {candidates} candidates for {subject} "
-            f"on {readable_list(self.facets)}: none of them records "
-            f"{'it' if len(self.facets) == 1 else 'them'}, so the preference cannot "
-            "break the tie. "
-            "We can search these facets but store them only in the raw search "
-            "documents, so re-searching may populate them; otherwise prefer on a "
-            "facet the datasets do record, narrow the query, or use "
-            "`Cardinality.ALL` if every candidate is wanted. "
-            "For a facet only a search document knows, use `prefer_other_terms`, "
-            "which is never checked and ranks unanswerable candidates equally "
-            "rather than raising."
-        )
-
-
-# A note for developers: a `NotImplementedError` rather than a `ValueError`, because
-# the requirement is a fair thing to want and the answer is "not yet" rather than "no".
-# Grouping CMIP5 by `product` is right, and grouping CMIP5 *and* CMIP6 by it has an
-# answer we have not decided on: every CMIP6 dataset would land in one group keyed
-# `product=None`, which is either exactly what you meant or a silent accident, and we
-# are not guessing which.
-#
-# Only project-specific facets, and only when *some* candidates answer. The three cases
-# at the one site are worth seeing together:
-#
-#     none of the candidates records it  -> UngroupableFacetError
-#     some do, some do not               -> this
-#     all of them do                     -> proceed
-#
-# The last case is the one to be careful not to break: `sub_experiment_id` is
-# project-specific and both CMIP6 and CMIP6Plus declare it, so a catalogue holding both
-# can be grouped on it throughout. "Spans more than one project" would refuse that,
-# which is why the test is what the candidates can answer rather than what projects
-# they come from.
-#
-# Canonical facets with no column (`realm`, `activity`, `resolution`) are deliberately
-# left out: partial coverage there is ordinary -- two mirrors of one project return
-# different fields, and a multi-valued facet is recorded as nothing at all -- and the
-# one-`None`-group answer is the honest one. It is only a facet which belongs to some
-# projects and not others where the `None` group means "wrong project" rather than
-# "not recorded".
-class MixedProjectFacetError(NotImplementedError):
-    """
-    Raised when a project-specific facet is used across datasets of several projects
-
-    Naming `project` in
-    [group_by][esmporium.requirements.Requirement.group_by] is the way through: each
-    group then holds one project, so the question does not arise.
-    """
-
-    def __init__(
-        self, facets: Iterable[str], field_name: str, knowing: int, total: int
-    ) -> None:
-        """
-        Initialise the error
-
-        Parameters
-        ----------
-        facets
-            The project-specific facets only some candidates can answer for
-
-        field_name
-            Field they were set on, e.g. `"group_by"`
-
-        knowing
-            How many candidates can answer for them
-
-        total
-            How many candidates there were
-        """
-        self.facets = tuple(sorted(facets))
-        self.field_name = field_name
-        self.knowing = knowing
-        self.total = total
-        super().__init__(
-            f"{field_name} names {readable_list(self.facets)}, which "
-            f"{'is' if len(self.facets) == 1 else 'are'} specific to some projects, "
-            f"but only {knowing} of the {total} datasets found "
-            f"{'records' if knowing == 1 else 'record'} "
-            f"{'it' if len(self.facets) == 1 else 'them'} -- so the datasets span "
-            "more than one project and the rest have no value for it. "
-            "We have not decided what that should mean, so this stops rather than "
-            "quietly putting every dataset of the other projects into one group. "
-            "Either restrict the requirement to one project "
-            "(`where=Query(project=...)`), or add `project` to `group_by` so that "
-            "each group holds a single project and the facet is answerable within it."
-        )
-
-
 @dataclass(frozen=True)
 class Explanation:
     """
@@ -420,7 +314,7 @@ class Explanation:
 
     Output rather than diagnostics: [SolveResult.explain][(m).SolveResult.explain]
     renders these for a person to read. Most groups in a real archive are not satisfied,
-    and `"unsatisfied"` on its own does not say whether to widen a query, set `prefer`,
+    and `"unsatisfied"` on its own does not say whether to widen a query, set `rank`,
     or accept the loss.
     """
 
@@ -1049,7 +943,7 @@ def _differing_facets(candidates: Sequence[CatalogueEntry]) -> tuple[str, ...]:
 
     What is worth printing when a role is ambiguous. Every candidate matched the same
     query and the same group, so the facets they have in common say nothing about why
-    there is more than one; the facets they differ on are exactly what `prefer` would
+    there is more than one; the facets they differ on are exactly what `rank` would
     have to name.
 
     Parameters
@@ -1064,7 +958,7 @@ def _differing_facets(candidates: Sequence[CatalogueEntry]) -> tuple[str, ...]:
     """
     # Only facets every candidate can answer for. A facet one of them does not know
     # reads as `None`, so including it would report a difference between "gn" and
-    # "nothing recorded", which is not a difference the user can act on with `prefer`.
+    # "nothing recorded", which is not a difference the user can act on with `rank`.
     shared = frozenset.intersection(
         *(candidate.known_facets() for candidate in candidates)
     ) - frozenset(DATASET_FACET_COLUMNS)
@@ -1154,9 +1048,9 @@ def _ambiguous_message(
                 f"This requirement names {named}, so nothing else was read: a facet "
                 "which tells these apart may exist and simply not have been looked "
                 "at. Name it in the requirement to have it read -- in "
-                "`group_by_other_terms` or `prefer_other_terms` for a facet only a "
-                "search document knows -- or use `cardinality=Cardinality.ALL` to "
-                f"keep them all.{unreached}"
+                "`group_by_other_terms`, or a `FacetRank(..., other_terms=True)`, for "
+                "a facet only a search document knows -- or use "
+                f"`cardinality=Cardinality.ALL` to keep them all.{unreached}"
             )
 
         # The issue tracker rather than advice, because a catalogue backed by our
@@ -1189,31 +1083,19 @@ def _ambiguous_message(
         f"{len(candidates)} candidates, differing in {readable_list(differing)}: "
         f"{listed}"
     )
-    # Both preference fields, because either could be the one that was tried and came
-    # up short, and a message which named only `prefer` would read as though
-    # `prefer_other_terms` had been ignored.
-    all_preferences = {
-        **ctx.requirement.prefer,
-        **ctx.requirement.prefer_other_terms,
-    }
-    if not all_preferences:
+    if not ctx.requirement.rank:
         example = differing[0]
 
         return (
-            f"{lead}. Nothing was given to choose between them: set `prefer` on the "
-            f"requirement (e.g. `prefer={{{example!r}: (...)}}`), narrow the query, or "
-            f"use `cardinality=Cardinality.ALL` to keep them all.{unreached}"
+            f"{lead}. Nothing was given to choose between them: set `rank` on the "
+            f"requirement (e.g. `rank=(FacetRank({example!r}, (...)),)`), narrow the "
+            f"query, or use `cardinality=Cardinality.ALL` to keep them all.{unreached}"
         )
 
-    preferences = "; ".join(
-        f"{facet} in the order {readable_list(order)}"
-        for facet, order in all_preferences.items()
-    )
-
     return (
-        f"{lead}. Preferring {preferences} did not narrow this to one, since the "
-        "candidates left over are equally preferred: add the facet they differ on to "
-        f"`prefer`, or narrow the query.{unreached}"
+        f"{lead}. Ranking by {describe_rankers(ctx.requirement.rank)} did not narrow "
+        "this to one, since the candidates left over rank equally: add a ranker for "
+        f"what they differ on, or narrow the query.{unreached}"
     )
 
 
@@ -1254,60 +1136,18 @@ def _choose(
     """
     remaining = list(candidates)
 
-    # Nothing below is reached unless there is a choice, which is the whole reason
-    # `prefer` fails later than `group_by`: a preference which was never needed is not
-    # a mistake worth stopping for. One consequence to know about: this makes an
-    # unanswerable `prefer` facet depend on the data, so the same requirement can raise
-    # against one catalogue and not another.
+    # Nothing is ranked unless there is a choice, which is the whole reason a ranker
+    # fails later than `group_by`: a ranking which was never needed is not a mistake
+    # worth stopping for. One consequence to know about: an unanswerable `FacetRank`
+    # depends on the data, so the same requirement can raise against one catalogue and
+    # not another.
     #
-    # Only the modelled field is checked. `prefer_other_terms` is unchecked by
-    # construction, and an unanswerable facet there ranks every candidate equally (all
-    # `None`, so all unlisted), which narrows nothing and leaves the tie to be reported
-    # as ambiguous.
-    if len(remaining) > 1 and ctx.requirement.prefer:
-        unrankable = _unanswerable_facets(ctx.requirement.prefer, remaining)
-        if unrankable:
-            raise UnrankableFacetError(unrankable, subject, len(remaining))
-
-        # The mixed-project case matters more here than it does for grouping, and is
-        # the reason this check is not grouping's alone. An unlisted value ranks behind
-        # every listed one, so a project-specific facet whose value is `None` for the
-        # projects which do not have it ranks every one of their datasets last --
-        # `prefer={"product": ("output2",)}` quietly becomes "prefer CMIP5 over CMIP6".
-        # Grouping at least leaves a visible `product=None` in the key; this leaves
-        # nothing at all, just a different dataset chosen.
-        #
-        # No `project not in group_by` carve-out is needed: if `project` is a group
-        # facet then every candidate in a group shares a project, so either all of them
-        # know the facet or none do and this cannot fire.
-        _check_project_facets_are_shared(ctx.requirement.prefer, remaining, "prefer")
-
-    # This way of doing preferences is tightly coupled to using a list of values.
-    # If we ever open this up to allowing more custom injections,
-    # this will need to be extracted out and re-written.
-    #
-    # The modelled preferences are applied before the escape-hatch ones, so a facet we
-    # model always out-ranks one we do not rather than the two interleaving
-    # alphabetically. Within each, the order is alphabetical, which means facet
-    # priority is not the user's to choose -- a known limit, and the thing to fix if
-    # preferences ever become pluggable (see `Requirement.prefer`).
-    for preferences in (ctx.requirement.prefer, ctx.requirement.prefer_other_terms):
-        for facet in sorted(preferences):
-            order = preferences[facet]
-            ranks = [
-                order.index(value)
-                if (value := candidate.facet(facet)) in order
-                # Unlisted values rank behind every listed one, rather than being
-                # dropped: `prefer` says which is better, not which is allowed.
-                else len(order)
-                for candidate in remaining
-            ]
-            best = min(ranks)
-            remaining = [
-                candidate
-                for candidate, rank in zip(remaining, ranks, strict=True)
-                if rank == best
-            ]
+    # A ranker never refuses: each narrows to its best, in the order the requirement
+    # wrote them, and whatever is still tied goes to the cardinality below.
+    try:
+        remaining = best_by(ctx.requirement.rank, remaining)
+    except UnrankableFacetError as error:
+        raise UnrankableFacetError(error.facets, subject, error.candidates) from None
 
     if cardinality is Cardinality.ONE and len(remaining) > 1:
         return NodeResultNotOk(
@@ -2118,7 +1958,7 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
             Explanation(
                 path,
                 ExplanationStatusNotOk.AMBIGUOUS,
-                _ambiguous_versions_message(unsettled),
+                _ambiguous_versions_message(unsettled, ctx.requirement.version_rank),
             ),
         )
 
@@ -2640,12 +2480,12 @@ def facets_read(
     Examples
     --------
     >>> from esmporium.query import Query
-    >>> from esmporium.requirements import leaf, requirement
+    >>> from esmporium.requirements import FacetRank, leaf, requirement
     >>> req = requirement(
     ...     name="one",
     ...     tree=leaf(Query(variable="tas"), "tas"),
     ...     group_by=("model",),
-    ...     prefer={"grid_label": ("gn",)},
+    ...     rank=(FacetRank("grid_label", ("gn",)),),
     ... )
     >>> sorted(facets_read(req))
     ['grid_label', 'model', 'variable']
@@ -2692,8 +2532,7 @@ def facets_read(
     """
     named = {
         *group_facets(requirement),
-        *requirement.prefer,
-        *requirement.prefer_other_terms,
+        *facets_ranked_on(requirement.rank),
     }
     # The leaves' own facets as well, although a lookup matches on those whatever it is
     # told. Naming them costs nothing and means this is simply "every facet this
@@ -2730,7 +2569,7 @@ LookupKey = tuple[
 What decides a lookup's answer: the modelled facets asked, the literal ones, and
 `allow_retracted`
 
-The version pins and `one_version_only` decide it too, and are left out because they
+The version pins and `version_rank` decide it too, and are left out because they
 are the same for every lookup of one solve.
 
 The two groups of facets are kept apart rather than flattened because a facet we model
@@ -2883,7 +2722,7 @@ def _candidates_by_lookup(
                 query,
                 allow_retracted=requirement.allow_retracted,
                 version_pins=version_pins,
-                one_version_only=requirement.one_version_only,
+                version_rank=requirement.version_rank,
                 needs_facets=needs,
                 needs_time_info=needs_time_info,
             )
@@ -2891,76 +2730,11 @@ def _candidates_by_lookup(
     return answers
 
 
-def _unanswerable_facets(
-    facets: Iterable[str], candidates: Sequence[CatalogueEntry]
-) -> list[str]:
-    """
-    Get the modelled facets not one of the candidates can answer for
-
-    Parameters
-    ----------
-    facets
-        The facets to check, i.e. the modelled ones a requirement named
-
-    candidates
-        The datasets in hand, at least one
-
-    Returns
-    -------
-    :
-        Those of `facets` which no candidate knows, in the order given
-    """
-    answerable: set[str] = set()
-    for entry in candidates:
-        answerable |= entry.modelled_facets()
-
-    return [facet for facet in facets if facet not in answerable]
-
-
-def _check_project_facets_are_shared(
-    facets: Iterable[str], candidates: Sequence[CatalogueEntry], field_name: str
-) -> None:
-    """
-    Check that any project-specific facet is answerable by every candidate
-
-    Returns nothing: this is here to raise. Called after
-    [_unanswerable_facets][(m)._unanswerable_facets], so a facet no candidate knows has
-    already been reported as the clearer problem and what is left is the genuinely
-    mixed case.
-
-    Parameters
-    ----------
-    facets
-        The facets to check, i.e. the modelled ones a requirement named
-
-    candidates
-        The datasets in hand, at least one
-
-    field_name
-        Field the facets were set on, for the message, e.g. `"group_by"`
-
-    Raises
-    ------
-    MixedProjectFacetError
-        A project-specific facet is answerable by some candidates and not others
-    """
-    # Nothing to do for the overwhelmingly common case, and no pass over the candidates
-    # for it either: most requirements group and rank on canonical facets only.
-    named = [facet for facet in facets if facet in project_specific_facet_names()]
-    if not named:
-        return
-
-    for facet in named:
-        knowing = sum(1 for entry in candidates if facet in entry.modelled_facets())
-        if knowing != len(candidates):
-            raise MixedProjectFacetError([facet], field_name, knowing, len(candidates))
-
-
 # A note for developers: grouping never looks at `entry.project`,
 # and neither does [_in_group][(m)._in_group].
 # Mixing projects is instead caught by what the candidates can answer:
 # `group_by=("product",)` over CMIP5 and CMIP6 raises
-# [MixedProjectFacetError][(m).MixedProjectFacetError],
+# [MixedProjectFacetError][esmporium.requirements.MixedProjectFacetError],
 # because only the CMIP5 candidates record `product`
 # (see the note above that class for why the test is
 # what the candidates answer rather than which projects they come from).
@@ -3003,9 +2777,8 @@ def _group_values(
 
     # One leaf's candidates at a time, duplicates included: a dataset which matches two
     # leaves is counted once per leaf. That is what the counts in
-    # [UngroupableFacetError][(m).UngroupableFacetError] and
-    # [_check_project_facets_are_shared][(m)._check_project_facets_are_shared] are
-    # counts of, so collapsing them here would change what those say.
+    # [UngroupableFacetError][(m).UngroupableFacetError] and `MixedProjectFacetError`
+    # are counts of, so collapsing them here would change what those say.
     candidates: list[CatalogueEntry] = []
     for _, leaf in walk_leaves(requirement.tree):
         answer = found[_lookup_key(leaf, requirement)]
@@ -3017,7 +2790,7 @@ def _group_values(
     if not candidates:
         return []
 
-    unanswerable = _unanswerable_facets(requirement.group_by, candidates)
+    unanswerable = unanswerable_facets(requirement.group_by, candidates)
     if unanswerable:
         raise UngroupableFacetError(unanswerable, len(candidates))
 
@@ -3026,7 +2799,7 @@ def _group_values(
     # the `None` group for the others is the group for those projects, which is
     # legible rather than accidental.
     if "project" not in requirement.group_by:
-        _check_project_facets_are_shared(requirement.group_by, candidates, "group_by")
+        check_project_facets_are_shared(requirement.group_by, candidates, "group_by")
 
     values = {tuple(entry.facet(facet) for facet in facets) for entry in candidates}
 
@@ -3174,7 +2947,9 @@ def _pin_notes(
     return tuple(dict.fromkeys(notes))
 
 
-def _ambiguous_versions_message(unsettled: Sequence[AmbiguousVersions]) -> str:
+def _ambiguous_versions_message(
+    unsettled: Sequence[AmbiguousVersions], version_rank: Sequence[Ranker]
+) -> str:
     """
     Say which datasets have several versions left, and nothing to choose between them
 
@@ -3182,6 +2957,9 @@ def _ambiguous_versions_message(unsettled: Sequence[AmbiguousVersions]) -> str:
     ----------
     unsettled
         The datasets
+
+    version_rank
+        The version rankers which left them tied
 
     Returns
     -------
@@ -3191,9 +2969,9 @@ def _ambiguous_versions_message(unsettled: Sequence[AmbiguousVersions]) -> str:
     return "; ".join(
         f"dataset #{each.dataset_id} has "
         + readable_list([entry.version for entry in each.versions])
-        + " left, and the requirement asks for one version only "
-        "(`one_version_only`), so nothing chooses between them. Pin one with "
-        "`version_pins`"
+        + " left, and the requirement's `version_rank` does not choose between them "
+        "(it ranks by " + describe_rankers(version_rank) + "). Pin one with "
+        "`version_pins`, or rank versions differently"
         for each in unsettled
     )
 
@@ -3258,14 +3036,15 @@ def solve(
         `group_by` names a facet no dataset can answer for, so no group can be formed.
 
     MixedProjectFacetError
-        A project-specific facet in `group_by` or `prefer` is answerable by only some
+        A project-specific facet in `group_by` or `rank` is answerable by only some
         of the datasets found, i.e. they span more than one project.
 
         A `NotImplementedError`: see
-        [MixedProjectFacetError][(m).MixedProjectFacetError] for the way through.
+        [MixedProjectFacetError][esmporium.requirements.MixedProjectFacetError] for
+        the way through.
 
     UnrankableFacetError
-        `prefer` names a facet no tied candidate can answer for.
+        A `FacetRank` in `rank` names a facet no tied candidate can answer for.
 
     DatasetRefNotFoundError
         A version pin names no dataset, or several. Raised before anything is looked

@@ -105,7 +105,11 @@ from esmporium.headers import (
     HEADER_READ_BUDGET,
     TIME_BOUNDS_READ_BUDGET,
 )
-from esmporium.requirements import EnrichmentInput, MissingTimeFact
+from esmporium.requirements import (
+    DEFAULT_VERSION_RANK,
+    EnrichmentInput,
+    MissingTimeFact,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
@@ -119,6 +123,7 @@ if TYPE_CHECKING:
     from esmporium.fixes import ParentFixes
     from esmporium.headers import HeaderReadCallObserver, ReadBudget
     from esmporium.query import QueryProtocol
+    from esmporium.requirements import Ranker
 
 logger = logging.getLogger(__name__)
 
@@ -603,7 +608,7 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
     *,
     allow_retracted: bool = False,
     version_pins: Mapping[int, str] | None = None,
-    one_version_only: bool = False,
+    version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
     sources: Collection[InformationSource] | None = None,
     prefer_local: bool = True,
     client: httpx.Client | None = None,
@@ -646,10 +651,11 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
         Dataset ID -> the only version of it which counts. Passed to
         [find_datasets][esmporium.db.find_datasets].
 
-    one_version_only
-        Whether a dataset with several versions left is skipped rather than taken at
-        its newest. Skipped datasets, and pins which could not be honoured, are
-        logged as warnings by [report_unsettled][esmporium.db.report_unsettled].
+    version_rank
+        How to choose between the versions of one dataset. A dataset whose
+        versions are still tied after every ranker is skipped. Skipped datasets, and
+        pins which could not be honoured, are logged as warnings by
+        [report_unsettled][esmporium.db.report_unsettled].
 
     sources
         See [enrich_by_id][(m).enrich_by_id].
@@ -698,7 +704,7 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
             query,
             allow_retracted=allow_retracted,
             version_pins=version_pins,
-            one_version_only=one_version_only,
+            version_rank=version_rank,
         ),
         logger,
     )

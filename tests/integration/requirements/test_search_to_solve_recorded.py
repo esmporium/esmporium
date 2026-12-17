@@ -24,6 +24,7 @@ from esmporium.db.migrate import upgrade_to_head
 from esmporium.query import Query
 from esmporium.requirements import (
     Cardinality,
+    FacetRank,
     all_of,
     leaf,
     requirement,
@@ -166,7 +167,7 @@ def test_a_requirement_is_searched_saved_and_solved(migrated, selector, served):
     are otherwise indistinguishable -- so this also pins that the tie-break survives
     the round trip through the database.
     """
-    req = a_requirement(prefer={"processing_id": (TMIN,)})
+    req = a_requirement(rank=(FacetRank("processing_id", (TMIN,)),))
 
     outcomes = run_search(req, migrated, selector, served())
 
@@ -230,7 +231,7 @@ def test_a_leaf_nothing_was_published_for_is_unsatisfied(migrated, selector, ser
             leaf(Query(variable="tas", reporting_interval="mon"), "tas"),
             leaf(Query(variable="rlut", reporting_interval="mon"), "radiation"),
         ),
-        prefer={"processing_id": (TMIN,)},
+        rank=(FacetRank("processing_id", (TMIN,)),),
     )
 
     run_search(req, migrated, selector, served())
@@ -288,7 +289,7 @@ def test_a_retracted_dataset_drops_its_group_from_the_solve(migrated, selector, 
     to watch for day to day is therefore the set of satisfied groups, not a group's
     status.
     """
-    req = a_requirement(prefer={"processing_id": (TMIN,)})
+    req = a_requirement(rank=(FacetRank("processing_id", (TMIN,)),))
     catalogue = DatabaseCatalogue(migrated)
 
     run_search(req, migrated, selector, served())
@@ -314,7 +315,9 @@ def test_a_retracted_dataset_drops_its_group_from_the_solve(migrated, selector, 
     # requirement -- the same catalogue answers both.
     assert len(saved_datasets(migrated)) == 2
     on_record = solve(
-        a_requirement(prefer={"processing_id": (TMIN,)}, allow_retracted=True),
+        a_requirement(
+            rank=(FacetRank("processing_id", (TMIN,)),), allow_retracted=True
+        ),
         catalogue,
     )
     assert set(on_record.satisfied) == set(today.satisfied)

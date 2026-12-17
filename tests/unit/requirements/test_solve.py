@@ -14,6 +14,7 @@ from esmporium.requirements import (
     Covers,
     ExplanationStatusNotOk,
     ExplanationStatusOk,
+    FacetRank,
     InMemoryCatalogue,
     LineageStartsAtTargetError,
     MixedProjectFacetError,
@@ -332,10 +333,10 @@ def test_every_group_lands_in_exactly_one_bucket(dataset):
     ]
 
 
-# ------------------------------------------------------------- ambiguity and prefer
+# --------------------------------------------------------------- ambiguity and rank
 
 
-def test_ambiguous_grids_and_prefer(dataset):
+def test_ambiguous_grids_and_rank(dataset):
     # The same data published on two grids. Nothing in the requirement says which
     # to take, so the solver refuses to guess and says what would settle it.
     catalogue = InMemoryCatalogue(
@@ -343,7 +344,9 @@ def test_ambiguous_grids_and_prefer(dataset):
     )
 
     ambiguous = solve(tas_requirement(), catalogue)
-    preferred = solve(tas_requirement(prefer={"grid_label": ("gn", "gr")}), catalogue)
+    preferred = solve(
+        tas_requirement(rank=(FacetRank("grid_label", ("gn", "gr")),)), catalogue
+    )
 
     assert list(ambiguous.ambiguous) == [ONLY_GROUP]
 
@@ -364,9 +367,9 @@ def test_ambiguous_grids_and_prefer(dataset):
         f"({first.id_project_specific!r}, v{first.version}) with grid_label='gn', "
         f"#{second.id} "
         f"({second.id_project_specific!r}, v{second.version}) with grid_label='gr'. "
-        "Nothing was given to choose between them: set `prefer` on the "
-        "requirement (e.g. `prefer={'grid_label': (...)}`), narrow the query, or "
-        "use `cardinality=Cardinality.ALL` to keep them all."
+        "Nothing was given to choose between them: set `rank` on the "
+        "requirement (e.g. `rank=(FacetRank('grid_label', (...)),)`), narrow the "
+        "query, or use `cardinality=Cardinality.ALL` to keep them all."
     )
 
     assert preferred.satisfied[ONLY_GROUP].one("tas").grid_label == "gn"
@@ -409,10 +412,10 @@ def test_an_ambiguity_with_no_constraints_says_nothing_about_them(dataset):
     assert "not evaluated" not in explanation.message
 
 
-def test_ambiguous_despite_prefer_says_what_was_preferred(dataset):
+def test_ambiguous_despite_rank_says_what_was_ranked(dataset):
     # Both candidates are on the preferred grid, so `prefer` ranked them equally
     # and the tie survives. The message has to say that, rather than repeat the
-    # advice to set a `prefer` which is already set.
+    # advice to set a `rank` which is already set.
     catalogue = InMemoryCatalogue(
         entries=(
             dataset(1, institution="InstA"),
@@ -420,7 +423,9 @@ def test_ambiguous_despite_prefer_says_what_was_preferred(dataset):
         )
     )
 
-    result = solve(tas_requirement(prefer={"grid_label": ("gn", "gr")}), catalogue)
+    result = solve(
+        tas_requirement(rank=(FacetRank("grid_label", ("gn", "gr")),)), catalogue
+    )
 
     assert list(result.ambiguous) == [ONLY_GROUP]
 
@@ -435,14 +440,14 @@ def test_ambiguous_despite_prefer_says_what_was_preferred(dataset):
         f"#{second.id} "
         f"({second.id_project_specific!r}, v{second.version}) "
         "with institution='InstB'. "
-        "Preferring grid_label in the order 'gn' and 'gr' did not narrow this to "
-        "one, since the candidates left over are equally preferred: add the facet "
-        "they differ on to `prefer`, or narrow the query."
+        "Ranking by grid_label: 'gn', then 'gr' did not narrow this to one, since "
+        "the candidates left over rank equally: add a ranker for what they differ "
+        "on, or narrow the query."
     )
 
 
 def test_candidates_which_agree_on_every_facet(dataset, reads_everything):
-    # Two rows our dataset model cannot tell apart on any facet. No `prefer` and no
+    # Two rows our dataset model cannot tell apart on any facet. No `rank` and no
     # query could choose between them, so the message says so instead of advising
     # something which cannot be done. Built by hand here: ingestion refuses this
     # pair, so a database-backed catalogue cannot produce it.
@@ -477,22 +482,26 @@ def test_candidates_which_agree_on_every_facet(dataset, reads_everything):
     )
 
 
-def test_a_value_not_in_prefer_ranks_behind_one_that_is(dataset):
-    # `prefer` says which is better, not which is allowed, so an unlisted value is
+def test_a_value_not_in_a_facet_rank_ranks_behind_one_that_is(dataset):
+    # A ranker says which is better, not which is allowed, so an unlisted value is
     # ranked last rather than dropped -- and it still wins when nothing beats it.
     catalogue = InMemoryCatalogue(
         entries=(dataset(1, grid_label="gn"), dataset(2, grid_label="gr"))
     )
 
-    listed_second = solve(tas_requirement(prefer={"grid_label": ("gr",)}), catalogue)
-    nothing_listed = solve(tas_requirement(prefer={"grid_label": ("gm",)}), catalogue)
+    listed_second = solve(
+        tas_requirement(rank=(FacetRank("grid_label", ("gr",)),)), catalogue
+    )
+    nothing_listed = solve(
+        tas_requirement(rank=(FacetRank("grid_label", ("gm",)),)), catalogue
+    )
 
     assert listed_second.satisfied[ONLY_GROUP].one("tas").grid_label == "gr"
     # Neither value is listed, so neither is preferred and the tie is untouched.
     assert list(nothing_listed.ambiguous) == [ONLY_GROUP]
 
 
-def test_prefer_applies_every_facet_it_names(dataset):
+def test_rank_applies_every_ranker_it_holds(dataset):
     # Two facets, each doing part of the work: the grid rules one candidate out and
     # the table rules out another, which is only true if both are applied.
     catalogue = InMemoryCatalogue(
@@ -505,7 +514,10 @@ def test_prefer_applies_every_facet_it_names(dataset):
 
     result = solve(
         tas_requirement(
-            prefer={"grid_label": ("gn", "gr"), "processing_id": ("Amon", "AERmon")}
+            rank=(
+                FacetRank("grid_label", ("gn", "gr")),
+                FacetRank("processing_id", ("Amon", "AERmon")),
+            )
         ),
         catalogue,
     )
@@ -519,7 +531,7 @@ def test_differing_facets_only_names_what_every_candidate_knows(
     # `realm` is in one candidate's `project_facets` and not the other's, so the two
     # would read as differing on it when really one of them just does not record it.
     # Only the facets every candidate knows are compared, so that the message names
-    # something `prefer` could actually act on.
+    # something `rank` could actually act on.
     #
     # Against a catalogue which reads everything, because this is about which of the
     # facets in hand get named, and `tas_requirement` names neither of these two -- a
@@ -541,7 +553,7 @@ def test_differing_facets_only_names_what_every_candidate_knows(
 
 
 def test_cardinality_all_keeps_every_candidate(dataset):
-    # The same tie as `test_ambiguous_grids_and_prefer`, with the requirement
+    # The same tie as `test_ambiguous_grids_and_rank`, with the requirement
     # saying it is not a tie: the analysis wants the spread across candidates.
     catalogue = InMemoryCatalogue(
         entries=(dataset(1, grid_label="gn"), dataset(2, grid_label="gr"))
@@ -733,12 +745,15 @@ def test_explain_covers_every_group(dataset):
 # -------------------------------------------------------------------------- errors
 
 
-@pytest.mark.parametrize("field_name", ["group_by", "prefer"])
+@pytest.mark.parametrize("field_name", ["group_by", "rank"])
 def test_a_facet_we_do_not_model_is_refused_when_the_requirement_is_built(field_name):
     # A typo needs no catalogue to spot, so it is refused where it was written rather
     # than carried into somebody else's solve. A fragment plus the attributes, not the
     # whole message: `test_tree.py` owns the wording.
-    named = {"group_by": ("model", "prodcut"), "prefer": {"prodcut": ("output1",)}}
+    named = {
+        "group_by": ("model", "prodcut"),
+        "rank": (FacetRank("prodcut", ("output1",)),),
+    }
 
     with pytest.raises(UnmodelledFacetError, match="prodcut") as excinfo:
         tas_requirement(**{field_name: named[field_name]})
@@ -762,11 +777,11 @@ def test_a_modelled_facet_nothing_records_cannot_be_grouped_on(dataset):
 
 
 def test_a_modelled_facet_nothing_records_cannot_break_a_tie(dataset):
-    # `prefer` is only read when there is a tie, so this is raised lazily: two
+    # `rank` is only read when there is a tie, so this is raised lazily: two
     # candidates and nothing able to answer for the facet meant to separate them.
     with pytest.raises(UnrankableFacetError, match="activity") as excinfo:
         solve(
-            tas_requirement(prefer={"activity": ("CMIP",)}),
+            tas_requirement(rank=(FacetRank("activity", ("CMIP",)),)),
             InMemoryCatalogue(
                 entries=(dataset(1, grid_label="gn"), dataset(2, grid_label="gr"))
             ),
@@ -861,12 +876,12 @@ def test_a_project_specific_facet_every_candidate_knows_is_allowed(dataset):
     assert list(result.ambiguous) == [(("sub_experiment_id", "none"),)]
 
 
-def test_a_project_specific_prefer_facet_across_projects_stops(dataset):
-    # Worse here than for grouping, which is why `prefer` gets the same check. An
-    # unlisted value ranks behind every listed one, so a `product` preference would
-    # rank every CMIP6 dataset last purely for not having `product` -- quietly turning
-    # `prefer={"product": ...}` into "prefer CMIP5", with nothing in the result to show
-    # it. Lazy like the rest of `prefer`: only reached because there is a tie.
+def test_a_project_specific_rank_facet_across_projects_stops(dataset):
+    # Worse here than for grouping, which is why `FacetRank` gets the same check. An
+    # unlisted value ranks behind every listed one, so a `product` ranking would rank
+    # every CMIP6 dataset last purely for not having `product` -- quietly turning it
+    # into "prefer CMIP5", with nothing in the result to show it. Lazy like the rest
+    # of ranking: only reached because there is a tie.
     tie = InMemoryCatalogue(
         entries=(
             dataset(1, project="CMIP6"),
@@ -875,9 +890,9 @@ def test_a_project_specific_prefer_facet_across_projects_stops(dataset):
     )
 
     with pytest.raises(MixedProjectFacetError, match="product") as excinfo:
-        solve(tas_requirement(prefer={"product": ("output2",)}), tie)
+        solve(tas_requirement(rank=(FacetRank("product", ("output2",)),)), tie)
 
-    assert excinfo.value.field_name == "prefer"
+    assert excinfo.value.field_name == "rank"
 
 
 def test_partial_coverage_of_a_canonical_facet_is_still_allowed(dataset):
@@ -921,7 +936,7 @@ def test_an_unmodelled_group_facet_nothing_records_is_one_group(dataset):
 def test_project_specific_facets_come_from_the_catalogue(dataset):
     # CMIP5's `product` has no column, so the catalogue answers for it out of each
     # entry's `project_facets`. That is what lets a requirement match, group and
-    # prefer on it, which is the whole contract between the solver and a catalogue.
+    # rank on it, which is the whole contract between the solver and a catalogue.
     cmip5 = requirement(
         name="cmip5",
         tree=leaf(QueryCMIP5(variable="tas", product="output1"), "tas"),
@@ -1080,11 +1095,13 @@ def test_the_same_facet_in_other_terms_is_a_different_question(dataset):
             {"cordex-cmip6:driving_source_id"},
             id="group_by_other_terms",
         ),
-        pytest.param({"prefer": {"grid_label": ("gn",)}}, {"grid_label"}, id="prefer"),
         pytest.param(
-            {"prefer_other_terms": {"mip_era": ("CMIP6",)}},
+            {"rank": (FacetRank("grid_label", ("gn",)),)}, {"grid_label"}, id="rank"
+        ),
+        pytest.param(
+            {"rank": (FacetRank("mip_era", ("CMIP6",), other_terms=True),)},
             {"mip_era"},
-            id="prefer_other_terms",
+            id="rank_other_terms",
         ),
         pytest.param(
             {"allow_retracted": True}, set(), id="allow-retracted-names-no-facet"
@@ -1129,7 +1146,7 @@ def test_a_solve_gives_the_same_answer_with_the_documents_read(
             dataset(2, grid_label="gr", project_facets={"realm": "ocean"}),
         )
     )
-    req = tas_requirement(prefer={"grid_label": ("gn", "gr")})
+    req = tas_requirement(rank=(FacetRank("grid_label", ("gn", "gr")),))
 
     narrowed = solve(req, catalogue)
     everything = solve(req, reads_everything(catalogue))

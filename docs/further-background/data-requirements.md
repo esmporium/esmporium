@@ -97,7 +97,7 @@ some of the logic, such as `all_of` and `any_of` take any number of children, an
   otherwise it is absent. They take *nodes* as arguments, whereas a leaf takes a
   *query*.
 - **`scope(name, child, constraints=)`** — an internal node that prefixes roles, so the same role can appear twice (`abrupt4x.tas` and `abrupt2x.tas`), and holds checks which compare leaves.
-- **`requirement(tree=, name=, group_by=, where=, prefer=, cardinality=, constraints=)`** — the root.
+- **`requirement(tree=, name=, group_by=, where=, rank=, version_rank=, cardinality=, constraints=)`** — the root.
   `tree`, `name` and `group_by` are required: a grouping decides what one group is, so it is
   stated rather than defaulted. Write `group_by=("model", "variant_label")` when that is what you want.
 
@@ -181,12 +181,13 @@ leaves; if it repeats *over* them, they are one leaf and a `group_by` entry.
 several values and the search finds more than one of them in a group, something has to
 choose. Two settings on the `Requirement` do it, in this order:
 
-1. **`prefer`** decides. It is a mapping of facet to values in order of preference,
-   `prefer={"variable": ("sfcWind", "uas")}`, and the earliest value listed wins. It is
-   not special to `variable` — `prefer={"grid_label": ("gn", "gr")}` breaks the same
-   kind of tie on any facet, project-specific ones included.
-2. **`cardinality`** says what happens if a tie *survives* `prefer` — because no
-   `prefer` entry covers the facet they differ on, or because they are equal on it.
+1. **`rank`** decides. It is a tuple of rankers, applied in order, each narrowing to
+   its best: `rank=(FacetRank("variable", ("sfcWind", "uas")),)`, and the earliest value
+   listed wins. It is not special to `variable` — `FacetRank("grid_label", ("gn",
+   "gr"))` breaks the same kind of tie on any facet, project-specific ones included,
+   and a ranker can be your own class.
+2. **`cardinality`** says what happens if a tie *survives* `rank` — because no ranker
+   covers what they differ on, or because they are equal on it.
    `Cardinality.ONE` (the default) makes the group **ambiguous**;
    `Cardinality.ALL` keeps every remaining candidate.
 
@@ -194,13 +195,13 @@ choose. Two settings on the `Requirement` do it, in this order:
    group: CanESM5 / r1i1p1f1 / ssp126
    leaf query: variable = ("sfcWind", "uas", "vas")   ← any of these will do
 
-   found in this group        prefer = {"variable": ("uas", "sfcWind")}
+   found in this group        rank = (FacetRank("variable", ("uas", "sfcWind")),)
    ──────────────────         ────────────────────────────────────────
      sfcWind  ─┐
-     uas      ─┼──► prefer ──►  uas is listed first
+     uas      ─┼──►  rank  ──►  uas is listed first
      vas      ─┘                → uas, and the group is SATISFIED
 
-                              no prefer entry for variable
+                              no ranker for variable
                               ────────────────────────────
      sfcWind  ─┐                Cardinality.ONE  → AMBIGUOUS
      uas      ─┼──►  tie   ──►                         (nothing is picked)
@@ -209,17 +210,17 @@ choose. Two settings on the `Requirement` do it, in this order:
 
 The important half of that is the second one: **ambiguity is an outcome, not a pick.**
 A group is never satisfied by guessing, and an ambiguous group is reported rather than
-quietly dropped, so the fix is yours to make — add a `prefer` entry, narrow the leaf's
+quietly dropped, so the fix is yours to make — add a ranker, narrow the leaf's
 query, or move the facet into `group_by` so the values stop competing.
 
 Which is the case that does not arise: with `variable` in `group_by`, as in pattern
 scaling above, several variables never tie, because each one is a group of its own.
 
-Still to decide, and it needs the solver to be real before it is worth settling: what
-happens when two `prefer` entries disagree, one facet favouring one candidate and
-another facet favouring the other. `prefer` is written as a mapping, whose order is
-deliberately not part of the requirement's hash, so it does not currently say which
-facet outranks which.
+When two rankers disagree, one facet favouring one candidate and another facet
+favouring the other, the one written first wins: `rank` is a tuple, and its order is
+part of the requirement and of its hash. Which *version* of each dataset is a separate,
+earlier choice, made per dataset by `version_rank` (default: newest first), so ranking
+datasets never sees two versions of one.
 
 #### One requirement, drawn in full
 
@@ -314,7 +315,7 @@ Shipped checks:
 `solve(requirement, catalogue)` is greedy, with no backtracking. This choice means that we need to give clear error messages, to help users be able to spot places where there might be solutions that they could try. The setup below should also keep the door open to doing non-greedy solving too, but we are not implementing that now as we think that the cost of non-greedy search is not worth the benefit (which we expect to be very small). We will re-evaluate that once we start working with real data.
 
 - **Groups** are the union of `group_by` values over every leaf's candidates.
-- **Leaves** apply `prefer`, then work out their lineage, auxiliary data and own checks. If several candidates remain, the group is `ambiguous`.
+- **Leaves** apply `rank`, then work out their lineage, auxiliary data and own checks. If several candidates remain, the group is `ambiguous`.
 - **Ambiguous results are never skipped**: `any_of` stops at them, and `optional` passes them on.
 - **Output:** satisfied, unsatisfied and ambiguous groups, each with an explanation tree (`SolveResult.explain()`). Per node, `NodeResultOk` and `NodeResultNotOk` carry the roles, lineages, choices and notes that are merged upwards.
 
@@ -486,7 +487,7 @@ another query style does not. In general, `other_terms` should be used only if a
 Answering a query which names CMIP5's `product` is `Catalogue.find`'s business, and
 nothing here needs to know how it is done. The requirement's side of it is only to
 keep the facet where it was written, which `query_specific_facets` above is for. The one thing the solver needs is that
-grouping, `prefer` and auxiliary matching compare *entries*, so a catalogue must put
+grouping, `rank` and auxiliary matching compare *entries*, so a catalogue must put
 any facet it wants used that way into each entry's `extra`. Requirements therefore
 accept any facet name, and a facet no entry knows fails when solving, naming the
 facet and the dataset.

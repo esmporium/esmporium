@@ -1043,15 +1043,13 @@ def test_downloading_in_parallel_records_every_file(stored_on_disk, tmp_path):
 
 
 def test_by_query_helpers_skip_and_report_ambiguous(engine, stored, tmp_path, caplog):
-    """With `one_version_only`, a dataset with two versions is skipped and logged"""
+    """With `version_rank=()`, a dataset with two versions is skipped and logged"""
     with Session(engine) as session:
         add_newer_version(session)
         session.commit()
 
         with caplog.at_level("WARNING"):
-            plan = plan_downloads_by_query(
-                session, QUERY, tmp_path, one_version_only=True
-            )
+            plan = plan_downloads_by_query(session, QUERY, tmp_path, version_rank=())
 
     assert plan == ()
     assert any("several versions left" in each.message for each in caplog.records)

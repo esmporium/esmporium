@@ -44,11 +44,15 @@ from esmporium.downloads import (
     esmporium_layout,
     local_path,
 )
+from esmporium.requirements import DEFAULT_VERSION_RANK
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sqlalchemy import Engine
 
     from esmporium.query import QueryProtocol
+    from esmporium.requirements import Ranker
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +244,7 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
     *,
     allow_retracted: bool = False,
     version_pins: Mapping[int, str] | None = None,
-    one_version_only: bool = False,
+    version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
     layout: PathBuilder = esmporium_layout,
     skip_done: bool = True,
 ) -> tuple[DownloadPlanItem, ...]:
@@ -275,10 +279,11 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
         Dataset ID -> the only version of it which counts. Passed to
         [find_datasets][esmporium.db.find_datasets].
 
-    one_version_only
-        Whether a dataset with several versions left is skipped rather than taken at
-        its newest. Skipped datasets, and pins which could not be honoured, are
-        logged as warnings by [report_unsettled][esmporium.db.report_unsettled].
+    version_rank
+        How to choose between the versions of one dataset. A dataset whose
+        versions are still tied after every ranker is skipped. Skipped datasets, and
+        pins which could not be honoured, are logged as warnings by
+        [report_unsettled][esmporium.db.report_unsettled].
 
     layout
         Where under `root` each file goes. See
@@ -300,7 +305,7 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
             query,
             allow_retracted=allow_retracted,
             version_pins=version_pins,
-            one_version_only=one_version_only,
+            version_rank=version_rank,
         ),
         logger,
     )
@@ -705,7 +710,7 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
     *,
     allow_retracted: bool = False,
     version_pins: Mapping[int, str] | None = None,
-    one_version_only: bool = False,
+    version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
     selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
     layout: PathBuilder = esmporium_layout,
     client: httpx.Client | None = None,
@@ -741,8 +746,8 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
         Dataset ID -> the only version of it which counts. See
         [plan_downloads_by_query][(m).plan_downloads_by_query].
 
-    one_version_only
-        Whether a dataset with several versions left is skipped. See
+    version_rank
+        How to choose between the versions of one dataset. See
         [plan_downloads_by_query][(m).plan_downloads_by_query].
 
     selector
@@ -785,7 +790,7 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
             root,
             allow_retracted=allow_retracted,
             version_pins=version_pins,
-            one_version_only=one_version_only,
+            version_rank=version_rank,
             layout=layout,
         )
 

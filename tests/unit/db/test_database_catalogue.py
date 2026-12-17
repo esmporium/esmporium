@@ -52,6 +52,7 @@ from esmporium.requirements import (
     DatasetRef,
     DatasetRefMismatchError,
     DatasetRefNotFoundError,
+    FacetRank,
     InMemoryCatalogue,
     ParentLookup,
     ParentStatus,
@@ -978,7 +979,7 @@ def test_solving_against_the_database_matches_the_in_memory_catalogue(engine, st
         ),
         group_by=("model",),
         where=Query(project="CMIP6", realm="atmos"),
-        prefer={"grid_label": ("gn",)},
+        rank=(FacetRank("grid_label", ("gn",)),),
     )
 
     from_db = solve(req, DatabaseCatalogue(engine))
@@ -1575,11 +1576,11 @@ def test_a_pin_on_a_version_never_held_is_reported(engine, store):
     assert pin.reason == "is not a version we hold"
 
 
-def test_one_version_only_lists_ambiguous_from_find_datasets(engine, store):
+def test_empty_version_rank_lists_ambiguous_from_find_datasets(engine, store):
     dataset_id = store("pic", variable="tas", versions=THREE_VERSIONS)
     store("single", variable="tas", versions=live())
 
-    found = DatabaseCatalogue(engine).find(Query(variable="tas"), one_version_only=True)
+    found = DatabaseCatalogue(engine).find(Query(variable="tas"), version_rank=())
 
     assert [entry.id_project_specific for entry in found] == ["single_ps"]
     (each,) = found.ambiguous

@@ -11,7 +11,7 @@ Ten scenes, each a use case the solver is built for:
 2. one leaf, several variables, `variable` in `group_by` -- one group per variable
 3. a model missing one dataset: unsatisfied, and the explanation names what is missing
 4. two datasets fit one role and nothing chooses between them: ambiguous...
-5. ...and the same requirement with `prefer` set, which settles it...
+5. ...and the same requirement with `rank` set, which settles it...
 6. ...or with `cardinality=Cardinality.ALL`, which keeps every candidate instead
 7. `optional` and `scope`: abrupt-4xCO2 is required, abrupt-2xCO2 and abrupt-0p5xCO2
    are used where a model has them and left out where it does not, each experiment's
@@ -54,6 +54,7 @@ from esmporium.query import Query, QueryCMIP6
 from esmporium.requirements import (
     Cardinality,
     CatalogueEntry,
+    FacetRank,
     InMemoryCatalogue,
     Node,
     SameTimeRange,
@@ -134,7 +135,7 @@ def show(title: str, result: SolveResult) -> None:
     print()
     # The explanation is the point of the solver, not a debugging aid: a greedy
     # solver which does not backtrack has to say *why*, so a user can tell whether
-    # to widen a query, set `prefer`, or accept the loss.
+    # to widen a query, set `rank`, or accept the loss.
     print(result.explain())
     print()
 
@@ -220,7 +221,7 @@ PREFERS_NATIVE_GRID = requirement(
     group_by=("model", "variant_label"),
     where=Query(reporting_interval="mon"),
     # Order within a facet matters: the first value present wins.
-    prefer={"grid_label": ("gn", "gr")},
+    rank=(FacetRank("grid_label", ("gn", "gr")),),
 )
 
 KEEPS_EVERY_GRID = requirement(
@@ -228,7 +229,7 @@ KEEPS_EVERY_GRID = requirement(
     tree=GREGORY.tree,
     group_by=("model", "variant_label"),
     where=Query(reporting_interval="mon"),
-    # The other half of the same rule: `prefer` ranks, and `cardinality` says what to
+    # The other half of the same rule: `rank` ranks, and `cardinality` says what to
     # do with whatever survives the ranking. Nothing ranks `grid_label` here, so with
     # `Cardinality.ALL` both grids are kept rather than reported as a tie.
     cardinality=Cardinality.ALL,
@@ -433,7 +434,7 @@ def main() -> None:
     )
 
     show(
-        "5. The same data, with `prefer={'grid_label': ('gn', 'gr')}`: satisfied",
+        "5. The same data, ranking `gn` before `gr` with `FacetRank`: satisfied",
         solve(PREFERS_NATIVE_GRID, TWO_GRIDS),
     )
 

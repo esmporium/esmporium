@@ -1,6 +1,6 @@
 """
 Tests of version pinning: `DatasetRef`, `VersionPin`, `allow_retracted` and
-`one_version_only`, against the in-memory catalogue
+`version_rank=()`, against the in-memory catalogue
 
 The datasets are ACCESS-ESM1-5's, which the plan measured live: piControl `tas` has
 v20191112, v20191214 and v20210316 (the latest).
@@ -328,10 +328,10 @@ def test_dataset_ref_id_failing_its_filters_raises(control):
         InMemoryCatalogue(entries=control).resolve(DatasetRef(id=10, model="CanESM5"))
 
 
-# ------------------------------------------------------------- one_version_only
+# ------------------------------------------------------------ version_rank=()
 
 
-def test_one_version_only_reports_ambiguous(control, make_entry):
+def test_empty_version_rank_reports_ambiguous(control, make_entry):
     single = make_entry(
         9,
         dataset_id=99,
@@ -339,7 +339,7 @@ def test_one_version_only_reports_ambiguous(control, make_entry):
         **{**FACETS, "model": "CanESM5"},
         experiment="piControl",
     )
-    req = control_leaf(one_version_only=True)
+    req = control_leaf(version_rank=())
 
     result = solve(req, InMemoryCatalogue(entries=(*control, single)))
 
@@ -349,15 +349,15 @@ def test_one_version_only_reports_ambiguous(control, make_entry):
     assert "'20210316', '20191214' and '20191112' left" in explained
 
 
-def test_one_version_only_with_a_pin_is_settled(control):
-    req = control_leaf(one_version_only=True, version_pins=(pin("20191214"),))
+def test_empty_version_rank_with_a_pin_is_settled(control):
+    req = control_leaf(version_rank=(), version_pins=(pin("20191214"),))
 
     assert chosen(solve(req, InMemoryCatalogue(entries=control))) == "20191214"
 
 
-def test_one_version_only_lists_ambiguous_from_find(control):
+def test_empty_version_rank_lists_ambiguous_from_find(control):
     found = InMemoryCatalogue(entries=control).find(
-        Query(variable="tas"), one_version_only=True
+        Query(variable="tas"), version_rank=()
     )
 
     assert found == ()
