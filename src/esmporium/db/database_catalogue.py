@@ -810,13 +810,14 @@ _VERSION_CHOICE_PHRASES: Mapping[ParentVersionChoice, str] = {
         "parent release defaulted to the newest we hold"
     ),
     ParentVersionChoice.CHOSEN: "parent release picked by a version chooser",
+    ParentVersionChoice.FIXED: "parent release set by a parent-version fix",
 }
 """
 How to describe which release of the parent was used, for a person reading
 
 [ONLY_VERSION][esmporium.db.schema.ParentVersionChoice.ONLY_VERSION] maps to nothing to
 say, deliberately: we hold one release, so nothing was decided and a phrase would imply
-otherwise. The other three were all decisions of some kind, and which kind is worth
+otherwise. The others were all decisions of some kind, and which kind is worth
 seeing -- a chain which rests on
 [DEFAULTED_TO_NEWEST][esmporium.db.schema.ParentVersionChoice.DEFAULTED_TO_NEWEST]
 rests on a rule of ours.

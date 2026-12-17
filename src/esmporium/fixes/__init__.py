@@ -12,7 +12,8 @@ rather than an implementation detail of how we happen to store facts.
 Two kinds of fix:
 
 - **parents**, correcting a simulation whose published parent is wrong or missing. See
-  [esmporium.fixes.parents][].
+  [esmporium.fixes.parents][]. And which *release* of the parent a child's link uses,
+  which nothing published says. See [esmporium.fixes.parent_versions][].
 - **siblings**, choosing which simulation a run is compared with where nothing
   published says, e.g. which of two piClim-control runs an ERF uses. Defined in
   [esmporium.requirements.sibling_fixes][], beside the rules they override, because
@@ -20,6 +21,7 @@ Two kinds of fix:
   [esmporium.db][]), and re-exported here so that every fix is found in one place.
 """
 
+from esmporium.fixes.parent_versions import PARENT_VERSION_FIXES, ParentVersionFix
 from esmporium.fixes.parents import (
     PARENT_FIXES,
     ParentFix,
@@ -37,8 +39,10 @@ from esmporium.requirements.sibling_fixes import (
 
 __all__ = [
     "PARENT_FIXES",
+    "PARENT_VERSION_FIXES",
     "ParentFix",
     "ParentFixes",
+    "ParentVersionFix",
     "SiblingFix",
     "SiblingFixKey",
     "SiblingFixes",

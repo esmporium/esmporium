@@ -141,6 +141,7 @@ from esmporium.db.parent_matching import (
     match_cmip7_parent,
     match_on_facets,
     matcher_for_project,
+    with_parent_version_fixes,
 )
 from esmporium.db.parents_to_database import (
     AmbiguousParent,
@@ -526,6 +527,7 @@ __all__ = [
     "to_catalogue_entry",
     "to_requirement",
     "unreliable_data_nodes",
+    "with_parent_version_fixes",
     "with_time_ranges",
     "write_header_read_calls",
     "write_local_header_reads",

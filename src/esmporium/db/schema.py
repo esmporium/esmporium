@@ -1922,6 +1922,14 @@ class ParentVersionChoice(str, Enum):
     rule picking in the absence of information.
     """
 
+    FIXED = "fixed"
+    """
+    A [ParentVersionFix][esmporium.fixes.ParentVersionFix] named this release
+
+    The one way to change a parent's version: a requirement's version pins never reach
+    parents.
+    """
+
 
 class DatasetVersionParentInfo(EsmporiumBase, table=True):
     """

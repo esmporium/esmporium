@@ -190,6 +190,7 @@ the constraint at once.
 | [#97](https://github.com/esmporium/esmporium/pull/97) | `SpansFromBranchPoint`: the run's data starts exactly at its own `branch_time_in_child` (on its dated axis once bounds are read) and is long enough from there; read from the run's own header (`CatalogueEntry.own_branch`, `OwnBranch`), so no parent need be found; CMIP5 assumes its first bound; `enrich_by_id(parent_fixes=)`; `branch_time_in_child` fixes for CMCC-CM2-HR4 and KIOST-ESM; use cases 01 and 02 | 15c | done |
 | [#98](https://github.com/esmporium/esmporium/pull/98) | sticky retraction: a version is retracted if any document said so, a node disagreeing is logged; `SearchRunVersion.retracted` folds the same way | 16 | done |
 | [#99](https://github.com/esmporium/esmporium/pull/99) | version pinning: `DatasetRef` and `VersionPin` on the requirement, applied in `find` (never sent to the search, never to parents); `VersionFilter` replaced by `allow_retracted`; `one_version_only`; `FoundDatasets`; `SolveResult.version_pins()` and `notes`; `newest_first` ordering, also for parent versions | 16 | done |
+| [#100](https://github.com/esmporium/esmporium/pull/100) | `ParentVersionFix` and `PARENT_VERSION_FIXES`: which release of the parent a child's link uses, applied by `find_parents_by_id(parent_version_fixes=)` and recorded as `ParentVersionChoice.FIXED` | 16 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1923,7 +1924,8 @@ Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
 [16-version-pinning.md](docs/further-background/plan-15b-to-18/16-version-pinning.md)
 (V1 to V13): pins per dataset by `DatasetRef` (our database ID, filters, or both),
 `allow_retracted` replacing `VersionFilter`, `one_version_only`, and dates ranked above
-CMIP5's short versions. 16b adds `ParentVersionFix`.
+CMIP5's short versions. `ParentVersionFix` followed in
+[#100](https://github.com/esmporium/esmporium/pull/100) (16b, V13).
 
 ## 17. Rework `prefer`
 

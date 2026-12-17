@@ -31,11 +31,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from esmporium.datasets import newest_first
+from esmporium.datasets import bare_version, newest_first
 from esmporium.db.schema import Dataset, DatasetVersion, ParentVersionChoice
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
+
+    from sqlmodel import Session
+
+    from esmporium.fixes import ParentVersionFix
 
 
 @dataclass(frozen=True)
@@ -577,3 +581,88 @@ DEFAULT_PARENT_VERSION_CHOOSER: ParentVersionChooser = choose_parent_version
 """
 The version chooser used when none is injected
 """
+
+
+def with_parent_version_fixes(
+    session: Session,
+    fixes: Iterable[ParentVersionFix],
+    chooser: ParentVersionChooser = DEFAULT_PARENT_VERSION_CHOOSER,
+) -> ParentVersionChooser:
+    """
+    Get a version chooser which consults parent-version fixes before `chooser`
+
+    Parameters
+    ----------
+    session
+        Session to resolve each fix's child with
+
+    fixes
+        The fixes, e.g. [PARENT_VERSION_FIXES][esmporium.fixes.PARENT_VERSION_FIXES]
+
+    chooser
+        What decides for a child no fix names
+
+    Returns
+    -------
+    :
+        A chooser which, for a child version a fix names, takes the fix's parent
+        release, recorded as [FIXED][esmporium.db.schema.ParentVersionChoice.FIXED].
+        A fix naming a release we do not hold leaves the parent unresolved, with the
+        reason, rather than falling back to the rule: the fix says the rule is wrong.
+
+    Raises
+    ------
+    DatasetRefNotFoundError
+        A fix's `child` names no dataset, or several
+
+    DatasetRefMismatchError
+        A fix's `child` ID names a dataset its filters do not
+
+    ValueError
+        Two fixes name the same child version
+    """
+    from esmporium.db.database_catalogue import (  # noqa: PLC0415 - imports this module
+        resolve_dataset_ref,
+    )
+
+    by_child: dict[tuple[int, str], ParentVersionFix] = {}
+    for fix in fixes:
+        key = (resolve_dataset_ref(session, fix.child), fix.child_version)
+        if key in by_child:
+            msg = (
+                f"Two parent-version fixes name dataset #{key[0]} at {key[1]}; a child "
+                "version has one parent release."
+            )
+            raise ValueError(msg)
+        by_child[key] = fix
+
+    def choose(
+        child: DatasetVersion, candidates: Sequence[DatasetVersion]
+    ) -> VersionMatchOutcome:
+        fix = by_child.get((child.dataset_id, bare_version(child.version)))
+        if fix is None:
+            return chooser(child, candidates)
+
+        chosen = next(
+            (
+                one
+                for one in candidates
+                if bare_version(one.version) == fix.parent_version
+            ),
+            None,
+        )
+        if chosen is None:
+            return VersionMatchOutcome(
+                reason=(
+                    f"a parent-version fix names release {fix.parent_version} of the "
+                    "parent, which we do not hold"
+                )
+            )
+
+        return VersionMatchOutcome(
+            parent_version=chosen,
+            choice=ParentVersionChoice.FIXED,
+            passed_over=tuple(one for one in candidates if one is not chosen),
+        )
+
+    return choose

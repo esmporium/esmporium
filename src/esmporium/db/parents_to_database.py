@@ -39,6 +39,7 @@ from esmporium.db.parent_matching import (
     DEFAULT_PARENT_VERSION_CHOOSER,
     PARENT_MATCHERS_BY_PROJECT,
     matcher_for_project,
+    with_parent_version_fixes,
 )
 from esmporium.db.results_to_database import (
     build_result_processor,
@@ -67,9 +68,10 @@ from esmporium.search.search.run import (
 from esmporium.search.search_api_facade.selectors import DEFAULT_SEARCH_API_SELECTOR
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from esmporium.db.parent_matching import ParentMatcher, ParentVersionChooser
+    from esmporium.fixes import ParentVersionFix
     from esmporium.search.check_query_values import CloseMatcher
     from esmporium.search.health import SearchAPICallObserver
     from esmporium.search.search_api_facade.selectors import SearchAPIFacadeSelector
@@ -1310,6 +1312,7 @@ def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to 
     facts_provider: ParentFactsProvider | None = None,
     matchers: Mapping[str, ParentMatcher] = PARENT_MATCHERS_BY_PROJECT,
     version_chooser: ParentVersionChooser = DEFAULT_PARENT_VERSION_CHOOSER,
+    parent_version_fixes: Iterable[ParentVersionFix] = (),
 ) -> ParentWalkResult:
     """
     Walk back up the parent chain of some dataset versions, given by id
@@ -1400,6 +1403,12 @@ def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to 
         How to pick which version of a matched parent dataset to use, passed through to
         [resolve_parent_links][(m).resolve_parent_links].
 
+    parent_version_fixes
+        Corrections to which release of the parent a child uses, consulted before
+        `version_chooser`. See [ParentVersionFix][esmporium.fixes.ParentVersionFix];
+        pass [PARENT_VERSION_FIXES][esmporium.fixes.PARENT_VERSION_FIXES] for ours.
+        Only links recorded by this walk are affected.
+
     Returns
     -------
     :
@@ -1439,6 +1448,9 @@ def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to 
         links it covers.
     """
     check_engine_is_configured(session)
+    fixes = tuple(parent_version_fixes)
+    if fixes:
+        version_chooser = with_parent_version_fixes(session, fixes, version_chooser)
 
     owns_client = client is None
     client = client if client is not None else httpx.Client(follow_redirects=True)
