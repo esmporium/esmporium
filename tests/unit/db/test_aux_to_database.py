@@ -17,14 +17,21 @@ from sqlmodel import Session, select
 from esmporium.db import (
     AuxLinkSource,
     AuxLinkStatus,
+    DatabaseCatalogue,
     DatasetVersionAuxLink,
     find_aux_by_id,
 )
+from esmporium.query import Query
 from esmporium.requirements import (
     CLOSEST_FIRST,
+    Aux,
+    ExplanationStatusNotOk,
     FindAuxInput,
     SameModelGrid,
     SameRun,
+    leaf,
+    requirement,
+    solve,
 )
 
 UKESM = {"project": "CMIP7", "model": "UKESM1-3-LL", "grid_label": "g126"}
@@ -217,3 +224,31 @@ def test_retracted_aux_is_not_a_candidate(engine, data, a_dataset_version):
         link = link_of(session, data[0])
 
     assert link.status == AuxLinkStatus.NONE_FOUND
+
+
+def test_the_solve_loop_through_find_aux_by_id(engine, data, a_dataset_version):
+    """solve → NEEDS_FIND_AUX → find_aux_by_id(result.find_aux_by_id_inputs) → solve"""
+    req = requirement(
+        name="land",
+        tree=leaf(Query(variable="nbp", experiment="1pctCO2"), "nbp").with_aux(
+            Aux(variable="sftlf", required=True)
+        ),
+        group_by=("model",),
+    )
+    catalogue = DatabaseCatalogue(engine)
+
+    first = solve(req, catalogue)
+    with Session(engine) as session:
+        find_aux_by_id(
+            session,
+            first.find_aux_by_id_inputs,
+            searcher=FakeSearcher(a_dataset_version, [sftlf("piControl")]),
+        )
+        session.commit()
+    second = solve(req, catalogue)
+
+    (group,) = first.couldnt_answer.values()
+    assert group.status is ExplanationStatusNotOk.NEEDS_FIND_AUX
+    assert first.find_aux_by_id_inputs == (FindAuxInput(data[0], "sftlf"),)
+    (solution,) = second.satisfied.values()
+    assert solution.one("nbp.sftlf").experiment == "piControl"

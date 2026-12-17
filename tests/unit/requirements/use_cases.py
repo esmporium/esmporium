@@ -16,6 +16,7 @@ from esmporium.datasets import TimeDelta, TimeStep
 from esmporium.query import Query
 from esmporium.requirements import (
     Ancestors,
+    Aux,
     Covers,
     Leaf,
     Node,
@@ -192,6 +193,40 @@ def one_variable(variable: str) -> Leaf:
     return leaf(Query(variable=variable), variable)
 
 
+def atmos(variable: str) -> Leaf:
+    """
+    Get an atmosphere variable, its cell areas wanted but not required
+
+    A global mean falls back to cos(latitude) weights without `areacella`.
+    """
+    return one_variable(variable).with_aux(Aux(variable="areacella", required=False))
+
+
+def land(variable: str) -> Leaf:
+    """
+    Get a land variable (`area: mean where land`): its land fraction is required
+
+    The flux is per square metre of land, so a total needs `sftlf`.
+    """
+    return one_variable(variable).with_aux(
+        Aux(variable="sftlf", required=True),
+        Aux(variable="areacella", required=False),
+    )
+
+
+def ocean(variable: str) -> Leaf:
+    """
+    Get an ocean variable (`area: mean where sea`), with its cell areas and sea fraction
+
+    Neither required, until the OMIP papers are checked: `sftof` is published by far
+    fewer models than `areacello` (48 against 78).
+    """
+    return one_variable(variable).with_aux(
+        Aux(variable="sftof", required=False),
+        Aux(variable="areacello", required=False),
+    )
+
+
 # -------------------------------------------------------------------- the use cases
 
 TCR = requirement(
@@ -238,11 +273,7 @@ The emissions are prescribed, so warming is all that is needed.
 TCRE_1PCT = requirement(
     name="tcre-1pct",
     tree=(
-        all_of(
-            leaf(Query(variable="tas"), "tas"),
-            leaf(Query(variable="fgco2"), "fgco2"),
-            leaf(Query(variable="nbp"), "nbp"),
-        )
+        all_of(atmos("tas"), ocean("fgco2"), land("nbp"))
         .where(Query(experiment="1pctCO2"))
         .with_lineage(TO_CONTROL)
         .with_constraints(CONTROL_COVERS)
@@ -374,15 +405,7 @@ def zec_with_optional_carbon(experiments: str | tuple[str, ...]) -> Node:
     group.
     """
     return (
-        all_of(
-            leaf(Query(variable="tas"), "tas"),
-            optional(
-                all_of(
-                    leaf(Query(variable="fgco2"), "fgco2"),
-                    leaf(Query(variable="nbp"), "nbp"),
-                )
-            ),
-        )
+        all_of(atmos("tas"), optional(all_of(ocean("fgco2"), land("nbp"))))
         .where(Query(experiment=experiments))
         .with_lineage(TO_CONTROL)
         .with_constraints(CONTROL_COVERS)
@@ -599,31 +622,33 @@ CARBON_CLOSURE_EXPERIMENTS = (
 
 CARBON_CLOSURE_NEEDS = all_of(
     any_of(
-        one_variable("cLand"),
-        all_of(
-            one_variable("cVeg"),
-            one_variable("cLitter"),
-            one_variable("cSoil"),
-            one_variable("cProduct"),
-        ),
+        land("cLand"),
+        all_of(land("cVeg"), land("cLitter"), land("cSoil"), land("cProduct")),
     ),
-    any_of(one_variable("npp"), all_of(one_variable("gpp"), one_variable("ra"))),
-    one_variable("rh"),
-    optional(one_variable("fAnthDisturb")),
-    optional(one_variable("fProductDecomp")),
-    optional(one_variable("fFireNat")),
-    optional(one_variable("fCLandToOcean")),
-    optional(one_variable("fFire")),
+    any_of(land("npp"), all_of(land("gpp"), land("ra"))),
+    land("rh"),
+    optional(land("fAnthDisturb")),
+    optional(land("fProductDecomp")),
+    optional(land("fFireNat")),
+    # A flux into river grid cells, so its own aux is the river grid's cell area.
+    optional(
+        one_variable("fCLandToOcean").with_aux(Aux(variable="areacellr", required=True))
+    ),
+    optional(land("fFire")),
     # CMIP6 spells it fLuc, so both spellings are accepted (an alias), and the role
     # says which name the results use.
-    optional(leaf(Query(variable=("fLuc", "fLUC")), "fLuc")),
+    optional(
+        leaf(Query(variable=("fLuc", "fLUC")), "fLuc").with_aux(
+            Aux(variable="sftlf", required=True)
+        )
+    ),
 )
 """
 The land carbon pools and fluxes whose budget has to close
 
 The pools as a total, or else as their four parts; the productivity as net, or else
-as gross minus autotrophic respiration. Plain leaves until auxiliary data lands, when
-they gain the land fraction they are means over.
+as gross minus autotrophic respiration. Each is a mean over land, so each needs the
+land fraction.
 """
 
 CARBON_CLOSURE = requirement(
@@ -650,6 +675,49 @@ under its own name rather than the leaves finding several candidates and being
 ambiguous.
 """
 
+ENERGY_BALANCE = requirement(
+    name="energy-balance",
+    tree=all_of(atmos("rsdt"), atmos("rlut"), atmos("rsut"), ocean("hfds")).where(
+        Query(
+            experiment=(
+                "piControl",
+                "historical",
+                *SCENARIOS,
+                *ABRUPT,
+                "1pctCO2",
+                *FLAT10,
+            )
+        )
+    ),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+The top-of-atmosphere imbalance against the heat going into the ocean
+
+The radiation terms need the atmosphere's cell areas, and the ocean heat flux the
+ocean's, to be totalled over the globe.
+"""
+
+SEA_ICE = requirement(
+    name="sea-ice",
+    tree=one_variable("siconc")
+    .with_aux(
+        Aux(variable="sftof", required=False),
+        Aux(variable="areacello", required=True),
+    )
+    .where(Query(experiment=SCENARIOS))
+    .with_lineage(TO_CONTROL),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+Sea-ice area in each scenario, against its control
+
+Ice area is concentration times cell area, so `areacello` is required, for the
+scenario and its control alike.
+"""
+
 USE_CASES: dict[str, Requirement] = {
     "01-tcr": TCR,
     "02-ecs": ECS,
@@ -663,11 +731,13 @@ USE_CASES: dict[str, Requirement] = {
     "10-erf-timeslice": ERF_TIMESLICE,
     "11-tas-scenario-anomalies": TAS_SCENARIO_ANOMALIES,
     "12-gcmagicc": GCMAGICC,
+    "13-energy-balance": ENERGY_BALANCE,
     "14-pattern-effect": PATTERN_EFFECT,
     "15-pattern-scaling": PATTERN_SCALING,
     "16-carbon-closure": CARBON_CLOSURE,
     "17-etccdi": ETCCDI,
     "18-amoc": AMOC,
+    "19-sea-ice": SEA_ICE,
 }
 """
 The use cases the tree can express, by their number in the requirements plan

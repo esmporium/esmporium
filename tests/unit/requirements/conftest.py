@@ -7,7 +7,13 @@ from __future__ import annotations
 import pytest
 
 from esmporium.datasets import DATASET_FACET_COLUMNS
-from esmporium.requirements import CatalogueEntry, Sibling, asked_facets
+from esmporium.requirements import (
+    AuxStatus,
+    CatalogueEntry,
+    RecordedAuxLink,
+    Sibling,
+    asked_facets,
+)
 from esmporium.requirements.tree import effective_query, walk_leaves
 
 from .catalogues import (
@@ -99,6 +105,9 @@ def satisfying_catalogue(make_entry):
     parent. It spans the same period as the leaf's own entry, so a `SameTimeRange`
     between them passes.
 
+    A leaf with aux gets one aux entry per aux variable, for itself and for each member
+    of its lineage, linked as found.
+
     Every entry also has a recorded time range, and every child a branch point,
     chosen so that a parent covers its child with plenty to spare,
     so [Covers][esmporium.requirements.Covers] is met without being degraded.
@@ -141,46 +150,54 @@ def satisfying_catalogue(make_entry):
             return entries[key]
 
         parents = {}
+        aux_links = {}
+
+        def link_aux(each_leaf, data, modelled, literal):
+            """Give a data entry one linked aux entry per aux its leaf needs"""
+            for aux in each_leaf.aux:
+                found = entry_for(
+                    {**modelled, "variable": aux.variable, "reporting_interval": "fx"},
+                    literal,
+                )
+                aux_links[(data.id, aux.variable)] = RecordedAuxLink(
+                    AuxStatus.FOUND, aux_id=found.id, basis="linked by the fixture"
+                )
+
         for _, each_leaf in walk_leaves(requirement.tree):
             asked = asked_facets(effective_query(each_leaf, requirement.where))
             modelled = {facet: values[0] for facet, values in asked.modelled.items()}
             literal = {facet: values[0] for facet, values in asked.literal.items()}
             entry = entry_for(modelled, literal)
+            link_aux(each_leaf, entry, modelled, literal)
 
             if each_leaf.lineage is None:
                 continue
 
             if isinstance(each_leaf.lineage, Sibling):
                 differs = asked_facets(each_leaf.lineage.query)
-                entry_for(
-                    {
-                        **modelled,
-                        **{
-                            facet: values[0]
-                            for facet, values in differs.modelled.items()
-                        },
-                    },
-                    {
-                        **literal,
-                        **{
-                            facet: values[0]
-                            for facet, values in differs.literal.items()
-                        },
-                    },
-                )
+                sibling_modelled = {
+                    **modelled,
+                    **{facet: values[0] for facet, values in differs.modelled.items()},
+                }
+                sibling_literal = {
+                    **literal,
+                    **{facet: values[0] for facet, values in differs.literal.items()},
+                }
+                sibling = entry_for(sibling_modelled, sibling_literal)
+                link_aux(each_leaf, sibling, sibling_modelled, sibling_literal)
                 continue
 
             until = asked_facets(each_leaf.lineage.until)
-            parent = entry_for(
-                {
-                    **modelled,
-                    **{facet: values[0] for facet, values in until.modelled.items()},
-                },
-                {
-                    **literal,
-                    **{facet: values[0] for facet, values in until.literal.items()},
-                },
-            )
+            parent_modelled = {
+                **modelled,
+                **{facet: values[0] for facet, values in until.modelled.items()},
+            }
+            parent_literal = {
+                **literal,
+                **{facet: values[0] for facet, values in until.literal.items()},
+            }
+            parent = entry_for(parent_modelled, parent_literal)
+            link_aux(each_leaf, parent, parent_modelled, parent_literal)
             parents[entry.id] = parent.id
             parents.setdefault(parent.id, None)
 
@@ -210,6 +227,7 @@ def satisfying_catalogue(make_entry):
                 for entry in entries.values()
                 if parents.get(entry.id, 0) is not None
             },
+            aux_links=aux_links,
         )
 
     return factory

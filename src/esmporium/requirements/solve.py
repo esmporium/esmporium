@@ -34,8 +34,10 @@ from enum import Enum
 from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint
 from esmporium.formatting import readable_list
 from esmporium.query import QueryCanonical, QueryProtocol
+from esmporium.requirements.aux_linking import FindAuxInput
 from esmporium.requirements.catalogue import (
     AmbiguousVersions,
+    AuxStatus,
     Catalogue,
     CatalogueEntry,
     FoundDatasets,
@@ -191,6 +193,18 @@ class ExplanationStatusNotOk(str, Enum):
     and solve again.
     """
 
+    NEEDS_FIND_AUX = "needs_find_aux"
+    """
+    An aux dataset could be read, once somebody records which one goes with the data
+
+    Not a failure, and asked whether the aux is required or not: until somebody has
+    looked, "absent" would be a guess (the rule step 13 set for `optional`).
+
+    The remedy is concrete: run [esmporium.db.find_aux_by_id][] over
+    [SolveResult.find_aux_by_id_inputs][(m).SolveResult.find_aux_by_id_inputs] and
+    solve again.
+    """
+
     MISSING_FEATURE_PLEASE_RAISE_ISSUE = "missing_feature_please_raise_issue"
     """
     The requirement is a fair thing to want and we have not built it
@@ -210,7 +224,8 @@ _STATUS_PRIORITY: dict[ExplanationStatusNotOk, int] = {
     ExplanationStatusNotOk.AMBIGUOUS: 1,
     ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE: 2,
     ExplanationStatusNotOk.NEEDS_FIND_PARENTS: 3,
-    ExplanationStatusNotOk.NEEDS_ENRICHMENT: 4,
+    ExplanationStatusNotOk.NEEDS_FIND_AUX: 4,
+    ExplanationStatusNotOk.NEEDS_ENRICHMENT: 5,
 }
 """
 Which status a group takes when its parts fail in different ways, lowest first
@@ -228,6 +243,7 @@ named.
 _COULDNT_ANSWER_STATUSES: tuple[ExplanationStatusNotOk, ...] = (
     ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE,
     ExplanationStatusNotOk.NEEDS_FIND_PARENTS,
+    ExplanationStatusNotOk.NEEDS_FIND_AUX,
     ExplanationStatusNotOk.NEEDS_ENRICHMENT,
 )
 """
@@ -239,6 +255,7 @@ _STATUS_PHRASES: dict[ExplanationStatusNotOk, str] = {
     ExplanationStatusNotOk.AMBIGUOUS: "is ambiguous",
     ExplanationStatusNotOk.NEEDS_ENRICHMENT: "is waiting to be enriched",
     ExplanationStatusNotOk.NEEDS_FIND_PARENTS: "is waiting for a parent to be recorded",
+    ExplanationStatusNotOk.NEEDS_FIND_AUX: "is waiting for its aux to be linked",
     ExplanationStatusNotOk.MISSING_FEATURE_PLEASE_RAISE_ISSUE: (
         "needs something esmporium cannot check yet"
     ),
@@ -373,6 +390,28 @@ class Explanation:
 # here. It is in the explanation and the notes, and an analysis which needs to know
 # can read which roles were filled.
 @dataclass(frozen=True)
+class MissingAux:
+    """
+    A data version with no usable aux, where the aux was not required
+    """
+
+    role: str
+    """The role path of the data version, e.g. `control.nbp`"""
+
+    aux_role: str
+    """The aux role path left unfilled, e.g. `control.nbp.areacella`"""
+
+    variable: str
+    """The aux variable"""
+
+    dataset_version_id: int
+    """The data version"""
+
+    reason: str
+    """Why: none linked (and by which linker), or the linked version is retracted"""
+
+
+@dataclass(frozen=True)
 class NodeResultOk:
     """
     A node of the tree which is satisfied, within one group
@@ -412,6 +451,13 @@ class NodeResultOk:
     printing them.
     """
 
+    missing_aux: tuple[MissingAux, ...] = ()
+    """
+    The aux not linked for a data version, where the aux was not required
+
+    See [SolveResult.missing_aux][(m).SolveResult.missing_aux].
+    """
+
 
 @dataclass(frozen=True)
 class NodeResultNotOk:
@@ -443,6 +489,13 @@ class NodeResultNotOk:
     Empty for every status but [NEEDS_FIND_PARENTS][(m).ExplanationStatusNotOk], and
     carried flat. See
     [SolveResult.find_parents_by_id_inputs][(m).SolveResult.find_parents_by_id_inputs].
+    """
+
+    find_aux_by_id_inputs: tuple[FindAuxInput, ...] = ()
+    """
+    The data versions and aux variables to link before this node can be judged
+
+    See [SolveResult.find_aux_by_id_inputs][(m).SolveResult.find_aux_by_id_inputs].
     """
 
 
@@ -489,6 +542,13 @@ class Solution:
     `roles` are the answer and the analysis can be run -- with something worth
     recording alongside the result. See
     [NodeResultOk.notes][(m).NodeResultOk.notes].
+    """
+
+    missing_aux: tuple[MissingAux, ...] = ()
+    """
+    The aux not linked for a data version in this group, where it was not required
+
+    See [SolveResult.missing_aux][(m).SolveResult.missing_aux].
     """
 
     def one(self, role: str) -> CatalogueEntry:
@@ -559,6 +619,13 @@ class UnsolvedGroup:
 
     See
     [NodeResultNotOk.find_parents_by_id_inputs][(m).NodeResultNotOk.find_parents_by_id_inputs].
+    """
+
+    find_aux_by_id_inputs: tuple[FindAuxInput, ...] = ()
+    """
+    The data versions and aux variables to link before this group can be judged
+
+    See [SolveResult.find_aux_by_id_inputs][(m).SolveResult.find_aux_by_id_inputs].
     """
 
 
@@ -685,6 +752,48 @@ class SolveResult:
         return tuple(found)
 
     @property
+    def find_aux_by_id_inputs(self) -> tuple[FindAuxInput, ...]:
+        """
+        Get what to hand `find_aux_by_id`, to link aux nobody has linked yet
+
+        Returns
+        -------
+        :
+            Data version and aux variable, deduplicated, in group order
+
+        Examples
+        --------
+        ```python
+        result = solve(requirement, catalogue)
+        if result.find_aux_by_id_inputs:
+            find_aux_by_id(session, result.find_aux_by_id_inputs)
+            result = solve(requirement, catalogue)
+        ```
+        """
+        found: dict[FindAuxInput, None] = {}
+        for group in self.couldnt_answer.values():
+            found.update(dict.fromkeys(group.find_aux_by_id_inputs))
+
+        return tuple(found)
+
+    @property
+    def missing_aux(self) -> Mapping[GroupKey, tuple[MissingAux, ...]]:
+        """
+        Get, per satisfied group, each data version without aux it did not require
+
+        Returns
+        -------
+        :
+            Group key -> what is missing, for the groups which miss anything. Each data
+            version is listed on its own, even where others in its group have aux.
+        """
+        return {
+            key: solution.missing_aux
+            for key, solution in self.satisfied.items()
+            if solution.missing_aux
+        }
+
+    @property
     def download_by_id_inputs(self) -> tuple[int, ...]:
         """
         Get the versions to hand `download_by_id`, to download what the solve chose
@@ -695,8 +804,9 @@ class SolveResult:
             Dataset version ids, deduplicated, in group order
 
             Every dataset filling a role in a [satisfied][(m).SolveResult.satisfied]
-            group, and every member of its lineages, so the parents in between are
-            downloaded too. Only satisfied groups: the others are not an answer yet.
+            group (aux included), and every member of its lineages, so the parents in
+            between are downloaded too. Only satisfied groups: the others are not an
+            answer yet.
             A parent two groups share (one `historical` behind two scenarios) is
             named once.
 
@@ -747,9 +857,18 @@ class SolveResult:
             if lineage.kind == "ancestors"
             for member in lineage.members[1:]
         }
+        aux_names = {
+            each.role_name
+            for _, each_leaf in walk_leaves(self.requirement.tree)
+            for each in each_leaf.aux
+        }
         chosen: dict[int, CatalogueEntry] = {}
         for solution in self.satisfied.values():
-            for entries in solution.roles.values():
+            for role, entries in solution.roles.items():
+                above, _, last = role.rpartition(ROLE_SEPARATOR)
+                if last in aux_names and above in solution.roles:
+                    # An aux version is the one its link records, never pinned.
+                    continue
                 for entry in entries:
                     if entry.id not in parents and entry.dataset_id is not None:
                         chosen.setdefault(entry.dataset_id, entry)
@@ -1939,6 +2058,130 @@ def _not_ok_status(outcome: object) -> ExplanationStatusNotOk | None:
     raise TypeError(msg)
 
 
+def _eval_aux(leaf: Leaf, filled: NodeResultOk, ctx: _Context, path: str) -> NodeResult:
+    """
+    Read each data version's recorded aux link, for each aux the leaf needs
+
+    Parameters
+    ----------
+    leaf
+        The leaf
+
+    filled
+        What the leaf and its lineage filled
+
+    ctx
+        What is being solved
+
+    path
+        The leaf's role path
+
+    Returns
+    -------
+    :
+        `filled` with the aux roles added, or why they could not be
+    """
+    roles = dict(filled.roles)
+    parts: list[Explanation] = []
+    missing: list[MissingAux] = []
+    needed: list[FindAuxInput] = []
+    unsatisfied: list[str] = []
+    ambiguous: list[str] = []
+    for aux in leaf.aux:
+        for role, entries in filled.roles.items():
+            if role != path and not aux.for_lineage:
+                continue
+
+            aux_path = f"{role}{ROLE_SEPARATOR}{aux.role_name}"
+            for entry in entries:
+                lookup = ctx.catalogue.aux_of(
+                    entry,
+                    aux.variable,
+                    allow_retracted=ctx.requirement.allow_retracted,
+                    needs_facets=ctx.needs_facets,
+                )
+                if lookup.status is AuxStatus.NOT_LOOKED_FOR:
+                    needed.append(FindAuxInput(entry.id, aux.variable))
+                    continue
+
+                if lookup.status is AuxStatus.FOUND and lookup.aux is not None:
+                    roles[aux_path] = (*roles.get(aux_path, ()), lookup.aux)
+                    parts.append(
+                        Explanation(
+                            aux_path,
+                            ExplanationStatusOk.SATISFIED,
+                            f"{_describe_entry(lookup.aux)} -- {lookup.basis}",
+                        )
+                    )
+                    continue
+
+                if lookup.status is AuxStatus.AMBIGUOUS:
+                    ambiguous.append(
+                        f"{aux_path}: no single {aux.variable} is linked for "
+                        f"#{entry.id} ({lookup.basis})"
+                    )
+                    continue
+
+                reason = (
+                    f"the linked {aux.variable} #{lookup.aux.id} is retracted; "
+                    "re-link with `find_aux_by_id(..., relink=True)`"
+                    if lookup.status is AuxStatus.NO_USABLE_VERSION
+                    and lookup.aux is not None
+                    else f"no {aux.variable} linked ({lookup.basis})"
+                )
+                if aux.required:
+                    unsatisfied.append(f"{aux_path}: #{entry.id} has {reason}")
+                else:
+                    missing.append(
+                        MissingAux(role, aux_path, aux.variable, entry.id, reason)
+                    )
+
+    def not_ok(status: ExplanationStatusNotOk, messages: Sequence[str]) -> NodeResult:
+        return NodeResultNotOk(
+            status,
+            Explanation(path, status, "; ".join(messages)),
+            find_aux_by_id_inputs=tuple(dict.fromkeys(needed)),
+        )
+
+    if unsatisfied:
+        return not_ok(ExplanationStatusNotOk.UNSATISFIED, unsatisfied)
+
+    if ambiguous:
+        return not_ok(ExplanationStatusNotOk.AMBIGUOUS, ambiguous)
+
+    if needed:
+        listed = readable_list(
+            sorted(
+                {
+                    f"{each.aux_variable} of #{each.dataset_version_id}"
+                    for each in needed
+                }
+            ),
+            quote=False,
+        )
+        return not_ok(
+            ExplanationStatusNotOk.NEEDS_FIND_AUX,
+            [
+                f"nothing has recorded the {listed}, so whether there is one is not "
+                "yet known rather than known to be no. Run `find_aux_by_id` over "
+                "`result.find_aux_by_id_inputs` and solve again."
+            ],
+        )
+
+    return replace(
+        filled,
+        roles=roles,
+        explanation=replace(
+            filled.explanation, parts=(*filled.explanation.parts, *parts)
+        ),
+        notes=(
+            *filled.notes,
+            *(f"{each.aux_role}: {each.reason}" for each in missing),
+        ),
+        missing_aux=(*filled.missing_aux, *missing),
+    )
+
+
 def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
     path = f"{role_prefix}{leaf.role}"
     query = effective_query(leaf, ctx.requirement.where)
@@ -2001,6 +2244,14 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
             ),
             lineages={path: tuple(lineages)},
         )
+
+    # Aux after the lineage, because each member of the lineage needs its own, and
+    # before the checks, so that a leaf missing required aux is not judged at all.
+    if leaf.aux:
+        with_aux = _eval_aux(leaf, filled, ctx, path)
+        if isinstance(with_aux, NodeResultNotOk):
+            return with_aux
+        filled = with_aux
 
     # After the lineage, because a leaf's checks see the chain as well as the dataset:
     # "the control covers this run" is a fact about both ends of it. The view holds only
@@ -2171,6 +2422,7 @@ def _merge(results: Sequence[NodeResultOk], explanation: Explanation) -> NodeRes
     roles: dict[str, tuple[CatalogueEntry, ...]] = {}
     lineages: dict[str, tuple[Lineage, ...]] = {}
     notes: list[str] = []
+    missing: list[MissingAux] = []
     for result in results:
         for role, entries in result.roles.items():
             roles[role] = (*roles.get(role, ()), *entries)
@@ -2179,8 +2431,15 @@ def _merge(results: Sequence[NodeResultOk], explanation: Explanation) -> NodeRes
             lineages[role] = (*lineages.get(role, ()), *chains)
 
         notes.extend(result.notes)
+        missing.extend(result.missing_aux)
 
-    return NodeResultOk(roles, explanation, lineages=lineages, notes=tuple(notes))
+    return NodeResultOk(
+        roles,
+        explanation,
+        lineages=lineages,
+        notes=tuple(notes),
+        missing_aux=tuple(missing),
+    )
 
 
 def _worst(results: Sequence[NodeResultNotOk]) -> ExplanationStatusNotOk:
@@ -2211,6 +2470,9 @@ def _eval_all_of(node: AllOf, ctx: _Context, role_prefix: str) -> NodeResult:
                 each
                 for failure in failures
                 for each in failure.find_parents_by_id_inputs
+            ),
+            find_aux_by_id_inputs=tuple(
+                each for failure in failures for each in failure.find_aux_by_id_inputs
             ),
         )
 
@@ -2257,7 +2519,7 @@ def _why(explanation: Explanation) -> str:
 
 def _failure_inputs(
     failures: Sequence[NodeResultNotOk],
-) -> tuple[tuple[EnrichmentInput, ...], tuple[int, ...]]:
+) -> tuple[tuple[EnrichmentInput, ...], tuple[int, ...], tuple[FindAuxInput, ...]]:
     """
     Get every failure's enrichment and find-parents inputs, in order
 
@@ -2269,13 +2531,14 @@ def _failure_inputs(
     Returns
     -------
     :
-        Their enrichment inputs, then their find-parents inputs
+        Their enrichment inputs, their find-parents inputs, and their find-aux inputs
     """
     return (
         tuple(each for failure in failures for each in failure.enrich_by_id_inputs),
         tuple(
             each for failure in failures for each in failure.find_parents_by_id_inputs
         ),
+        tuple(each for failure in failures for each in failure.find_aux_by_id_inputs),
     )
 
 
@@ -2322,7 +2585,7 @@ def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
         # Ambiguous, or not answered yet: the next alternative might well be
         # satisfied, but using it would be reading "we could not tell" as "no".
         if result.status is not ExplanationStatusNotOk.UNSATISFIED:
-            enrich_inputs, find_parents_inputs = _failure_inputs(tried)
+            enrich_inputs, find_parents_inputs, find_aux_inputs = _failure_inputs(tried)
             message = f"{ranked(index)} {_STATUS_PHRASES[result.status]}"
             untried = names[index + 1 :]
             if untried:
@@ -2334,9 +2597,10 @@ def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
                 Explanation(label, result.status, message, parts=explanations),
                 enrich_by_id_inputs=enrich_inputs,
                 find_parents_by_id_inputs=find_parents_inputs,
+                find_aux_by_id_inputs=find_aux_inputs,
             )
 
-    enrich_inputs, find_parents_inputs = _failure_inputs(tried)
+    enrich_inputs, find_parents_inputs, find_aux_inputs = _failure_inputs(tried)
 
     return NodeResultNotOk(
         ExplanationStatusNotOk.UNSATISFIED,
@@ -2348,6 +2612,7 @@ def _eval_any_of(node: AnyOf, ctx: _Context, role_prefix: str) -> NodeResult:
         ),
         enrich_by_id_inputs=enrich_inputs,
         find_parents_by_id_inputs=find_parents_inputs,
+        find_aux_by_id_inputs=find_aux_inputs,
     )
 
 
@@ -3104,6 +3369,7 @@ def solve(
                     chain for chains in evaluated.lineages.values() for chain in chains
                 ),
                 notes=evaluated.notes,
+                missing_aux=evaluated.missing_aux,
             )
 
         else:
@@ -3115,6 +3381,7 @@ def solve(
                 ),
                 enrich_by_id_inputs=evaluated.enrich_by_id_inputs,
                 find_parents_by_id_inputs=evaluated.find_parents_by_id_inputs,
+                find_aux_by_id_inputs=evaluated.find_aux_by_id_inputs,
             )
 
     return SolveResult(
