@@ -1013,10 +1013,10 @@ class FoundDatasets(tuple[CatalogueEntry, ...]):
 
     A tuple of the entries, so it reads as one, carrying beside them:
 
-    - [ambiguous][(c).ambiguous]: datasets with several versions left and nothing to
+    - `ambiguous`: datasets with several versions left and nothing to
       choose between them (`one_version_only`). Reported, never an error, so a lookup
       over 40 models lists every such dataset at once and answers for the rest.
-    - [unhonoured_pins][(c).unhonoured_pins]: pinned datasets which matched, and whose
+    - `unhonoured_pins`: pinned datasets which matched, and whose
       pinned version is not held or is retracted. They are not found at all.
     """
 
