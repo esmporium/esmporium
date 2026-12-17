@@ -17,44 +17,69 @@ These are **fixed fields** (`fx` / `Ofx`): published once per simulation, with n
 time axis. The use cases name them explicitly; there is no built-in mapping from
 "land variable" to `sftlf`.
 
-What you asked for, in two modes. Two words are used throughout this doc:
+Two words are used throughout this doc:
 
 - **the chosen dataset**: a dataset the solve picked to fill a role, e.g. the
   UKESM1-0-LL 1pctCO2 `nbp` dataset, or its piControl `nbp` found as its control;
 - **its aux**: the fixed-field dataset that goes with it, e.g. a UKESM1-0-LL `sftlf`.
 
-The two modes, worked on one group (UKESM1-0-LL r1i1p1f1, `nbp` needing `sftlf`):
+What you asked for comes in three modes:
+
+1. **Aux per dataset.** Each chosen dataset needs aux published *for that run*: the
+   same experiment and variant. An aux from another run of the model will not do.
+2. **Aux per model.** Any aux the model published will do, so one aux can serve many
+   chosen datasets: UKESM1-0-LL's single `sftlf`, in piControl, serves its 1pctCO2,
+   historical and ssp585 runs alike. "Any aux of the model" still means the same
+   grid and the same physics index, since an aux on another grid describes different
+   cells (see the ladder below).
+3. **Aux if there is any, fine if there is none.** Use aux where it exists (found per
+   dataset or per model), and where a model has none at all, carry on and say so. For
+   a global mean the analysis can then fall back to weighting by cos(latitude)
+   instead of `areacella`, and the note tells you which datasets that applies to.
+
+These are two settings on `Aux`, combined:
+
+- **`widest`**: how far from the chosen dataset an aux may be found:
+  `"same_run"` (mode 1) or `"same_model"` (mode 2). The levels in between are on the
+  ladder below.
+- **`required`**: whether a chosen dataset with no aux within `widest` makes its leaf
+  unsatisfied (`True`, modes 1 and 2), or is used without aux and noted (`False`,
+  mode 3).
+
+Worked on one group, UKESM1-0-LL r1i1p1f1, `nbp` needing `sftlf`. UKESM1-0-LL
+published `sftlf` for piControl only:
 
 ```text
-  chosen datasets in the group            its aux
-  ────────────────────────────            ───────
-  nbp      1pctCO2   r1i1p1f1 gn    ──►   sftlf piControl r1i1p1f1 gn   (found)
-  control.nbp  piControl r1i1p1f1 gn ──►  sftlf piControl r1i1p1f1 gn   (found, the same one)
+  chosen datasets in the group                 aux found
+  ────────────────────────────                 ─────────
+  nbp          1pctCO2   r1i1p1f1 gn   ──►   sftlf piControl r1i1p1f1 gn  (another run)
+  control.nbp  piControl r1i1p1f1 gn   ──►   sftlf piControl r1i1p1f1 gn  (its own run)
 
-  required=True    every chosen dataset needs its aux. Here both have one, so the
-                   leaf is satisfied. If either had none, the leaf would be
-                   unsatisfied, and so would this group.
+  mode 1  Aux("sftlf", widest="same_run", required=True)
+          control.nbp has its own aux ✔, nbp (1pctCO2) has none for its run ✘
+          → leaf unsatisfied: "no sftlf for UKESM1-0-LL 1pctCO2 r1i1p1f1 gn;
+            the model has one, for piControl"
 
-  required=False   use the aux where there is one; where a chosen dataset has none,
-                   carry on without it and add a note naming that chosen dataset.
+  mode 2  Aux("sftlf", widest="same_model", required=True)
+          both get the piControl sftlf, one aux serving two chosen datasets ✔
+          → satisfied, the explanation saying nbp's aux came from piControl
+
+  mode 3  Aux("areacella", widest="same_model", required=False)
+          for a model with no areacella anywhere (11% of CMIP6 tas data, measured):
+          → satisfied without aux, note: "no areacella for <model>: weight by
+            another means, e.g. cos(latitude)"
 ```
 
-What this means, and what it does not:
+Two things hold in every mode:
 
-- **The check is made once per chosen dataset.** Every chosen dataset (the one
-  filling the leaf's role and, by default, each member of its lineage) is asked "do
-  you have your aux?". It is not asked once per model or once per group.
-- **Several chosen datasets can share one aux.** In the drawing, the 1pctCO2 run and
-  its control both get the same piControl `sftlf`, because that is the only `sftlf`
-  the model published. That is fine: "has its aux" means "has *an* aux linked to it",
-  not "has its own copy".
-- **Aux existing somewhere for the model is not enough.** If the same model's
-  regridded (`gr`) ocean run has no aux on the `gr` grid, that chosen dataset has no
-  aux, even though the model has aux on its native grid. When aux is required, that
-  run's leaf is unsatisfied.
+- **The question is asked once per chosen dataset** (the one filling the leaf's role
+  and, by default, each member of its lineage). In mode 2 the *answer* is often the
+  same aux for many of them, but each one is asked.
+- **Mode 3 is not "aux for at least one dataset in the group".** A chosen dataset with
+  no aux is noted on its own, even if other chosen datasets in the group have aux.
 
 Wherever this doc says a dataset "has" or "lacks" aux below, it means a chosen
-dataset with or without an aux linked to it.
+dataset with or without an aux linked to it, within `widest`.
 
 ## What the archive actually does (measured 2026-12-17)
 
@@ -174,16 +199,22 @@ wins.
   always:  same model, same grid_label, same physics index
   never:   institution, activity (measured above)
 
-    level 1   same experiment, same variant                  ┐
-    level 2   same experiment, another variant               │ narrow
-    level 3   another experiment, same variant               │
-    level 4   another experiment, another variant            ┘ broad
+    level 1   "same_run"          same experiment, same variant     ┐ mode 1
+    level 2   "same_experiment"   same experiment, another variant  │
+    level 3   "same_variant"      another experiment, same variant  │
+    level 4   "same_model"        another experiment and variant    ┘ mode 2
 
   CMIP5 (fx is r0i0pN: no realisation, a physics index)
   always:  same model, same physics index
-    level 1   same experiment
-    level 2   another experiment
+    level 1   "same_run"          same experiment (CMIP5 fx has no variant, so
+                                  this is as close as it gets)
+    level 4   "same_model"        another experiment
 ```
+
+`widest` names one of these levels, and every level up to it is tried, narrowest
+first. Mode 1 is `widest="same_run"`, mode 2 is `widest="same_model"`, and the two
+in between are there for anyone who wants, say, "the same experiment, but any variant
+of it".
 
 Physics index is required at every level because a different physics configuration
 can be a different grid or land mask. Measured cost: 0.1% to 0.3% of datasets only
@@ -221,7 +252,7 @@ requirement(
 | `variable` | the aux variable, named explicitly | required |
 | `role` | what it is filed under, below the leaf | the variable |
 | `required` | no aux → the leaf is unsatisfied (`True`), or the leaf is satisfied with a note (`False`) | required, no default (A3) |
-| `widest` | the broadest ladder level accepted | level 4, everything (A5) |
+| `widest` | the broadest ladder level accepted: `"same_run"` (per dataset) to `"same_model"` (per model) | `"same_model"` (A5) |
 | `for_lineage` | whether each lineage member needs its own | `True` |
 
 ### Roles
@@ -246,9 +277,9 @@ entries, and `download_by_id_inputs` already de-duplicates by version.
 | The link says | `required=True` | `required=False` |
 |---|---|---|
 | nobody has looked yet | `couldnt_answer`, `NEEDS_FIND_AUX`, inputs to hand `find_aux_by_id` | the same: we do not know yet, so "absent" would be a guess (the rule step 13 set for `optional`) |
-| found, within `widest` | role filled; explanation names the level when it is not level 1 ("from piControl r1i1p1f1") | role filled, the same |
+| found, within `widest` | role filled; explanation names the level when it is not `"same_run"` ("from piControl r1i1p1f1") | role filled, the same |
 | found, but only beyond `widest` | unsatisfied, naming what exists and how far it is | satisfied, note naming it |
-| looked, none exists | unsatisfied: "no sftlf for UKESM1-0-LL gn anywhere" | satisfied, note: "no sftlf for ..." |
+| looked, none exists | unsatisfied: "no sftlf for UKESM1-0-LL gn anywhere" | satisfied, note: "no sftlf for ...", the mode-3 case (e.g. weight by cos(latitude) instead) |
 | found, but that aux version is retracted / not the pinned one | unsatisfied, naming the version | satisfied, note |
 
 "Tell me which datasets don't have it" is the notes, collected on the result as they
@@ -378,12 +409,14 @@ The alternative, one broad search per aux variable, means e.g. every CMIP6 `sftl
 (16,500 datasets) for any requirement touching land. I'd go narrow. The cost is the
 extra round trip the loop above draws, which parents already have.
 
-**A5. The default `widest`.** The prototype's default was strict (level 1 only), with
-fallback opt-in. Measured, strict finds aux for only about half the data, and levels 2
-to 4 are the same model, grid and physics, so the same geometry in every case but the
-paleo one. I'd default to the whole ladder (level 4), with the level always named in
-the explanation when it is not 1, so a user who wants strict says `widest=1`. This
-reverses the prototype's default. Which do you want?
+**A5. The default `widest`: per dataset or per model?** The prototype's default was
+per dataset (`"same_run"`), with fallback opt-in. Measured, per dataset finds aux for
+only about half the data, and every level up to `"same_model"` is the same model, grid
+and physics, so the same geometry in every case but the paleo one. I'd default to per
+model (`"same_model"`), with the level always named in the explanation when it is not
+`"same_run"`, so a user who wants mode 1 says `widest="same_run"`. This reverses the
+prototype's default. Or should `widest` have no default, like `required` (A3), so
+every `Aux` says which mode it is?
 
 **A6. Ties at a level are settled, not ambiguous.** Fixed order: same forcing index,
 then lowest realisation and initialisation, then experiment name; the link records how
