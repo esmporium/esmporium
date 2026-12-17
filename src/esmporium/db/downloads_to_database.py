@@ -733,8 +733,16 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
     root
         The directory to download into.
 
-    versions
-        Which of a dataset's versions count. See
+    allow_retracted
+        Whether retracted versions count. See
+        [plan_downloads_by_query][(m).plan_downloads_by_query].
+
+    version_pins
+        Dataset ID -> the only version of it which counts. See
+        [plan_downloads_by_query][(m).plan_downloads_by_query].
+
+    one_version_only
+        Whether a dataset with several versions left is skipped. See
         [plan_downloads_by_query][(m).plan_downloads_by_query].
 
     selector
