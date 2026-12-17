@@ -191,6 +191,7 @@ def test_spans_360_months_is_30_years(entry):
     assert len(solve(one_leaf(), short).unsatisfied) == 1
 
 
+@pytest.mark.usefixtures("needs_cftime")
 def test_spans_dated_axis_anchors_at_start(entry):
     # 30 noleap years from 1850-01-01 is 30 * 365 days.
     catalogue = catalogue_with_time_info(
@@ -399,6 +400,7 @@ def test_spans_window_on_an_incomparable_axis_is_missing_feature(entry):
     )
 
 
+@pytest.mark.usefixtures("needs_cftime")
 def test_spans_window_on_a_dated_axis(entry):
     axis = TimeAxis(TimeUnits(TimeStep.DAYS, "1850-01-01"), "noleap")
     check = Spans(
