@@ -110,12 +110,21 @@ one: `Dataset.id_project_specific` (e.g.
 `CMIP6.CMIP.CSIRO.ACCESS-ESM1-5.piControl.r1i1p1f1.Amon.tas.gn`), carried on every
 `CatalogueEntry`. For CMIP5 it names a *bundle* of variables, so it needs the
 variable alongside it. See [X1](#questions).
+[We want to use our IDs to identify datasets. Do not trust id_project_specific, that comes from ESGF and who knows what is in there.
+
+The issue with using IDs is that they are integers, so aren't human readable.
+Let's use a helper object that can take IDs or filters to apply to our dataset table.
+If only the ID is provided, just use that to identify the dataset.
+If only the filters are provided, use them to identify the dataset. If zero or more than one dataset matches, raise an error.
+If both the ID and the filters are provided, use the ID to identify the dataset then make sure that it matches the given filters as a double check.
+]
 
 **2. "Record once, read when solving."** Parents work this way: a walk
 (`find_parents_by_id`) records links, and `solve` reads them, saying
 `couldnt_answer` / `NEEDS_FIND_PARENTS` when nobody has looked yet. Step 18 is
 recommended to work the same way (the PLAN's `via="link"`, with `via="match"`
 removed as you asked). Step 15b reads enrichment the same way `Covers` does.
+[Agree]
 
 **3. A filter excludes; a ranking orders.** This is the line between 16 and 17, and
 it is the PLAN's own: a ranking cannot refuse (a retracted version ranked last
@@ -131,6 +140,8 @@ still wins if it is the only one), so anything which must *exclude* stays a filt
    result: a dataset can VANISH        result: a dataset never vanishes,
    (and the solve says why)            it just loses
 ```
+
+[Agree]
 
 ## Order of the steps
 
@@ -149,20 +160,24 @@ part when a full versioned id is pasted. It is already on every entry, it is wha
 ESGF calls the dataset (minus the version), and users can copy it from a search
 result. Correct me if you would rather key on facets (model, experiment, variant,
 ...), which reads better but is longer and differs per project.
+[See above. I am fine with "v20191112" or "20191112", see comments elsewhere]
 
 **X2. Order of the PRs.** Keep 15b → 16 → 17 → 18a → 18b? I'd keep it: 15b is small
 and finishes 15's use cases while they are fresh, and 16 and 17 change `find`, which
 18b's aux lookups go through, so doing 18 last means its `find` calls are written
 once against the final signature. The cost is that phase 4 starts later.
+[Order is fine]
 
 **X3. Breaking.** Every stored `requirement_hash` changes in 16 (pins), 17 (`rank`,
 `allow_retracted`) and 18b (`Leaf.aux`). `CMIP-Output-Tracking` uses neither
 `prefer` nor `versions` today (checked), so the only work there is clearing or
 re-stemming tracked searches, once, after 18b. I'd do it once at the end rather
 than after each PR. Agreed?
+[Agree]
 
 **X4. Where this plan lives afterwards.** When each PR lands, its doc here either
 becomes the design note for that feature (as `data-requirements.md` did for R0) or
 is deleted, with the decisions moved into `PLAN.md`. I'd fold the decisions into
 `PLAN.md` and delete this folder when 18b lands, keeping only `ground-truth.md`
 (or merging it into an existing background doc). Your call.
+[Move docs to design notes as we go. Move decisions into `PLAN.md` and delete this folder when 18b lands (including `ground-truth.md`, that should be moved elsewhere if we want to keep it)]

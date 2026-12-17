@@ -40,6 +40,9 @@ chose, so if `find` chooses v20191112, enrich and download follow with nothing n
              CanESM5 piControl tas v20190429         (not pinned: newest)
 ```
 
+[Add a flag that allows users to request an error if there is more than one entry
+after dropping retracted vresions and pinning, rather than the only option being to use the newest version of what is left]
+
 **Requirement only, or a raw query too?** Both, because the pin is a parameter of
 `find`, not a facet of the query. A requirement carries pins and hands them to every
 `find` it makes; a raw-query caller passes them to `find_datasets` (and so to
@@ -64,6 +67,7 @@ would save very little and costs a lot:
 
 So `to_search_plan` is unchanged. This reverses the PLAN's "`to_search_plan` sends
 it"; see [V3](#questions).
+[Good conclusion. Let's make sure this reasoning is captured in our search functions to explain 'why you can't use our stuff to search for a specific version']
 
 ## Where the pin is written
 
@@ -165,6 +169,7 @@ so it is an addition to C rather than a replacement. See [V8](#questions).
 
 `v20191112` and `20191112` are both accepted and stored without the `v`, because
 Solr refuses `version=v20191112` and every stored version is written without it.
+[Make a note that this is a confusing difference between the DRS (i.e. file paths) and the index. We just support both to avoid this confusion biting]
 
 ## Pins and parents
 
@@ -252,6 +257,7 @@ Recommended: retraction is sticky. A version is retracted if **any** document sa
 so, and a later "not retracted" never clears it, since ESGF does not un-retract.
 That is a change to ingestion, not to pinning, so it could be its own small PR
 before 16. See [V7](#questions).
+[Yes put this as a small PR somewhere (before 16, or later also fine)]
 
 **2. "Newest" is chosen by sorting version strings, which is wrong for CMIP5.**
 `find_datasets` orders by `DatasetVersion.version` descending, as text. CEDA labels
@@ -261,6 +267,7 @@ rcp85), 35 have both kinds of string.
 
 Recommended fix, in this PR since it is in `find`: dates (8 digits) rank above
 anything else, then descending within each kind. See [V9](#questions).
+[As good as we can do, and will be made more robust once we have prefer]
 
 ## What changes where
 
@@ -293,7 +300,7 @@ and the requirement hash test showing pins are part of identity.
 ## Not in this PR
 
 - Ranking versions, and "prefer the latest" as a ranking: step 17.
-- Sending pins to a search (V3).
+- Sending pins to a search (V3). [And this never will be based on the reasoning above, which is a good decision I think]
 - Pinning by anything other than dataset key (e.g. by a facet pattern, "every
   ACCESS model at v2019*").
 
@@ -312,10 +319,14 @@ than one, since that is where it goes wrong. It saves typing the key in that one
 case, at the cost of a second way to pin. I'd still start with C alone and add B if
 writing keys by hand turns out to be common. Do you want B in 16?
 
+[Just C is good. Include an example in at least one docstring to show how to get the pins without doing it all by hand]
+
 **V2. Raw queries get pins too.** `find_datasets` and the three `by_query` helpers
 gain `version_pins=` beside `allow_retracted=`, because they share `find`. The PLAN
 said to leave the `by_query` helpers alone; I'd add the argument since it costs one
 line each and answers your "could a raw query ask for a version". Agreed?
+
+[Agree]
 
 **V3. Search unchanged: fetch every version, choose locally.** I'd keep the search
 as it is, reversing the PLAN's "`to_search_plan` sends it", for the three reasons
@@ -324,10 +335,14 @@ nothing new). The one cost: a pinned old CMIP6 version is found only if a Solr o
 bridge search saved it, because STAC holds almost no old CMIP6 versions. The "not
 found" explanation will say so.
 
+[Agree]
+
 **V4. A pin whose dataset nothing found.** A note on the result ("2 pins matched no
 dataset this requirement selected: ..."), not an error. A lock file from one solve
 can be reused for a narrower requirement, so an unused pin is not always a mistake,
 but a typo has to be visible. Note, or error?
+
+[Note]
 
 **V5. When a pinned dataset is unusable, can another dataset take its place?**
 Example: `gn` is pinned to a version which has since been retracted, and `gr` is
@@ -345,15 +360,21 @@ The alternative is that an unhonoured pin fails its role outright. I'd let the
 substitute through with the note, because the pin was about *which version of gn*,
 not *use gn*. If you want "use gn", that is `rank` (or the query). Agreed?
 
+[Agree. The unused pin will show up in the result too so you can always see that a pin wasn't used]
+
 **V6. Move `VersionFilter` → `allow_retracted` into this step from 17.** I'd move it,
 for the reason above. It also deletes `LATEST_NOT_RETRACTED` here, a step earlier than
 "prefer the latest" exists as a ranking, which is fine because nothing outside tests
 uses it.
 
+[Yes move now]
+
 **V7. Sticky retraction.** A version is retracted if any saved document says so,
 never cleared by a later document. I'd do it, as a separate small PR straight before
 16, since it changes ingestion and every `find`, not just pins. Or do you know of
 ESGF un-retracting a version, which would make this wrong?
+
+[Agree with sticky retraction. Do it whenever you think]
 
 **V8. A cut-off date (D)?** `published_on_or_before="20210101"` is cheap (one SQL
 clause) and gives "the archive as of the paper" for CMIP6 and CMIP7 in one setting.
@@ -363,16 +384,22 @@ only to the datasets `find` chooses, **never to parents**: a child routinely pre
 every release of its parent (see *Pins and parents*), so a cut-off before the parent's
 first release would end the chain.
 
+[Keep it out forever. People can just use SolveResult.version_pins() to get their pins, we shouldn't pretend date based pinning will work]
+
 **V9. Fix version ordering here.** 8-digit dates above anything else, then
 descending. I'd fix it in this PR, since it is in the function this PR rewrites.
 Step 17 will then make "newest" one ranking among others, and keep this ordering as
 what "newest" means.
+
+[Agree]
 
 **V10. The CMIP5 dataset key.** A CMIP5 `id_project_specific` names a bundle of
 variables (`cmip5.output1.CSIRO-BOM.ACCESS1-0.historical.mon.atmos.Amon.r1i1p1`), so
 a CMIP5 pin needs the variable too. I'd accept `"<id>|<variable>"` for CMIP5 keys and
 plain `"<id>"` for CMIP6 and CMIP7, checked when the requirement is built. See also
 [X1](index.md#questions). Or key every project on `(id, variable)` for uniformity?
+
+[See answers in index.md]
 
 **V11. Does a child's pin carry to its parent?** No: the parent keeps the version its
 link chose, which already prefers a release from the child's own publication batch.
@@ -383,3 +410,7 @@ names; only a version that dataset does not have (or a retracted one, without
 every release of its parent (UKESM1-0-LL historical v20190406, piControl first
 released 20190410), so it would end real chains. This replaces the PLAN's "a pin on a
 child carries, a pin on a parent checks". Agreed?
+
+[Either do what you suggest here.
+
+A slightly better idea may be to say, "If you want to update a child-parent link, then you have to do that in the database via a fix. You can't pin parent versions as part of requirements." That keeps the choice of parent in one place (the database) rather than two (the database, with an override that does not follow the usual fixes path)]
