@@ -24,7 +24,6 @@ from esmporium.db.migrate import upgrade_to_head
 from esmporium.query import Query
 from esmporium.requirements import (
     Cardinality,
-    VersionFilter,
     all_of,
     leaf,
     requirement,
@@ -272,16 +271,12 @@ def test_everything_we_searched_for_is_findable_through_the_catalogue(
         assert [entry.id for entry in found] == [row.id]
 
 
-# TODO future: retraction is now said on the requirement
-# ([Requirement.versions][esmporium.requirements.Requirement.versions]) rather than
-# held on the catalogue, which was the first half of the move. What is still ahead is
-# recency becoming a *preference* rather than a filter -- see the note above
-# [VersionFilter][esmporium.requirements.VersionFilter] for the shape and what it
-# needs first. This test should survive that too: both versions are retracted here, so
-# there is nothing non-retracted left to fall back to however it is spelled. It is the
-# *superseded* case which moves, and
-# `test_latest_not_retracted_excludes_a_superseded_version` in
-# `tests/unit/db/test_database_catalogue.py` is where that lives.
+# TODO future: retraction is said on the requirement
+# ([Requirement.allow_retracted][esmporium.requirements.Requirement.allow_retracted]),
+# and the "latest only" filter is gone. What is still ahead is recency becoming a
+# *preference* (a version ranking) rather than "newest" being the only rule. This test
+# should survive that too: both versions are retracted here, so there is nothing
+# non-retracted left to fall back to however it is spelled.
 def test_a_retracted_dataset_drops_its_group_from_the_solve(migrated, selector, served):
     """
     The day-to-day question: a dataset retracted overnight stops satisfying anything
@@ -319,7 +314,7 @@ def test_a_retracted_dataset_drops_its_group_from_the_solve(migrated, selector, 
     # requirement -- the same catalogue answers both.
     assert len(saved_datasets(migrated)) == 2
     on_record = solve(
-        a_requirement(prefer={"processing_id": (TMIN,)}, versions=VersionFilter.ANY),
+        a_requirement(prefer={"processing_id": (TMIN,)}, allow_retracted=True),
         catalogue,
     )
     assert set(on_record.satisfied) == set(today.satisfied)

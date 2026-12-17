@@ -24,7 +24,6 @@ from esmporium.requirements import (
     UngroupableFacetError,
     UnmodelledFacetError,
     UnrankableFacetError,
-    VersionFilter,
     all_of,
     any_of,
     asked_facets,
@@ -960,9 +959,10 @@ class SpyCatalogue:
         self,
         query,
         *,
-        versions=VersionFilter.NOT_RETRACTED,
+        allow_retracted=False,
         needs_facets=None,
         needs_time_info=False,
+        **versions,
     ):
         """Find every dataset which matches a query, recording what was asked"""
         asked = asked_facets(query)
@@ -970,17 +970,22 @@ class SpyCatalogue:
             (
                 tuple(sorted(asked.modelled.items())),
                 tuple(sorted(asked.literal.items())),
-                versions,
+                allow_retracted,
                 None if needs_facets is None else frozenset(needs_facets),
             )
         )
 
         return self.catalogue.find(
             query,
-            versions=versions,
+            allow_retracted=allow_retracted,
             needs_facets=needs_facets,
             needs_time_info=needs_time_info,
+            **versions,
         )
+
+    def resolve(self, ref):
+        """Resolve a ref, as the catalogue wrapped does"""
+        return self.catalogue.resolve(ref)
 
 
 def test_each_leaf_is_looked_up_once_however_many_groups_there_are(dataset):
@@ -1082,7 +1087,7 @@ def test_the_same_facet_in_other_terms_is_a_different_question(dataset):
             id="prefer_other_terms",
         ),
         pytest.param(
-            {"versions": VersionFilter.ANY}, set(), id="versions-names-no-facet"
+            {"allow_retracted": True}, set(), id="allow-retracted-names-no-facet"
         ),
     ],
 )
@@ -1587,9 +1592,9 @@ def test_the_parent_lookup_is_told_which_versions_count(dataset):
     child, control = dataset(1), dataset(2, experiment="piControl")
     catalogue = Recording(entries=(child, control), parents={1: 2, 2: None})
 
-    solve(traced(versions=VersionFilter.ANY), catalogue)
+    solve(traced(allow_retracted=True), catalogue)
 
-    assert [each["versions"] for each in asked] == [VersionFilter.ANY]
+    assert [each["allow_retracted"] for each in asked] == [True]
     assert "experiment" in asked[0]["needs_facets"]
 
 

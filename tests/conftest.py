@@ -26,7 +26,6 @@ from esmporium.db import (
     VersionRecord,
 )
 from esmporium.headers import HeldBytesSource
-from esmporium.requirements import VersionFilter
 
 OPT_IN_MARKERS: dict[str, str] = {
     "network": "a third-party service over the network",
@@ -218,14 +217,18 @@ def reads_everything():
             self,
             query,
             *,
-            versions=VersionFilter.NOT_RETRACTED,
             needs_facets=None,
             needs_time_info=False,
+            **versions,
         ):
             """Find every dataset which matches a query, reading every document"""
             return self.catalogue.find(
-                query, versions=versions, needs_time_info=needs_time_info
+                query, needs_time_info=needs_time_info, **versions
             )
+
+        def resolve(self, ref):
+            """Resolve a ref, as the catalogue wrapped does"""
+            return self.catalogue.resolve(ref)
 
     return ReadsEverything
 

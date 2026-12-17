@@ -78,6 +78,7 @@ from esmporium.datasets.time import (
     widen_to_whole_steps,
     year_and_month,
 )
+from esmporium.datasets.versions import bare_version, newest_first
 
 __all__ = [
     "BRANCH_TIME_IN_CHILD_BY_PROJECT",
@@ -127,6 +128,7 @@ __all__ = [
     "UnknownProjectTimeAxisError",
     "UnknownTimeUnitsError",
     "VersionTimeRange",
+    "bare_version",
     "branch_point_on",
     "branch_time_in_child_convention",
     "canonical_calendar",
@@ -136,6 +138,7 @@ __all__ = [
     "convert_time_range",
     "fits_on",
     "has_no_time_axis",
+    "newest_first",
     "preferred_time_range",
     "projects_with_a_known_time_axis_vocabulary",
     "seconds_on_axis",

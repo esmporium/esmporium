@@ -22,7 +22,6 @@ from esmporium.db.schema import (
     RawDocVersionLink,
 )
 from esmporium.query import Query
-from esmporium.requirements import VersionFilter
 
 
 def test_finds_rows_in_a_migrated_database(engine):
@@ -95,4 +94,4 @@ def test_a_retracted_dataset_is_not_available_in_a_migrated_database(engine):
     catalogue = DatabaseCatalogue(engine)
 
     assert catalogue.find(Query(variable="tas")) == ()
-    assert len(catalogue.find(Query(variable="tas"), versions=VersionFilter.ANY)) == 1
+    assert len(catalogue.find(Query(variable="tas"), allow_retracted=True)) == 1

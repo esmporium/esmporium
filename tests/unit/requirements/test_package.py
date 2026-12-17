@@ -177,6 +177,7 @@ for name in sys.modules:
         # `cftime` at the point of use rather than at import, so loading it costs
         # nothing and needs nothing installed.
         "esmporium.datasets.time",
+        "esmporium.datasets.versions",
         "esmporium.formatting",
         "esmporium.query",
         "esmporium.query.canonical_query",

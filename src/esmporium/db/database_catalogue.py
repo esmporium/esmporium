@@ -4,13 +4,14 @@ The datasets we have stored, as the solver sees them
 [esmporium.requirements][] defines what a catalogue is.
 This identifies what datasets exist in the database which fulfil the requirement:
 it answers from the [Dataset][(m).Dataset] and [DatasetVersion][(m).DatasetVersion]
-rows a search saved, one entry per dataset, being the version a
-[VersionFilter][esmporium.requirements.VersionFilter] chose.
+rows a search saved, one entry per dataset, being the version
+[find_datasets][(m).find_datasets] chose.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,7 @@ from esmporium.datasets import (
     TimeRangeRecord,
 )
 from esmporium.db.parents_to_database import preferred_parent_info
+from esmporium.db.results_to_database import flushed_id
 from esmporium.db.schema import (
     Dataset,
     DatasetParentLink,
@@ -42,16 +44,20 @@ from esmporium.query import (
     facet_spec,
 )
 from esmporium.requirements import (
+    AmbiguousVersions,
     CatalogueEntry,
+    DatasetRef,
+    FoundDatasets,
     OwnBranch,
     ParentDeclaration,
     ParentLookup,
     ParentStatus,
     UnrecordedFacetError,
-    VersionFilter,
     asked_facets,
+    choose_version_per_dataset,
     matches_facets,
 )
+from esmporium.requirements.dataset_ref import resolve_against
 from esmporium.search.result_normalisation import (
     DEFAULT_NORMALISERS,
     VERBATIM_NORMALISERS,
@@ -85,25 +91,6 @@ class UnknownDatasetVersionError(LookupError):
         super().__init__(
             "No dataset version has id "
             f"{', '.join(map(str, self.dataset_version_ids))}."
-        )
-
-
-class UnknownVersionFilterError(ValueError):
-    """Raised when `versions` is not one of the version filters we know."""
-
-    def __init__(self, versions: object) -> None:
-        """
-        Initialise the error
-
-        Parameters
-        ----------
-        versions
-            What was asked for
-        """
-        self.versions = versions
-        known = ", ".join(repr(each.value) for each in VersionFilter)
-        super().__init__(
-            f"{versions!r} is not a version filter we know. Use one of: {known}."
         )
 
 
@@ -148,41 +135,6 @@ def facet_filters(
         raise UnrecordedFacetError(not_columns)
 
     return [col(getattr(Dataset, name)).in_(values) for name, values in facets.items()]
-
-
-def version_clause(versions: VersionFilter) -> ColumnElement[bool] | None:
-    """
-    Get the `where` clause which keeps only the versions a version filter allows
-
-    Parameters
-    ----------
-    versions
-        Which versions to keep. See
-        [VersionFilter][esmporium.requirements.VersionFilter].
-
-    Returns
-    -------
-    :
-        The clause, or `None` for
-        [VersionFilter.ANY][esmporium.requirements.VersionFilter], which filters nothing
-
-    Raises
-    ------
-    UnknownVersionFilterError
-        `versions` is not one of the settings we know
-    """
-    if versions == VersionFilter.ANY:
-        return None
-
-    if versions == VersionFilter.NOT_RETRACTED:
-        return col(DatasetVersion.retracted).is_(False)
-
-    if versions == VersionFilter.LATEST_NOT_RETRACTED:
-        return col(DatasetVersion.retracted).is_(False) & col(
-            DatasetVersion.is_latest
-        ).is_(True)
-
-    raise UnknownVersionFilterError(versions)
 
 
 def _spec_for(
@@ -550,6 +502,7 @@ def to_catalogue_entry(
 
     return CatalogueEntry(
         id=version.id,
+        dataset_id=dataset.id,
         version=version.version,
         is_latest=version.is_latest,
         retracted=version.retracted,
@@ -654,53 +607,32 @@ def _entries_from_rows(  # noqa: PLR0913 - one argument per thing reading a row 
     )
 
 
-def _newest_per_dataset(
-    rows: Iterable[tuple[Dataset, DatasetVersion]],
-) -> list[tuple[Dataset, DatasetVersion]]:
-    """
-    Keep the version which speaks for each dataset
-
-    Parameters
-    ----------
-    rows
-        Versions with their datasets, ordered by dataset, then by version string
-        descending, then by version ID ascending
-
-    Returns
-    -------
-    :
-        The first row of each dataset, i.e. its newest version by version string, in
-        the order the datasets came
-
-        Version strings are compared as strings, which is right for the dates ESGF
-        usually publishes and is noted as unreliable for CMIP5 replicas on
-        [DatasetVersion.version][(m).DatasetVersion]. Two versions which somehow carry
-        one version string resolve to the lower ID, the same way every time.
-    """
-    kept: dict[int | None, tuple[Dataset, DatasetVersion]] = {}
-    for dataset, version in rows:
-        kept.setdefault(dataset.id, (dataset, version))
-
-    return list(kept.values())
-
-
 def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be told
     session: Session,
     query: QueryProtocol,
     *,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
+    version_pins: Mapping[int, str] | None = None,
+    one_version_only: bool = False,
     needs_facets: Collection[str] | None = None,
     needs_time_info: bool = False,
     normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
     verbatim_normalisers: Mapping[str, NormaliseFunc] = VERBATIM_NORMALISERS,
     project_query_map: Mapping[str, type[QueryProtocol]] = PROJECT_QUERY_MAP_DEFAULT,
-) -> tuple[CatalogueEntry, ...]:
+) -> FoundDatasets:
     """
     Find every stored dataset which matches a query, as the version which speaks for it
 
-    The version is chosen here, once: the newest by version string which `versions`
-    accepts. Each entry *is* that version, and everything read from it afterwards --
-    its documents, its parent, and the facts recorded about it -- is that version's.
+    The version is chosen here, once, by
+    [choose_version_per_dataset][esmporium.requirements.choose_version_per_dataset]:
+    retracted versions dropped unless allowed, a pinned dataset kept to its pinned
+    version, then the newest of what is left. Each entry *is* that version, and
+    everything read from it afterwards -- its documents, its parent, and the facts
+    recorded about it -- is that version's.
+
+    Why there is no way to ask the search for one version: see
+    [to_search_plan][esmporium.search.to_search_plan]. Every version an index holds is
+    saved, and the choice is made here.
 
     The session-level primitive behind
     [DatabaseCatalogue.find][(m).DatabaseCatalogue], for a caller who wants one
@@ -714,9 +646,16 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
     query
         Query to match, in any query style
 
-    versions
-        Which of a dataset's versions count. See [VersionFilter][(m).VersionFilter].
-        A dataset with no version which counts is not found.
+    allow_retracted
+        Whether retracted versions count. A dataset with no version which counts is
+        not found.
+
+    version_pins
+        Dataset ID -> the only version of it which counts
+
+    one_version_only
+        Whether to report a dataset with several versions left, in `ambiguous`,
+        rather than take its newest
 
     needs_facets
         The facets the caller will ask the entries about. See
@@ -736,8 +675,11 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
     Returns
     -------
     :
-        One entry per matching dataset, being its chosen version, ordered by
-        [Dataset.id][(m).Dataset], which is the order the datasets were first saved in
+        One entry per matching dataset it could settle, being its chosen version,
+        ordered by [Dataset.id][(m).Dataset], which is the order the datasets were
+        first saved in; beside them, the datasets it could not settle and the pins it
+        could not honour. See
+        [FoundDatasets][esmporium.requirements.FoundDatasets].
 
         Each entry answers for `needs_facets` and for its columns; see
         [CatalogueEntry.facets_loaded][esmporium.requirements.CatalogueEntry.facets_loaded]
@@ -747,9 +689,6 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
     ------
     ClashingFacetsError
         `query` sets the same facet in more than one place
-
-    UnknownVersionFilterError
-        `versions` is not one of the settings we know
 
     UnknownRawDocFormatTagError
         A stored raw document's format tag has no flattener in `normalisers`
@@ -776,47 +715,61 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
         .where(*facet_filters(column_facets))
     )
 
-    version_is_ok = version_clause(versions)
-    if version_is_ok is not None:
-        statement = statement.where(version_is_ok)
+    # Every version of every matching dataset, retracted ones included: a pin on a
+    # retracted version has to be told apart from a pin on one we never held. By
+    # dataset ID, which is the order the datasets were saved in, so the result is
+    # stable; then by version ID, so that two versions carrying one version string
+    # resolve the same way every time.
+    by_dataset: dict[int, list[tuple[Dataset, DatasetVersion]]] = {}
+    for dataset, version in session.exec(
+        statement.order_by(col(Dataset.id), col(DatasetVersion.id))
+    ):
+        by_dataset.setdefault(flushed_id(dataset), []).append((dataset, version))
 
-    # By dataset ID, which is the order the datasets were saved in, so the result is
-    # stable; then newest version first within each, which is what
-    # `_newest_per_dataset` keeps.
-    rows = _newest_per_dataset(
-        session.exec(
-            statement.order_by(
-                col(Dataset.id),
-                col(DatasetVersion.version).desc(),
-                col(DatasetVersion.id).asc(),
+    choice = choose_version_per_dataset(
+        by_dataset.items(),
+        version_of=lambda row: row[1].version,
+        retracted_of=lambda row: row[1].retracted,
+        allow_retracted=allow_retracted,
+        version_pins=version_pins,
+        one_version_only=one_version_only,
+    )
+
+    def entries_of(
+        rows: Sequence[tuple[Dataset, DatasetVersion]],
+    ) -> tuple[CatalogueEntry, ...]:
+        entries = list(
+            _entries_from_rows(
+                session,
+                rows,
+                needs_facets=needs_facets,
+                matched_on_entry=matched_on_entry,
+                normalisers=normalisers,
+                verbatim_normalisers=verbatim_normalisers,
+                project_query_map=project_query_map,
             )
         )
-    )
+        if matched_on_entry:
+            # Matched here rather than in SQL, by the same function the in-memory
+            # catalogue uses, so that a facet only a raw document knows about is
+            # answered identically whichever catalogue is asked. Nothing here raises:
+            # a facet an entry cannot answer for reads as `None` and so does not
+            # match, which is what makes the answer the same whether or not any row
+            # got far enough to be asked.
+            entries = [entry for entry in entries if matches_facets(asked, entry)]
 
-    entries = list(
-        _entries_from_rows(
-            session,
-            rows,
-            needs_facets=needs_facets,
-            matched_on_entry=matched_on_entry,
-            normalisers=normalisers,
-            verbatim_normalisers=verbatim_normalisers,
-            project_query_map=project_query_map,
-        )
-    )
+        if needs_time_info:
+            return with_time_ranges(session, entries)
 
-    if matched_on_entry:
-        # Matched here rather than in SQL, by the same function the in-memory
-        # catalogue uses, so that a facet only a raw document knows about is answered
-        # identically whichever catalogue is asked. Nothing here raises: a facet an
-        # entry cannot answer for reads as `None` and so does not match, which is what
-        # makes the answer the same whether or not any row got far enough to be asked.
-        entries = [entry for entry in entries if matches_facets(asked, entry)]
+        return tuple(entries)
 
-    if needs_time_info:
-        return with_time_ranges(session, entries)
+    ambiguous = []
+    for dataset_id, rows in choice.ambiguous:
+        versions = entries_of(rows)
+        if versions:
+            ambiguous.append(AmbiguousVersions(dataset_id, versions))
 
-    return tuple(entries)
+    return FoundDatasets(entries_of(choice.chosen), ambiguous, choice.unhonoured_pins)
 
 
 PARENT_STATUS_BY_RESOLUTION: Mapping[ParentResolution, ParentStatus] = {
@@ -932,7 +885,7 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     session: Session,
     entry: CatalogueEntry,
     *,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
     needs_facets: Collection[str] | None = None,
     needs_time_info: bool = False,
     normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
@@ -946,7 +899,8 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     [DatasetParentLink][esmporium.db.schema.DatasetParentLink] records, i.e. the one
     [find_parents_by_id][esmporium.db.find_parents_by_id] chose (with its
     `version_chooser`) and then climbed from, so it is the release whose own parent is
-    recorded. `versions` is a check on that release rather than a choice of another.
+    recorded. `allow_retracted` is a check on that release rather than a choice of
+    another.
 
     The session-level primitive behind
     [DatabaseCatalogue.parent_of][(m).DatabaseCatalogue.parent_of], for a caller who
@@ -960,10 +914,10 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     entry
         Version whose parent is wanted. Only its `id` is read.
 
-    versions
-        Which versions count. A recorded parent version it does not accept is
+    allow_retracted
+        Whether a retracted parent version counts. A recorded parent version which is
+        retracted, when that is not allowed, is
         [NO_USABLE_VERSION][esmporium.requirements.ParentStatus.NO_USABLE_VERSION].
-        See [VersionFilter][esmporium.requirements.VersionFilter].
 
     needs_facets
         The facets the caller will ask the parent about
@@ -987,9 +941,6 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
     ------
     ParentLinkMissingError
         A parent row is marked resolved and no link records what to
-
-    UnknownVersionFilterError
-        `versions` is not one of the settings we know
     """
     rows = list(
         session.exec(
@@ -1030,9 +981,8 @@ def parent_of_version(  # noqa: PLR0913 - one argument per thing reading a row n
         .join(DatasetVersion, col(DatasetVersion.dataset_id) == col(Dataset.id))
         .where(col(DatasetVersion.id) == link.parent_dataset_version_id)
     )
-    version_is_ok = version_clause(versions)
-    if version_is_ok is not None:
-        statement = statement.where(version_is_ok)
+    if not allow_retracted:
+        statement = statement.where(col(DatasetVersion.retracted).is_(False))
 
     parent_rows = list(session.exec(statement))
     if not parent_rows:
@@ -1224,14 +1174,61 @@ def own_branches(
     return answers
 
 
+def resolve_dataset_ref(session: Session, ref: DatasetRef) -> int:
+    """
+    Get the ID of the one stored dataset a ref names
+
+    Parameters
+    ----------
+    session
+        Session to read with
+
+    ref
+        The ref
+
+    Returns
+    -------
+    :
+        Its [Dataset.id][(m).Dataset]
+
+    Raises
+    ------
+    DatasetRefNotFoundError
+        It names no dataset, or several
+
+    DatasetRefMismatchError
+        Its ID names a dataset its filters do not
+    """
+    statement = select(Dataset)
+    if ref.id is not None:
+        statement = statement.where(col(Dataset.id) == ref.id)
+    else:
+        statement = statement.where(
+            *(
+                col(getattr(Dataset, name)) == value
+                for name, value in ref.filters().items()
+            )
+        )
+
+    return resolve_against(
+        ref,
+        {
+            flushed_id(dataset): {
+                name: getattr(dataset, name) for name in DATASET_FACET_COLUMNS
+            }
+            for dataset in session.exec(statement)
+        },
+    )
+
+
 @dataclass(frozen=True)
 class DatabaseCatalogue:
     """
     A [Catalogue][esmporium.requirements.Catalogue] backed by our own database
 
     Answers from the [Dataset][(m).Dataset] and [DatasetVersion][(m).DatasetVersion]
-    rows a search saved, one entry per dataset, being the version the requirement's
-    [VersionFilter][esmporium.requirements.VersionFilter] chose, so
+    rows a search saved, one entry per dataset, being the version
+    [find_datasets][(m).find_datasets] chose, so
     [solve][esmporium.requirements.solve] can be run against everything found so far.
     Run the same requirement
     again tomorrow and the difference between the two
@@ -1288,14 +1285,16 @@ class DatabaseCatalogue:
     everything its documents record is reachable only through `other_terms`.
     """
 
-    def find(
+    def find(  # noqa: PLR0913 - one argument per thing a find has to be told
         self,
         query: QueryProtocol,
         *,
-        versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+        allow_retracted: bool = False,
+        version_pins: Mapping[int, str] | None = None,
+        one_version_only: bool = False,
         needs_facets: Collection[str] | None = None,
         needs_time_info: bool = False,
-    ) -> tuple[CatalogueEntry, ...]:
+    ) -> FoundDatasets:
         """
         Find every stored dataset which matches a query, as one version of each
 
@@ -1316,8 +1315,15 @@ class DatabaseCatalogue:
         query
             Query to match, in any query style
 
-        versions
-            Which of a dataset's versions count, and so which one each entry is.
+        allow_retracted
+            Whether retracted versions count
+
+        version_pins
+            Dataset ID -> the only version of it which counts
+
+        one_version_only
+            Whether to report a dataset with several versions left rather than take
+            its newest
 
         needs_facets
             The facets the caller will ask the entries about. See
@@ -1333,22 +1339,20 @@ class DatabaseCatalogue:
         Returns
         -------
         :
-            One entry per matching dataset, being its chosen version, in a stable
-            order
+            See [find_datasets][(m).find_datasets]
 
         Raises
         ------
         ClashingFacetsError
             `query` sets the same facet in more than one place
-
-        UnknownVersionFilterError
-            `versions` is not one of the version filters we know
         """
         with Session(self.engine) as session:
             return find_datasets(
                 session,
                 query,
-                versions=versions,
+                allow_retracted=allow_retracted,
+                version_pins=version_pins,
+                one_version_only=one_version_only,
                 needs_facets=needs_facets,
                 needs_time_info=needs_time_info,
                 normalisers=self.normalisers,
@@ -1356,11 +1360,36 @@ class DatabaseCatalogue:
                 project_query_map=self.project_query_map,
             )
 
+    def resolve(self, ref: DatasetRef) -> int:
+        """
+        Get the ID of the one stored dataset a ref names
+
+        Parameters
+        ----------
+        ref
+            The ref
+
+        Returns
+        -------
+        :
+            Its [Dataset.id][(m).Dataset]
+
+        Raises
+        ------
+        DatasetRefNotFoundError
+            It names no dataset, or several
+
+        DatasetRefMismatchError
+            Its ID names a dataset its filters do not
+        """
+        with Session(self.engine) as session:
+            return resolve_dataset_ref(session, ref)
+
     def parent_of(
         self,
         entry: CatalogueEntry,
         *,
-        versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+        allow_retracted: bool = False,
         needs_facets: Collection[str] | None = None,
         needs_time_info: bool = False,
     ) -> ParentLookup:
@@ -1374,9 +1403,9 @@ class DatabaseCatalogue:
         entry
             Version whose parent is wanted
 
-        versions
-            Which versions count, as a check on the parent version the link
-            records. See [VersionFilter][esmporium.requirements.VersionFilter].
+        allow_retracted
+            Whether a retracted parent version counts, as a check on the version the
+            link records
 
         needs_facets
             The facets the caller will ask the parent about
@@ -1395,18 +1424,60 @@ class DatabaseCatalogue:
         ------
         ParentLinkMissingError
             A parent row is marked resolved and no link records what to
-
-        UnknownVersionFilterError
-            `versions` is not one of the version filters we know
         """
         with Session(self.engine) as session:
             return parent_of_version(
                 session,
                 entry,
-                versions=versions,
+                allow_retracted=allow_retracted,
                 needs_facets=needs_facets,
                 needs_time_info=needs_time_info,
                 normalisers=self.normalisers,
                 verbatim_normalisers=self.verbatim_normalisers,
                 project_query_map=self.project_query_map,
             )
+
+
+def report_unsettled(found: FoundDatasets, logger: logging.Logger) -> FoundDatasets:
+    """
+    Log what a lookup could not settle, for a caller which goes on without it
+
+    The by-query helpers skip a dataset whose versions nothing chose between, and
+    a pinned dataset whose pinned version could not be used. A solve reports both in
+    its result; these have no result to put them in, so they are warnings.
+
+    Parameters
+    ----------
+    found
+        What a lookup found
+
+    logger
+        Where to log
+
+    Returns
+    -------
+    :
+        `found`, unchanged, so this wraps a call
+    """
+    for each in found.ambiguous:
+        logger.warning(
+            "skipped dataset #%s: it has several versions left (%s) and nothing "
+            "chooses between them",
+            each.dataset_id,
+            ", ".join(entry.version for entry in each.versions),
+            extra={
+                "dataset_id": each.dataset_id,
+                "versions": [entry.version for entry in each.versions],
+            },
+        )
+
+    for pin in found.unhonoured_pins:
+        logger.warning(
+            "skipped dataset #%s: it is pinned to %s, which %s",
+            pin.dataset_id,
+            pin.version,
+            pin.reason,
+            extra={"dataset_id": pin.dataset_id, "version": pin.version},
+        )
+
+    return found
