@@ -43,44 +43,51 @@ Two separate moments, as for parents:
     candidates: every aux version found             none recorded → NEEDS_FIND_AUX
     a LINKER decides which one, if any:             NONE_FOUND    → missing aux
       SameRun()            built in                 FOUND         → its aux
-      SameModelGrid()      built in, default      optional checks the user injects
-      your own             injected                 (e.g. "only from the same run")
-    record ONE link (or NONE_FOUND)               required? → unsatisfied / a note
+      SameModelGrid()      built in, default      required? → unsatisfied / a note
+      your own             injected
+    record ONE link (or NONE_FOUND)
 ```
 
 **At link time** the question is "which aux version goes with this data version?",
 and the answer is decided by a linker, which can be injected. **At solve time** the
-question is only "is there a linked aux, and is it acceptable to this analysis?". There
-is no ladder and no `widest` in a requirement.
+question is only "is there a linked aux, or isn't there?". **A requirement cannot say
+where an aux may come from**: no ladder, no `widest`, no "same run only". That is
+decided once, in the database, by the linker.
 
 ## Your three modes
 
-| Mode | What you said | How it is written |
-|---|---|---|
-| 1. Aux per run | "aux for each dataset, from its own run" | `Aux("sftlf", required=True, accept=(SameRunOnly(),))` |
-| 2. Aux per model, one to many | "any aux for the model will do" | `Aux("sftlf", required=True)` |
-| 3. Aux if any, fine if none | "carry on without it, e.g. cos(latitude), and tell me" | `Aux("areacella", required=False)` |
+Two of the three are chosen **when linking**, not in the requirement:
 
-Mode 1 is a check the user injects on the link (see [In a requirement](#in-a-requirement)),
-which works because the default linker always prefers the closest candidate: if the
-run has its own aux, that is what got linked.
+| Mode | What you said | Where it is decided |
+|---|---|---|
+| 1. Aux per run | "aux for each dataset, from its own run" | link time: `find_aux_by_id(..., linker=SameRun())` |
+| 2. Aux per model, one to many | "any aux for the model will do" | link time: `find_aux_by_id(...)` (`SameModelGrid()`, the default) |
+| 3. Aux if any, fine if none | "carry on without it, e.g. cos(latitude), and tell me" | the requirement: `Aux("areacella", required=False)` |
+
+The requirement says only *which* aux variable and whether it is `required`:
+`Aux("sftlf", required=True)` reads the same in modes 1 and 2, and the answer differs
+because the links differ.
 
 Worked on one group, UKESM1-0-LL r1i1p1f1, `nbp` needing `sftlf`. UKESM1-0-LL
-published `sftlf` for piControl only:
+published `sftlf` for piControl only. The requirement is `Aux("sftlf", required=True)`
+throughout:
 
 ```text
-  find_aux_by_id with SameModelGrid() (the default) records:
+  mode 1: find_aux_by_id(..., linker=SameRun()) records:
+    nbp 1pctCO2   r1i1p1f1 gn v20190627  ──►  NONE_FOUND
+    nbp piControl r1i1p1f1 gn v20190827  ──►  sftlf piControl r1i1p1f1 gn v20190705
+    solve → unsatisfied: "no sftlf linked for UKESM1-0-LL 1pctCO2 r1i1p1f1 gn
+            (linked by SameRun)"
+
+  mode 2: find_aux_by_id(...) (SameModelGrid) records:
     nbp 1pctCO2   r1i1p1f1 gn v20190627  ──►  sftlf piControl r1i1p1f1 gn v20190705
     nbp piControl r1i1p1f1 gn v20190827  ──►  sftlf piControl r1i1p1f1 gn v20190705
                                               (one aux version serving both)
+    solve → satisfied, explanation: "nbp's sftlf is piControl r1i1p1f1's"
 
-  mode 1  accept=(SameRunOnly(),)
-          control.nbp ✔ (own run), nbp ✘ (its aux is piControl's)
-          → unsatisfied: "the sftlf linked to UKESM1-0-LL 1pctCO2 r1i1p1f1 is from
-            piControl r1i1p1f1, not the same run"
-  mode 2  both ✔ → satisfied, explanation: "nbp's sftlf is piControl r1i1p1f1's"
-  mode 3  for a model with no areacella anywhere (11% of CMIP6 tas data, measured):
-          → satisfied, listed in result.missing_aux: "no areacella for <model> gn"
+  mode 3: Aux("areacella", required=False), for a model with no areacella anywhere
+          (11% of CMIP6 tas data, measured): NONE_FOUND under either linker
+    solve → satisfied, listed in result.missing_aux: "no areacella for <model> gn"
 ```
 
 Two things hold in every mode:
@@ -292,13 +299,11 @@ requirement(
 |---|---|---|
 | `variable` | the aux variable, named explicitly | required |
 | `role` | what it is filed under, below the leaf | the variable |
-| `required` | no acceptable aux → the leaf is unsatisfied (`True`), or satisfied and listed in `missing_aux` (`False`) | required, no default |
-| `accept` | checks the user injects on a linked aux, each `(data, aux) -> reason or None`, stored by import path | `()`: any linked aux is fine |
+| `required` | no linked aux → the leaf is unsatisfied (`True`), or satisfied and listed in `missing_aux` (`False`) | required, no default |
 | `for_lineage` | whether each lineage member needs its own | `True` |
 
-One built-in check, `SameRunOnly()` (same experiment and variant; for CMIP5 same
-experiment). Users can write others ("not a paleo experiment", "same physics index")
-the same way as rankers.
+Nothing on `Aux` says where the aux may come from: that is the linker's job, at link
+time ([A16](#decisions)).
 
 ### Roles
 
@@ -321,18 +326,18 @@ by version.
 | The link says | `required=True` | `required=False` |
 |---|---|---|
 | nobody has looked yet | `couldnt_answer`, `NEEDS_FIND_AUX`, inputs for `find_aux_by_id` | the same: "absent" would be a guess (the rule step 13 set for `optional`) |
-| `FOUND`, passes every `accept` check | role filled; explanation names where it came from when not the same run ("from piControl r1i1p1f1") | the same |
-| `FOUND`, fails an `accept` check | unsatisfied, naming the check's reason | satisfied, in `missing_aux` with the reason |
+| `FOUND` | role filled; explanation names where it came from when not the same run ("from piControl r1i1p1f1") | the same |
 | `FOUND`, but that aux version is retracted (`allow_retracted=False`) | unsatisfied, naming the version and saying to re-link | satisfied, in `missing_aux` |
-| `NONE_FOUND` | unsatisfied: "no sftlf for UKESM1-0-LL gn" | satisfied, in `missing_aux`: the mode-3 case |
+| `NONE_FOUND` | unsatisfied: "no sftlf linked for UKESM1-0-LL 1pctCO2 r1i1p1f1 gn", naming the linker that looked | satisfied, in `missing_aux`: the mode-3 case |
 | `AMBIGUOUS` | `ambiguous`, naming the tied candidates | the same |
 
 Step 16's version pins and step 17's `version_rank` do **not** apply to aux: the link
 names the version ([A8](#decisions)). `allow_retracted` is applied as a check on the
 linked version, as `parent_of` does for parents since R3.
 
-`SolveResult.missing_aux` lists, per group, each data version without acceptable aux:
-its role, the aux variable, and why (none found, or which check failed)
+`SolveResult.missing_aux` lists, per group, each data version without aux: its role,
+the aux variable, and why (none found by which linker, or the linked version is
+retracted)
 ([A9](#decisions)). The same is in the notes, in words.
 
 ## The PR split
@@ -364,7 +369,7 @@ The data half, with no requirement change, as step 10 was for ancestry.
 
 ### 18b: `Aux` in requirements
 
-- `requirements/relations.py`: `Aux`, the `AuxCheck` protocol, `SameRunOnly`.
+- `requirements/relations.py`: `Aux`.
 - `requirements/tree.py`: `Leaf.aux`, `.with_aux()` (pushes down like
   `with_constraints`, adding), aux role paths in `role_paths` and `walk_leaves`,
   duplicate-aux-role detection.
@@ -427,7 +432,7 @@ naming a variable. See [A19](#questions).
 | `requirements/aux_linking.py` (new) | linkers | | |
 | `db/aux_to_database.py` (new) | `find_aux_by_id` | | applies `AuxFix` |
 | `fixes/aux.py` (new) | | | `AuxFix`, `AUX_FIXES` |
-| `requirements/relations.py` | | `Aux`, `AuxCheck`, `SameRunOnly` | |
+| `requirements/relations.py` | | `Aux` | |
 | `requirements/tree.py` | | `Leaf.aux`, `with_aux`, roles | |
 | `requirements/catalogue.py` | | `aux_of`, `AuxLookup` | |
 | `db/database_catalogue.py` | | `aux_of` | header read for `cell_measures` |
@@ -452,7 +457,7 @@ live test (`SearchESGF` mark) for UKESM1-0-LL.
 `test_land_and_ocean_fractions`, `test_missing_required_aux`,
 `test_optional_aux_missing_listed_in_missing_aux`,
 `test_aux_not_looked_for_is_couldnt_answer_even_when_optional`,
-`test_same_run_only_rejects_another_runs_aux`, `test_injected_aux_check_round_trips`,
+`test_none_found_names_the_linker`,
 `test_retracted_linked_aux`, `test_ambiguous_link_is_ambiguous`,
 `test_aux_for_lineage_members`, `test_aux_only_for_the_anchor_when_for_lineage_false`,
 `test_one_aux_serves_many_roles`, `test_aux_role_defaults_to_variable`,
@@ -497,15 +502,9 @@ Answered on the `-zn` branch, 2026-12-17.
 | A13 | Physics index required? | Not by `SameModelGrid` (preferred by its ranking); injectable |
 | A14 | CMIP5 ladder | Covered by the two built-in linkers |
 | A15 | Retire `via`, `match`, `MatchLevels` | Yes |
-| (new) | Can a requirement still insist on same-run aux? | Yes, by injecting a check: `accept=(SameRunOnly(),)` |
+| A16 | Can a requirement insist on same-run aux? | No. Where an aux may come from is decided only at link time, by the linker injected into `find_aux_by_id` (`SameRun()` for mode 1). `Aux` has no such field |
 
 ## Questions
-
-**A16. Mode 1 as a check on the link.** `Aux(..., accept=(SameRunOnly(),))` refuses a
-linked aux from another run. This relies on the linker preferring the run's own aux,
-which both built-ins do. With a user's linker that does not, `SameRunOnly` could
-refuse a link while a same-run aux exists; the message would say to re-link with
-`SameRun()`. I think that is acceptable for something injected. Agreed?
 
 **A17. A tie left by a user's ranking.** Recorded as `AMBIGUOUS` at link time and
 reported `ambiguous` at solve time, naming the candidates, rather than the linker
@@ -522,8 +521,11 @@ one matching the data's frequency?
 asking for enrichment, only for area variables. Agreed, or should a mismatch fail a
 `required` aux?
 
-**A20. One linking policy per database.** Because a data version has one link per aux
-variable, two analyses wanting different linkers on one database cannot both have
-their way; `relink=True` replaces links. With mode 1 done by a check (A16), I don't
-expect this to matter: link once with `SameModelGrid`, and check per analysis. Agreed,
-or do you want links recorded per linker?
+**A20. One linking policy per database.** A data version has one link per aux
+variable, so the database holds one answer to "per run or per model?" at a time, and
+every requirement solved against it gets that answer. Switching is
+`find_aux_by_id(..., linker=SameRun(), relink=True)`, which replaces the links. I'd
+accept this: it is the same as parents (one parent link per version, changed by a
+fix), and it keeps "where aux comes from" in one place. The alternative, links
+recorded per linker with the requirement naming which linker's links to read, puts
+the choice back into the requirement. Agreed?
