@@ -14,10 +14,17 @@ from typing import TYPE_CHECKING
 from esmporium.datasets import (
     NO_SPAN_STATUSES,
     InformationSource,
+    TimeRange,
     TimeRangeRecord,
+    TimeStep,
+    UnknownProjectTimeAxisError,
+    has_no_time_axis,
     preferred_time_range,
+    projects_with_a_known_time_axis_vocabulary,
+    year_and_month,
 )
 from esmporium.formatting import readable_list
+from esmporium.requirements.catalogue import set_facets
 from esmporium.requirements.constraints import (
     ISSUE_TRACKER_URL,
     Degraded,
@@ -33,6 +40,7 @@ from esmporium.requirements.constraints import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from esmporium.query import QueryCanonical
     from esmporium.requirements.catalogue import CatalogueEntry
 
 
@@ -302,3 +310,86 @@ def worst_outcome(outcomes: Sequence[Outcome]) -> Outcome:
     ]
 
     return Pass(joined_messages(commented))
+
+
+def selects_only_data_without_a_time_axis(
+    query: QueryCanonical,
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """
+    Determine whether a leaf's query can only select data which has no time axis
+
+    The build-time half of refusing fixed fields, shared by every check on time: a
+    leaf which can *only* select them is a mistake in the requirement, while one which
+    selects them among others is judged when it is solved.
+
+    Parameters
+    ----------
+    query
+        The query the leaf will be solved with
+
+    Returns
+    -------
+    :
+        The reporting intervals asked for and the projects they were judged against,
+        if every dataset the query can select has no time axis, else `None`
+
+        `None` too when the query names no reporting interval, so can select anything,
+        and when a project it names has no known vocabulary: whether such a project
+        has a time axis is not something to guess, and the solve says so against the
+        datasets it finds.
+    """
+    asked = set_facets(query)
+    intervals = asked.get("reporting_interval")
+    if not intervals:
+        return None
+
+    # Every project the query names, or -- where it names none, so the query spans the
+    # archive -- every project we can answer for.
+    projects = asked.get("project") or tuple(
+        sorted(projects_with_a_known_time_axis_vocabulary())
+    )
+    try:
+        no_time_axis = all(
+            has_no_time_axis(project, interval)
+            for project in projects
+            for interval in intervals
+        )
+    except UnknownProjectTimeAxisError:
+        return None
+
+    if not no_time_axis:
+        return None
+
+    return tuple(sorted(intervals)), tuple(sorted(projects))
+
+
+def described_range(time_range: TimeRange) -> str:
+    """
+    Describe a range for a message, as dates where it is counted in months or years
+
+    Parameters
+    ----------
+    time_range
+        The range
+
+    Returns
+    -------
+    :
+        First and last step, inclusive, e.g. `1850-01 to 2014-12` or `1850 to 2014`,
+        or the half-open values and their units on a dated axis
+    """
+    axis = time_range.axis
+    start = int(time_range.start.value)
+    last = int(time_range.end_exclusive.value) - 1
+    if axis.units.is_natural and axis.units.step is TimeStep.MONTHS:
+        first_year, first_month = year_and_month(start)
+        last_year, last_month = year_and_month(last)
+        return f"{first_year}-{first_month:02d} to {last_year}-{last_month:02d}"
+
+    if axis.units.is_natural and axis.units.step is TimeStep.YEARS:
+        return f"{start} to {last}"
+
+    return (
+        f"[{time_range.start.value}, {time_range.end_exclusive.value}) "
+        f"{axis.units}, calendar {axis.calendar!r}"
+    )

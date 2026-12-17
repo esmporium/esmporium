@@ -157,6 +157,13 @@ from esmporium.requirements.solve import (
     group_facets,
     solve,
 )
+from esmporium.requirements.spans import (
+    Spans,
+    SpansLengthError,
+    SpansNeedsATimeAxisError,
+    SpansNotInLineageError,
+    SpansOnAScopeError,
+)
 from esmporium.requirements.tree import (
     AllOf,
     AnyOf,
@@ -275,6 +282,11 @@ __all__ = [
     "SiblingOfItsOwnKindError",
     "Solution",
     "SolveResult",
+    "Spans",
+    "SpansLengthError",
+    "SpansNeedsATimeAxisError",
+    "SpansNotInLineageError",
+    "SpansOnAScopeError",
     "UngroupableFacetError",
     "UnknownReferenceError",
     "UnloadedFacetError",

@@ -30,9 +30,7 @@ from esmporium.datasets import (
     TimeAxis,
     TimeRange,
     TimeRangeRecord,
-    TimeStep,
     preferred_time_range,
-    year_and_month,
 )
 from esmporium.formatting import readable_list
 from esmporium.requirements.catalogue import CatalogueEntry
@@ -49,6 +47,7 @@ from esmporium.requirements.constraints import (
 )
 from esmporium.requirements.recorded_ranges import (
     bounds_were_read,
+    described_range,
     is_natural,
     needs_enrichment,
     no_judgeable_range,
@@ -646,7 +645,7 @@ def _compare(
 
     ranges = [_range_of(record) for record in chosen]
     each_range = "; ".join(
-        f"{each.label} {_described(time_range)}"
+        f"{each.label} {described_range(time_range)}"
         for each, time_range in zip(involved, ranges, strict=True)
     )
     starts = {time_range.start.value for time_range in ranges}
@@ -663,40 +662,8 @@ def _compare(
 
     return Degraded(
         _with_sources(
-            f"they share only {_described(shared)}: {each_range}", involved, chosen
+            f"they share only {described_range(shared)}: {each_range}", involved, chosen
         )
-    )
-
-
-def _described(time_range: TimeRange) -> str:
-    """
-    Describe a range for a message, as dates where it is counted in months or years
-
-    Parameters
-    ----------
-    time_range
-        The range
-
-    Returns
-    -------
-    :
-        First and last step, inclusive, e.g. `1850-01 to 2014-12` or `1850 to 2014`,
-        or the half-open values and their units on a dated axis
-    """
-    axis = time_range.axis
-    start = int(time_range.start.value)
-    last = int(time_range.end_exclusive.value) - 1
-    if axis.units.is_natural and axis.units.step is TimeStep.MONTHS:
-        first_year, first_month = year_and_month(start)
-        last_year, last_month = year_and_month(last)
-        return f"{first_year}-{first_month:02d} to {last_year}-{last_month:02d}"
-
-    if axis.units.is_natural and axis.units.step is TimeStep.YEARS:
-        return f"{start} to {last}"
-
-    return (
-        f"[{time_range.start.value}, {time_range.end_exclusive.value}) "
-        f"{axis.units}, calendar {axis.calendar!r}"
     )
 
 

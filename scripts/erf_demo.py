@@ -23,8 +23,10 @@ Two ways of comparing a run with its control, chosen with `--transient`:
 - **timeslice** (the default): piClim-4xCO2 against piClim-control, year for year, so
   each variable carries `SameTimeRange(roles=("self", "control"))`. The loop is
   solve, then `enrich_by_id` for the ranges the check asks for, then solve again.
-- **transient**: piClim-histall over 1850 to 2014 or later against the mean of a
-  30-year piClim-control, so no check on time and nothing to enrich.
+- **transient**: piClim-histall over 1850 to 2014 or later against the mean of
+  piClim-control, so each control carries
+  `Spans(role="control", at_least=30 years)`: long enough to average. The same loop
+  enriches the controls' ranges before it can say.
 
 What to expect, from CMIP6 as published on 2026-12-16:
 
@@ -61,6 +63,7 @@ from pathlib import Path
 from sqlalchemy import Engine
 from sqlmodel import Session, create_engine
 
+from esmporium.datasets import TimeDelta, TimeStep
 from esmporium.db import (
     DatabaseCatalogue,
     ReadLocation,
@@ -78,6 +81,7 @@ from esmporium.requirements import (
     SiblingFixes,
     SiblingFixKey,
     SolveResult,
+    Spans,
     all_of,
     leaf,
     no_sibling_fixes,
@@ -107,8 +111,9 @@ def erf(model: str, *, transient: bool) -> Requirement:
         The CMIP6 model
 
     transient
-        Whether to ask for piClim-histall, with no check on time, rather than
-        piClim-4xCO2, checked year for year against its control
+        Whether to ask for piClim-histall, whose control has to be at least 30
+        years long, rather than piClim-4xCO2, checked year for year against its
+        control
 
     Returns
     -------
@@ -118,7 +123,11 @@ def erf(model: str, *, transient: bool) -> Requirement:
     radiation = all_of(
         *(leaf(Query(variable=variable), variable) for variable in RADIATION)
     ).with_lineage(SIBLING_CONTROL)
-    if not transient:
+    if transient:
+        radiation = radiation.with_constraints(
+            Spans(role="control", at_least=TimeDelta(30, TimeStep.YEARS))
+        )
+    else:
         radiation = radiation.with_constraints(SameTimeRange(roles=("self", "control")))
 
     return requirement(
