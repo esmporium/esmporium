@@ -116,7 +116,7 @@ interpreted.
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
 | **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
 | 15 | `Sibling` | 3 | 14 | done · [#92](https://github.com/esmporium/esmporium/pull/92) |
-| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | ready |
+| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | done · [#96](https://github.com/esmporium/esmporium/pull/96) |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
@@ -185,6 +185,7 @@ the constraint at once.
 | [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
 | [#92](https://github.com/esmporium/esmporium/pull/92) | `Sibling`: `Sibling` and `sibling_query`, the control found by facets (same model and physics index, preferably the same variant then institution, the variable reported the same way), ties left ambiguous; per-project `SiblingMatcher`s, overridable through `solve`'s `sibling_matchers`; sibling fixes (`SiblingFix`, `SiblingFixKey`, `sibling_fixes_from_mapping`) through `solve`'s `sibling_fixes`, re-exported from `esmporium.fixes`; `SameTimeRange` allowed on a leaf with a lineage; sibling queries in the search plan; parent `fixes_from_mapping` and `fixes=` renamed `parent_fixes_from_mapping` and `parent_fixes=`; use cases 09 and 10; scene 10 of `scripts/requirements_solve_demo.py`; `scripts/erf_demo.py`, ERF against live ESGF | 15 | done |
 | [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built; `FileTimeRange.calendar_raw` keeps the name as published | 14a | done |
+| [#96](https://github.com/esmporium/esmporium/pull/96) | `Spans`: one dataset at least so long, optionally inside a half-open window of two `TimePoint`s, with an `ideal_at_least`; on a leaf with or without a lineage, refused as a scope's own constraint; the fixed-fields build check and `described_range` moved into `recorded_ranges.py`; use cases 01, 02 and 09; `erf_demo.py --transient` enriches and checks the control | 15b | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1795,39 +1796,12 @@ range, and they never will. So step 15 gave 09 no time check at all, and a
 piClim-control of any length is accepted. What the analysis needs is "the control
 is at least 30 years long", which is a check on one dataset by itself.
 
-**Shape, a sketch to settle when we get there:**
-
-- `Spans(role="control", at_least=TimeDelta(30, TimeStep.YEARS))`, a constraint
-  that reads time information, in its own module beside `covers.py` and
-  `same_time_range.py`. It shares range reading with them through
-  `recorded_ranges.py` and imports nothing from `covers.py`.
-- Outcomes: long enough passes. Shorter fails, naming the length it has. No range
-  recorded is `NeedsEnrichment`, asking for the same fact `Covers` and
-  `SameTimeRange` ask for. A length it cannot compare, such as a count of months
-  against years with no calendar to convert by, is `MissingFeature`.
-- Where it goes: on a leaf, naming `self` or a lineage member (`control`, `end`,
-  `chain.<i>`), as the leaf form of `SameTimeRange` does. Unlike `SameTimeRange`, a
-  leaf without a lineage is fine, because one dataset is enough to measure.
-  "piControl at least 500 years" (`end` of an `Ancestors`) is the same check.
-
-**Open questions:**
-
-- Should a shorter dataset fail, or degrade with an `ideal_at_least`, as `Covers`
-  has `min_overlap` and `ideal_min_overlap`?
-- Is an `at_most` wanted?
-- Does a gap in the range fail, as it does for `SameTimeRange`?
-- Is 30 years whole years on the natural axis, or the extent of the dated range?
-  `TimeDelta.in_steps` already makes 360 months equal 30 years.
-- **Check live first:** are any published piClim-control runs shorter than 30
-  years? Known so far: most are 30, CESM2-WACCM 32 to 33, NorESM2-LM p2 90.
-
-Use case: `09-erf-transient` gains `Spans(role="control", at_least=30 years)` on
-each leaf, and `scripts/erf_demo.py --transient` runs the enrich loop as the
-timeslice case already does.
-
-Tests: `test_spans_passes_a_long_enough_dataset`,
-`test_spans_fails_naming_the_length`, `test_spans_asks_for_enrichment_without_a_range`,
-`test_spans_on_a_sibling_measures_the_sibling`, `test_spans_on_a_plain_leaf`.
+**Done in [#96](https://github.com/esmporium/esmporium/pull/96)**, as planned in
+[15b-spans.md](docs/further-background/plan-15b-to-18/15b-spans.md) (decisions S1 to
+S10). `Spans(role=..., at_least=..., ideal_at_least=..., within=...)`: a gap fails, a
+window is two `TimePoint`s, half-open, and there is no `at_most` and no relative
+length. Use cases 01 (80 years), 02 (150 years) and 09 (the control, 30 years) carry
+it; 15c moves 01 and 02 to `SpansFromBranchPoint`.
 
 ## 16. Version pinning
 
