@@ -114,6 +114,32 @@ CREATE INDEX ix_datasetchange_dataset_version_id ON datasetchange (dataset_versi
 
 CREATE INDEX ix_datasetchange_search_run_id ON datasetchange (search_run_id);
 
+CREATE TABLE datasetversionauxlink (
+	id INTEGER NOT NULL,
+	dataset_version_id INTEGER NOT NULL,
+	aux_variable VARCHAR NOT NULL,
+	status VARCHAR NOT NULL,
+	aux_dataset_version_id INTEGER,
+	linker VARCHAR NOT NULL,
+	basis VARCHAR NOT NULL,
+	candidates INTEGER NOT NULL,
+	tied_dataset_version_ids VARCHAR NOT NULL,
+	source VARCHAR NOT NULL,
+	recorded_at DATETIME NOT NULL,
+	CONSTRAINT pk_datasetversionauxlink PRIMARY KEY (id),
+	CONSTRAINT uq_datasetversionauxlink_dataset_version_id_aux_variable UNIQUE (dataset_version_id, aux_variable),
+	CONSTRAINT fk_datasetversionauxlink_dataset_version_id_datasetversion FOREIGN KEY(dataset_version_id) REFERENCES datasetversion (id),
+	CONSTRAINT fk_datasetversionauxlink_aux_dataset_version_id_datasetversion FOREIGN KEY(aux_dataset_version_id) REFERENCES datasetversion (id)
+);
+
+CREATE INDEX ix_datasetversionauxlink_aux_dataset_version_id ON datasetversionauxlink (aux_dataset_version_id);
+
+CREATE INDEX ix_datasetversionauxlink_aux_variable ON datasetversionauxlink (aux_variable);
+
+CREATE INDEX ix_datasetversionauxlink_dataset_version_id ON datasetversionauxlink (dataset_version_id);
+
+CREATE INDEX ix_datasetversionauxlink_status ON datasetversionauxlink (status);
+
 CREATE TABLE datasetversiondatanodelink (
 	id INTEGER NOT NULL,
 	dataset_version_id INTEGER NOT NULL,
