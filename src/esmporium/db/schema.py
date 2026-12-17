@@ -2256,7 +2256,7 @@ class AuxLinkSource(str, Enum):
     """An [AuxLinker][esmporium.requirements.AuxLinker]'s rule"""
 
     FIX = "fix"
-    """A fix, which a person wrote"""
+    """An [AuxFix][esmporium.fixes.AuxFix], which a person wrote"""
 
 
 class DatasetVersionAuxLink(EsmporiumBase, table=True):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from esmporium.datasets import TIME_RANGE_STATUS_BY_NO_RANGE_REASON, TimeRangeStatus
 from esmporium.db.aux_to_database import (
+    AuxFixError,
     AuxLinkReport,
     AuxSearcher,
     AuxSearchGroup,
@@ -321,6 +322,7 @@ __all__ = [
     "AmbiguousFileAttributionError",
     "AmbiguousParent",
     "AmbiguousParentVersion",
+    "AuxFixError",
     "AuxLinkReport",
     "AuxLinkSource",
     "AuxLinkStatus",
