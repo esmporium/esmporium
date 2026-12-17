@@ -29,6 +29,7 @@ from esmporium.query import (
     to_canonical,
 )
 from esmporium.requirements.dataset_ref import DatasetRef, resolve_against
+from esmporium.requirements.ranking import DEFAULT_VERSION_RANK, Ranker, best_by
 
 
 # A note for developers:
@@ -1013,9 +1014,10 @@ class FoundDatasets(tuple[CatalogueEntry, ...]):
 
     A tuple of the entries, so it reads as one, carrying beside them:
 
-    - [ambiguous][(c).ambiguous]: datasets with several versions left and nothing to
-      choose between them (`one_version_only`). Reported, never an error, so a lookup
-      over 40 models lists every such dataset at once and answers for the rest.
+    - [ambiguous][(c).ambiguous]: datasets whose versions are still tied after every
+      version ranker (always, with `version_rank=()`, when more than one is left).
+      Reported, never an error, so a lookup over 40 models lists every such dataset at
+      once and answers for the rest.
     - [unhonoured_pins][(c).unhonoured_pins]: pinned datasets which matched, and whose
       pinned version is not held or is retracted. They are not found at all.
     """
@@ -1080,7 +1082,7 @@ def choose_version_per_dataset(  # noqa: PLR0913 - the versions, and how to read
     retracted_of: Callable[[VersionT], bool],
     allow_retracted: bool = False,
     version_pins: Mapping[int, str] | None = None,
-    one_version_only: bool = False,
+    best: Callable[[Sequence[VersionT]], Sequence[VersionT]] | None = None,
 ) -> VersionChoice[VersionT]:
     """
     Choose one version of each dataset, the one rule both catalogues apply
@@ -1090,10 +1092,9 @@ def choose_version_per_dataset(  # noqa: PLR0913 - the versions, and how to read
     1. retracted versions are dropped, unless `allow_retracted`;
     2. a pinned dataset keeps **only** its pinned version; if that is not held, or
        was dropped in 1, the dataset is not found and the pin is reported;
-    3. the newest of what is left is the dataset's version, by
-       [newest_first][esmporium.datasets.newest_first] -- or, with
-       `one_version_only`, a dataset with more than one version left is reported as
-       ambiguous rather than settled by "newest".
+    3. `best` narrows what is left to the versions tied best; one left is the
+       dataset's version, and more than one is reported as ambiguous rather than
+       settled quietly.
 
     Parameters
     ----------
@@ -1113,9 +1114,11 @@ def choose_version_per_dataset(  # noqa: PLR0913 - the versions, and how to read
     version_pins
         Dataset ID -> the only version of it which counts, without a leading `v`
 
-    one_version_only
-        Whether to report a dataset with several versions left rather than choose
-        the newest
+    best
+        Which of a dataset's versions are tied best, e.g. by a requirement's
+        [version_rank][esmporium.requirements.Requirement.version_rank]. `None`, the
+        default, is the newest by [newest_first][esmporium.datasets.newest_first],
+        which never ties
 
     Returns
     -------
@@ -1153,12 +1156,12 @@ def choose_version_per_dataset(  # noqa: PLR0913 - the versions, and how to read
             continue
 
         ordered = sorted(usable, key=lambda each: newest_first(version_of(each)))
-        distinct = {bare_version(version_of(each)) for each in ordered}
-        if one_version_only and len(distinct) > 1:
-            ambiguous.append((dataset_id, tuple(ordered)))
+        tied = list(ordered[:1] if best is None else best(ordered))
+        if len({bare_version(version_of(each)) for each in tied}) > 1:
+            ambiguous.append((dataset_id, tuple(tied)))
             continue
 
-        chosen.append(ordered[0])
+        chosen.append(tied[0])
 
     return VersionChoice(tuple(chosen), tuple(ambiguous), tuple(unhonoured))
 
@@ -1307,7 +1310,7 @@ class Catalogue(Protocol):
         *,
         allow_retracted: bool = False,
         version_pins: Mapping[int, str] | None = None,
-        one_version_only: bool = False,
+        version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
         needs_facets: Collection[str] | None = None,
         needs_time_info: bool = False,
     ) -> FoundDatasets:
@@ -1315,7 +1318,7 @@ class Catalogue(Protocol):
         Find every dataset which matches a query, as one version of each
 
         `query` says which facet values are acceptable; `allow_retracted`,
-        `version_pins` and `one_version_only` say which of a dataset's versions are,
+        `version_pins` and `version_rank` say which of a dataset's versions are,
         and are applied by
         [choose_version_per_dataset][(m).choose_version_per_dataset]. None of them is a
         property of the catalogue. `needs_facets` and `needs_time_info` narrow nothing
@@ -1339,9 +1342,11 @@ class Catalogue(Protocol):
             Dataset ID -> the only version of it which counts. See
             [VersionPin][esmporium.requirements.VersionPin].
 
-        one_version_only
-            Whether to report a dataset with several versions left, rather than take
-            its newest
+        version_rank
+            How to choose between the versions of one dataset, most important first.
+            A dataset whose versions are still tied after every ranker is reported in
+            [ambiguous][(m).FoundDatasets.ambiguous]. See
+            [Requirement.version_rank][esmporium.requirements.Requirement.version_rank].
 
         needs_facets
             The facets the caller will ask the entries about
@@ -1612,7 +1617,7 @@ class InMemoryCatalogue:
         *,
         allow_retracted: bool = False,
         version_pins: Mapping[int, str] | None = None,
-        one_version_only: bool = False,
+        version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
         needs_facets: Collection[str] | None = None,
         needs_time_info: bool = False,
     ) -> FoundDatasets:
@@ -1630,9 +1635,11 @@ class InMemoryCatalogue:
         version_pins
             Dataset ID -> the only version of it which counts
 
-        one_version_only
-            Whether to report a dataset with several versions left, rather than take
-            its newest
+        version_rank
+            How to choose between the versions of one dataset, most important first.
+            A dataset whose versions are still tied after every ranker is reported in
+            [ambiguous][(m).FoundDatasets.ambiguous]. See
+            [Requirement.version_rank][esmporium.requirements.Requirement.version_rank].
 
         needs_facets
             Honoured, although there is nothing here to skip: these entries are already
@@ -1673,7 +1680,7 @@ class InMemoryCatalogue:
             retracted_of=lambda entry: entry.retracted,
             allow_retracted=allow_retracted,
             version_pins=version_pins,
-            one_version_only=one_version_only,
+            best=lambda versions: best_by(version_rank, versions),
         )
 
         def served(entry: CatalogueEntry) -> CatalogueEntry:

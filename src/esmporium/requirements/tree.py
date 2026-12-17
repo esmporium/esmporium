@@ -55,6 +55,12 @@ from esmporium.requirements.constraints import (
     check_constraint,
 )
 from esmporium.requirements.dataset_ref import VersionPin
+from esmporium.requirements.ranking import (
+    DEFAULT_VERSION_RANK,
+    FacetRank,
+    Ranker,
+    Rankers,
+)
 from esmporium.requirements.relations import Ancestors, Relation, Sibling
 from esmporium.requirements.roles import ROLE_SEPARATOR, check_role
 
@@ -312,9 +318,10 @@ class EmptyLeafQueryError(ValueError):
 
 # A note for developers: this is the only check in this package which consults
 # `esmporium.query` for *names* rather than translating with it, and the reason is that
-# `group_by` and `prefer` are the only facets in a requirement which arrive as bare
-# strings. A leaf's query carries its facets in homes which already say how to read
-# them; `group_by=("realm",)` says nothing, so the name is all there is to go on.
+# `group_by` and a `FacetRank`'s facet are the only facets in a requirement which
+# arrive as bare strings. A leaf's query carries its facets in homes which already say
+# how to read them; `group_by=("realm",)` says nothing, so the name is all there is to
+# go on.
 #
 # Deliberately not a check against the data.
 # a raw search document records far more than any query class names (`mip_era`,
@@ -325,7 +332,7 @@ class EmptyLeafQueryError(ValueError):
 # [UngroupableFacetError][esmporium.requirements.UngroupableFacetError].
 class UnmodelledFacetError(ValueError):
     """
-    Raised when a requirement groups or prefers on a facet name we do not model
+    Raised when a requirement groups or ranks on a facet name we do not model
     """
 
     def __init__(self, facets: Iterable[str], field_name: str) -> None:
@@ -1248,7 +1255,7 @@ class Cardinality(str, Enum):
     """One dataset, or the group is ambiguous"""
 
     ALL = "all"
-    """Every candidate which survived `prefer`"""
+    """Every candidate which survived `rank`"""
 
 
 class Requirement(BaseModel):
@@ -1342,51 +1349,34 @@ class Requirement(BaseModel):
     [CatalogueEntry.other_terms][esmporium.requirements.CatalogueEntry.other_terms].
     """
 
-    prefer: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    rank: Rankers = ()
     """
-    Facet -> values in order of preference, used to break ties between candidates
+    How to choose between datasets which could fill a role, most important first
 
-    The earliest value listed wins, and this is not special to `variable`:
-    `prefer={"grid_label": ("gn", "gr")}` breaks the same kind of tie. A tie which
-    survives `prefer` is settled by [cardinality][(m).Requirement.cardinality].
+    A tuple of [rankers][esmporium.requirements.Ranker], applied in order, each
+    narrowing to its best: `rank=(FacetRank("grid_label", ("gn", "gr")),
+    FacetRank("variable", ("uas", "sfcWind")))` prefers `gn`, then, among what is
+    left, `uas`. A ranker never refuses a candidate: an unlisted value ranks after
+    every listed one. A tie which survives every ranker is settled by
+    [cardinality][(m).Requirement.cardinality]: ambiguous for `ONE`, all kept for
+    `ALL`.
 
-    Project-specific facets can be used, on the same terms as `group_by`: the keys are
-    checked against [modelled_facet_names][esmporium.query.modelled_facet_names] when
-    the requirement is built, and
-    [prefer_other_terms][(m).Requirement.prefer_other_terms] is where an unmodelled
-    name goes.
-
-    A value not listed here is not refused, only ranked behind every value which is.
+    The order is part of the requirement, and of its hash, because it changes the
+    answer. Siblings and aux datasets are not ranked by this: their own matchers and
+    linkers choose them.
     """
 
-    prefer_other_terms: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    version_rank: Rankers = DEFAULT_VERSION_RANK
     """
-    Further preferences, keyed exactly as a search document names the facet
+    How to choose between the versions of one dataset, most important first
 
-    `prefer`'s escape hatch, on the same terms as
-    [group_by_other_terms][(m).Requirement.group_by_other_terms]: unchecked and
-    untranslated, and the names must be the stored documents' own.
-
-    Applied after `prefer`, so a modelled facet always out-ranks an unmodelled one
-    rather than the two interleaving alphabetically.
-
-    Ranking on one of these carries the same caveat as
-    [group_by_other_terms][(m).Requirement.group_by_other_terms]: the value ranked
-    on came from whichever document was stored first, so which candidate wins -- or
-    whether the group is reported ambiguous instead -- can differ in a database
-    rebuilt from scratch.
+    Applied in [Catalogue.find][esmporium.requirements.Catalogue.find], per dataset,
+    after retracted versions are dropped and pins applied. The default,
+    `(NewestVersion(),)`, never ties. A dataset whose versions are still tied after
+    every ranker is reported as ambiguous, naming them, so `version_rank=()` means
+    "never choose a version for me". Parents and aux datasets are not ranked by this:
+    their version is the one their link records.
     """
-    # A note on why this is a mapping rather than a callable, which would let a user
-    # inject their own ranking. A requirement is fingerprinted by
-    # `requirement_hash`, via `canonical_json`, and a function has no canonical form:
-    # `model_dump(mode="json")` raises `PydanticSerializationError` on one. Losing the
-    # fingerprint would lose the only question it exists to answer, which is whether
-    # two solves were of the same requirement.
-    #
-    # So pluggable ranking is possible, but it has to arrive the way `Constraint`
-    # does: a pydantic model stored with its import path. That pattern lands in R5,
-    # and nothing reads `prefer` until R3, so this waits for it rather than guessing
-    # at it now.
 
     allow_retracted: bool = False
     """
@@ -1418,16 +1408,6 @@ class Requirement(BaseModel):
     [with_version_pins][(c).with_version_pins].
     """
 
-    one_version_only: bool = False
-    """
-    Whether to report a dataset with more than one version left, rather than use its
-    newest
-
-    For a user who never wants "newest" to decide: after retracted versions are dropped
-    and pins applied, a dataset with several versions left fills its role as
-    `ambiguous`, naming the versions. Nothing stops: the rest of the solve carries on.
-    """
-
     cardinality: Cardinality = Cardinality.ONE
     """
     How many datasets fill each leaf's role, per group
@@ -1437,7 +1417,7 @@ class Requirement(BaseModel):
     answered rather than a result.
     The group is reported `ambiguous` and nothing is picked, which is the point --
     guessing would make the analysis depend on which dataset happened to be listed
-    first. `prefer` is how a tie is settled on purpose.
+    first. [rank][(m).Requirement.rank] is how a tie is settled on purpose.
 
     [Cardinality.ALL][(m).Cardinality.ALL] is for an analysis whose subject *is* the
     spread across candidates.
@@ -1535,7 +1515,7 @@ class Requirement(BaseModel):
         check_where_agrees_with_leaves(self.tree, self.where)
         check_lineages_do_not_start_at_their_target(self.tree, self.where)
         check_constraints_accept_their_leaves(self.tree, self.where)
-        check_grouping_facets_are_modelled(self.group_by, self.prefer)
+        check_grouping_facets_are_modelled(self.group_by, _ranked_facets(self.rank))
 
         return self
 
@@ -1544,10 +1524,12 @@ class Requirement(BaseModel):
         Get a canonical JSON representation
 
         "Canonical" here means one exact string per requirement: sorted keys, so the
-        order `prefer`'s mapping happens to be written in does not change the answer,
-        and no insignificant whitespace. Together with queries being translated as they
-        are stored, that is what lets two requirements which ask the same thing come out
-        byte for byte identical whatever style each was written in.
+        order a mapping happens to be written in does not change the answer, and no
+        insignificant whitespace. Lists keep their order, so the order of
+        [rank][(m).Requirement.rank], which changes the answer, is part of it.
+        Together with queries being translated as they are stored, that is what lets
+        two requirements which ask the same thing come out byte for byte identical
+        whatever style each was written in.
 
         This is the whole requirement, `name` included, so it is what to write down when
         one has to be rebuilt later.
@@ -2234,19 +2216,28 @@ def check_constraints_accept_their_roles(
             constraint.check_roles(roles)
 
 
+def _ranked_facets(rankers: Iterable[Ranker]) -> tuple[str, ...]:
+    """Get the modelled facets some rankers rank on, i.e. each checked `FacetRank`'s"""
+    return tuple(
+        ranker.facet
+        for ranker in rankers
+        if isinstance(ranker, FacetRank) and not ranker.other_terms
+    )
+
+
 def check_grouping_facets_are_modelled(
-    group_by: Iterable[str], prefer: Iterable[str]
+    group_by: Iterable[str], rank: Iterable[str]
 ) -> None:
     """
-    Check that every facet a requirement groups or prefers on is one we model
+    Check that every facet a requirement groups or ranks on is one we model
 
     Returns nothing: this is here to raise, and exists so that a caller which wants
     the check can ask for the check, the way
     [check_roles_are_distinct][(m).check_roles_are_distinct] does.
 
-    Only the modelled fields are checked. `group_by_other_terms` and
-    `prefer_other_terms` are the escape hatch and are never checked, which is the
-    whole reason the fields are separate.
+    Only the modelled ones are checked. `group_by_other_terms` and a
+    `FacetRank(..., other_terms=True)` are the escape hatch and are never checked,
+    which is the whole reason they are separate.
 
     Parameters
     ----------
@@ -2254,9 +2245,9 @@ def check_grouping_facets_are_modelled(
         Facets to group on, as
         [Requirement.group_by][(m).Requirement.group_by] holds them
 
-    prefer
-        Facets to break ties on, i.e. the keys of
-        [Requirement.prefer][(m).Requirement.prefer]
+    rank
+        Facets to break ties on, i.e. each `FacetRank`'s in
+        [Requirement.rank][(m).Requirement.rank] which is not `other_terms`
 
     Raises
     ------
@@ -2268,7 +2259,7 @@ def check_grouping_facets_are_modelled(
         what the message asks for.
     """
     modelled = modelled_facet_names()
-    for field_name, facets in (("group_by", group_by), ("prefer", prefer)):
+    for field_name, facets in (("group_by", group_by), ("rank", rank)):
         unmodelled = [facet for facet in facets if facet not in modelled]
         if unmodelled:
             raise UnmodelledFacetError(unmodelled, field_name)
@@ -2479,18 +2470,17 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     *,
     where: QueryProtocol | None = None,
     group_by_other_terms: tuple[str, ...] = (),
-    prefer: Mapping[str, tuple[str, ...]] | None = None,
-    prefer_other_terms: Mapping[str, tuple[str, ...]] | None = None,
+    rank: Iterable[Ranker] = (),
+    version_rank: Iterable[Ranker] = DEFAULT_VERSION_RANK,
     allow_retracted: bool = False,
     version_pins: Iterable[VersionPin] = (),
-    one_version_only: bool = False,
     cardinality: Cardinality = Cardinality.ONE,
     constraints: Iterable[AnyConstraint] = (),
 ) -> Requirement:
     """
     Create a [Requirement][(m).Requirement]
 
-    `where`, `prefer` and `cardinality` are keyword-only: each is a refinement of what
+    `where`, `rank` and `cardinality` are keyword-only: each is a refinement of what
     the first three already say, and read at a call site as a bare value none of them
     would say which it was.
 
@@ -2517,13 +2507,6 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         [Requirement.group_by_other_terms][(m).Requirement.group_by_other_terms];
         unchecked, so spell them as the documents do.
 
-    prefer
-        Facet -> values in order of preference, used to break ties between candidates.
-        See [Requirement.prefer][(m).Requirement.prefer].
-
-    prefer_other_terms
-        Further preferences, keyed as a search document names the facet.
-        See [Requirement.prefer_other_terms][(m).Requirement.prefer_other_terms].
 
     allow_retracted
         Whether retracted versions count.
@@ -2533,9 +2516,13 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         Datasets whose version is fixed.
         See [Requirement.version_pins][(m).Requirement.version_pins].
 
-    one_version_only
-        Whether to report a dataset with several versions left rather than use its
-        newest. See [Requirement.one_version_only][(m).Requirement.one_version_only].
+    rank
+        How to choose between datasets which could fill a role.
+        See [Requirement.rank][(m).Requirement.rank].
+
+    version_rank
+        How to choose between the versions of one dataset.
+        See [Requirement.version_rank][(m).Requirement.version_rank].
 
     cardinality
         How many datasets fill each leaf's role, per group.
@@ -2669,7 +2656,7 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     check_where_agrees_with_leaves(tree, canonical_where)
     check_lineages_do_not_start_at_their_target(tree, canonical_where)
     check_constraints_accept_their_leaves(tree, canonical_where)
-    check_grouping_facets_are_modelled(group_by, () if prefer is None else prefer)
+    check_grouping_facets_are_modelled(group_by, _ranked_facets(rank))
 
     return Requirement(
         name=name,
@@ -2677,13 +2664,10 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         where=canonical_where,
         group_by=group_by,
         group_by_other_terms=group_by_other_terms,
-        prefer={} if prefer is None else dict(prefer),
-        prefer_other_terms=(
-            {} if prefer_other_terms is None else dict(prefer_other_terms)
-        ),
         allow_retracted=allow_retracted,
         version_pins=tuple(version_pins),
-        one_version_only=one_version_only,
+        rank=tuple(rank),
+        version_rank=tuple(version_rank),
         cardinality=cardinality,
         constraints=checked,
     )

@@ -28,6 +28,7 @@ from esmporium.requirements import (
     DuplicateRoleError,
     EmptyLeafQueryError,
     EmptyUntilError,
+    FacetRank,
     Leaf,
     NotANodeError,
     OptionalNode,
@@ -552,7 +553,7 @@ def a_requirement(**overrides) -> Requirement:
         "name": "an-analysis",
         "where": Query(reporting_interval="mon"),
         "group_by": ("model", "variant_label", "experiment"),
-        "prefer": {"grid_label": ("gn", "gr")},
+        "rank": (FacetRank("grid_label", ("gn", "gr")),),
         "cardinality": Cardinality.ONE,
         **overrides,
     }
@@ -561,7 +562,7 @@ def a_requirement(**overrides) -> Requirement:
 
 
 def test_round_trip():
-    # Also what covers `prefer` and `cardinality` being stored and hashed. Neither
+    # Also what covers `rank` and `cardinality` being stored and hashed. Neither
     # does anything until the solver reads them, so neither gets a test of its own.
     requirement = a_requirement()
 
@@ -575,7 +576,7 @@ def test_round_trip():
     "change",
     [
         pytest.param({"group_by": ("model",)}, id="group_by"),
-        pytest.param({"prefer": {"grid_label": ("gr",)}}, id="prefer"),
+        pytest.param({"rank": (FacetRank("grid_label", ("gr",)),)}, id="rank"),
         pytest.param({"cardinality": Cardinality.ALL}, id="cardinality"),
         pytest.param({"where": Query(reporting_interval="day")}, id="where"),
     ],
@@ -631,7 +632,8 @@ def test_project_specific_facets_are_allowed_when_building():
     # Whether a facet can be answered is the catalogue's business, so it is not
     # checked here -- only when the requirement is solved.
     requirement = a_requirement(
-        group_by=("model", "product"), prefer={"product": ("output1", "output2")}
+        group_by=("model", "product"),
+        rank=(FacetRank("product", ("output1", "output2")),),
     )
 
     assert requirement.group_by == ("model", "product")

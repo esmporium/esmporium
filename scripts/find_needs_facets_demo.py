@@ -2,7 +2,7 @@
 What `needs_facets` is worth: the same lookups, with and without the search documents
 
 A requirement which names nothing a document holds -- the common shape, grouping on
-`model` and `variant_label` and preferring on `grid_label` -- needs none of that work,
+`model` and `variant_label` and ranking on `grid_label` -- needs none of that work,
 and [facets_read][esmporium.requirements.solve.facets_read] is how `solve` says so.
 
 Two savings, measured separately because they are independent:
@@ -45,6 +45,7 @@ from esmporium.db import (
 )
 from esmporium.query import Query
 from esmporium.requirements import (
+    FacetRank,
     UnloadedFacetError,
     all_of,
     facets_read,
@@ -75,7 +76,7 @@ GREGORY = requirement(
     tree=all_of(*(leaf(Query(variable=variable), variable) for variable in VARIABLES)),
     group_by=("model", "variant_label"),
     where=Query(project="CMIP6", reporting_interval="mon"),
-    prefer={"grid_label": ("gn", "gr")},
+    rank=(FacetRank("grid_label", ("gn", "gr")),),
 )
 """
 The requirement being solved, named only in facets which are columns

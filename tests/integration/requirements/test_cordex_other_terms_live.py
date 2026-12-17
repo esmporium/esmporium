@@ -41,7 +41,7 @@ from esmporium.query import (
     QueryFacet,
     SourceQuery,
 )
-from esmporium.requirements import leaf, requirement, solve
+from esmporium.requirements import FacetRank, leaf, requirement, solve
 from esmporium.search import (
     AllSubQueriesFailedError,
     ESGFNGResultParser,
@@ -510,7 +510,7 @@ def test_prefer_other_terms_breaks_a_tie(catalogue):
             name="cordex-tas-monthly-prefer-live",
             group_by=("model",),
             group_by_other_terms=group_by_other_terms,
-            prefer_other_terms={VERSION_REALIZATION: (preferred,)},
+            rank=(FacetRank(VERSION_REALIZATION, (preferred,), other_terms=True),),
         ),
         catalogue,
     )

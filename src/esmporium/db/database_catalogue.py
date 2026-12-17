@@ -44,6 +44,7 @@ from esmporium.query import (
     facet_spec,
 )
 from esmporium.requirements import (
+    DEFAULT_VERSION_RANK,
     AmbiguousVersions,
     CatalogueEntry,
     DatasetRef,
@@ -52,8 +53,10 @@ from esmporium.requirements import (
     ParentDeclaration,
     ParentLookup,
     ParentStatus,
+    Ranker,
     UnrecordedFacetError,
     asked_facets,
+    best_by,
     choose_version_per_dataset,
     matches_facets,
 )
@@ -607,13 +610,30 @@ def _entries_from_rows(  # noqa: PLR0913 - one argument per thing reading a row 
     )
 
 
+def _best_rows(
+    rankers: Sequence[Ranker], rows: Sequence[tuple[Dataset, DatasetVersion]]
+) -> list[tuple[Dataset, DatasetVersion]]:
+    """
+    Narrow one dataset's versions by some version rankers, reading no documents
+
+    A version ranker reads a version's columns (`version`, `is_latest`, `retracted`),
+    so each row is ranked as an entry built from its columns alone.
+    """
+    entries = [
+        to_catalogue_entry(dataset, version, facets_loaded=frozenset())
+        for dataset, version in rows
+    ]
+    kept = {entry.id for entry in best_by(rankers, entries)}
+    return [row for row in rows if row[1].id in kept]
+
+
 def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be told
     session: Session,
     query: QueryProtocol,
     *,
     allow_retracted: bool = False,
     version_pins: Mapping[int, str] | None = None,
-    one_version_only: bool = False,
+    version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
     needs_facets: Collection[str] | None = None,
     needs_time_info: bool = False,
     normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
@@ -653,9 +673,9 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
     version_pins
         Dataset ID -> the only version of it which counts
 
-    one_version_only
-        Whether to report a dataset with several versions left, in `ambiguous`,
-        rather than take its newest
+    version_rank
+        How to choose between the versions of one dataset. A dataset whose
+        versions are still tied after every ranker is listed in `ambiguous`.
 
     needs_facets
         The facets the caller will ask the entries about. See
@@ -732,7 +752,7 @@ def find_datasets(  # noqa: PLR0913 - one argument per thing a find has to be to
         retracted_of=lambda row: row[1].retracted,
         allow_retracted=allow_retracted,
         version_pins=version_pins,
-        one_version_only=one_version_only,
+        best=lambda rows: _best_rows(version_rank, rows),
     )
 
     def entries_of(
@@ -1292,7 +1312,7 @@ class DatabaseCatalogue:
         *,
         allow_retracted: bool = False,
         version_pins: Mapping[int, str] | None = None,
-        one_version_only: bool = False,
+        version_rank: Sequence[Ranker] = DEFAULT_VERSION_RANK,
         needs_facets: Collection[str] | None = None,
         needs_time_info: bool = False,
     ) -> FoundDatasets:
@@ -1322,9 +1342,8 @@ class DatabaseCatalogue:
         version_pins
             Dataset ID -> the only version of it which counts
 
-        one_version_only
-            Whether to report a dataset with several versions left rather than take
-            its newest
+        version_rank
+            How to choose between the versions of one dataset
 
         needs_facets
             The facets the caller will ask the entries about. See
@@ -1353,7 +1372,7 @@ class DatabaseCatalogue:
                 query,
                 allow_retracted=allow_retracted,
                 version_pins=version_pins,
-                one_version_only=one_version_only,
+                version_rank=version_rank,
                 needs_facets=needs_facets,
                 needs_time_info=needs_time_info,
                 normalisers=self.normalisers,
