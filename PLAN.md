@@ -193,6 +193,7 @@ the constraint at once.
 | [#100](https://github.com/esmporium/esmporium/pull/100) | `ParentVersionFix` and `PARENT_VERSION_FIXES`: which release of the parent a child's link uses, applied by `find_parents_by_id(parent_version_fixes=)` and recorded as `ParentVersionChoice.FIXED` | 16 | done |
 | [#101](https://github.com/esmporium/esmporium/pull/101) | `prefer` → `rank`: an ordered tuple of rankers stored by import path (`FacetRank`, your own), `version_rank` in `find` (`NewestVersion`, `LatestFirst`), ties reported never broken silently, `one_version_only` → `version_rank=()`, `facet_checks.py` | 17 | done |
 | [#102](https://github.com/esmporium/esmporium/pull/102) | **18a** — aux links in the database: `DatasetVersionAuxLink` (one per data version and aux variable, `FOUND` / `NONE_FOUND` / `AMBIGUOUS`), injectable `AuxLinker`s (`SameRun`, `SameModelGrid`) with `AuxRanker`s offered, `find_aux_by_id` with one narrow search per model, grid and variable; `scripts/find_aux_demo.py` | 18 | done |
+| [#103](https://github.com/esmporium/esmporium/pull/103) | **18b** — `Aux` in requirements: `Aux(variable, required)`, `with_aux`, aux roles below their leaf (`nbp.sftlf`, `control.nbp.sftlf`), `Catalogue.aux_of`, `NEEDS_FIND_AUX` with `find_aux_by_id_inputs`, `SolveResult.missing_aux`; `atmos`/`land`/`ocean` helpers and use cases 13 and 19; the 15b-18 plan docs moved into design notes | 18 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1804,7 +1805,7 @@ piClim-control of any length is accepted. What the analysis needs is "the contro
 is at least 30 years long", which is a check on one dataset by itself.
 
 **Done in [#96](https://github.com/esmporium/esmporium/pull/96)**, as planned in
-[15b-spans.md](docs/further-background/plan-15b-to-18/15b-spans.md) (decisions S1 to
+[15b-spans.md](docs/further-background/spans.md) (decisions S1 to
 S10). `Spans(role=..., at_least=..., ideal_at_least=..., within=...)`: a gap fails, a
 window is two `TimePoint`s, half-open, and there is no `at_most` and no relative
 length. Use cases 01 (80 years), 02 (150 years) and 09 (the control, 30 years) carry
@@ -1815,7 +1816,7 @@ it; 15c moves 01 and 02 to `SpansFromBranchPoint`.
 *New step, added 2026-12-17*, split out of 15b on review: "we have 100 years, but not
 from the branch point" must not be a surprise. **Done in
 [#97](https://github.com/esmporium/esmporium/pull/97)**, as planned in
-[15c-spans-from-branch-point.md](docs/further-background/plan-15b-to-18/15c-spans-from-branch-point.md),
+[15c-spans-from-branch-point.md](docs/further-background/spans-from-branch-point.md),
 with two changes decided before the build: the branch is read from the run's **own**
 header (`branch_time_in_child` on its own axis), so no lineage and no parent are
 needed; and the start is compared exactly on the dated axis where the time bounds
@@ -1923,7 +1924,7 @@ Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
 `test_pinned_version_set_chooses_newest_pinned`.
 
 **Done in [#99](https://github.com/esmporium/esmporium/pull/99)**, as planned in
-[16-version-pinning.md](docs/further-background/plan-15b-to-18/16-version-pinning.md)
+[16-version-pinning.md](docs/further-background/version-pinning.md)
 (V1 to V13): pins per dataset by `DatasetRef` (our database ID, filters, or both),
 `allow_retracted` replacing `VersionFilter`, `one_version_only`, and dates ranked above
 CMIP5's short versions. `ParentVersionFix` followed in
@@ -1998,7 +1999,7 @@ which says what counts) and `prefer` (a ranking, which says what wins) is still 
 step's to close.
 
 **Done in [#101](https://github.com/esmporium/esmporium/pull/101)**, as planned in
-[17-rank.md](docs/further-background/plan-15b-to-18/17-rank.md) (R1 to R9): two stages,
+[17-rank.md](docs/further-background/ranking.md) (R1 to R9): two stages,
 `rank` per role and `version_rank` per dataset, rankers stored by import path, the
 dict shorthand removed, and a tie left after every ranker reported as ambiguous.
 
@@ -2036,6 +2037,13 @@ required-versus-optional, then `via="link"` and `also_for_lineage`.
 ---
 
 # Phase 4 — load it, and tidy up
+
+**18a and 18b done in [#102](https://github.com/esmporium/esmporium/pull/102) and
+[#103](https://github.com/esmporium/esmporium/pull/103)**, as planned in
+[aux.md](docs/further-background/aux.md) (A1 to A20): links recorded by
+`find_aux_by_id` with an injectable linker, read by a solve. The
+`atmos`/`land`/`ocean` helpers now carry their `Aux`, which closes the deviation
+noted under "Deviations still outstanding".
 
 ## 19. Monthly CMIP7 and CMIP6 downloads on the server
 
@@ -2221,8 +2229,8 @@ already done; these two are not:
   rather than beside their neighbours in `esmporium.enrich`. The rule it enforces --
   anything a constraint reads at solve time lives in `datasets` -- is one the next
   constraint will meet too.
-- **The `atmos`/`land`/`ocean` test helpers start auxiliary-free** and gain their `Aux` lists
-  at step 18. Six lines change in one helper module; the twenty use cases themselves never change.
+- ~~**The `atmos`/`land`/`ocean` test helpers start auxiliary-free** and gain their `Aux` lists
+  at step 18.~~ **Done** in [#103](https://github.com/esmporium/esmporium/pull/103).
 
 ## Loose ends we have noticed but not scheduled
 

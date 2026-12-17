@@ -487,3 +487,106 @@ class Lineage:
             f"{role!r} is not in this lineage: {names}, or 'chain.<i>' with "
             f"i < {in_between}."
         )
+
+
+class Aux(BaseModel):
+    """
+    A leaf's dataset needs an aux dataset: its cell areas, or its land or sea fraction
+
+    For example `Aux(variable="sftlf", required=True)` on a land leaf, `nbp`: the flux
+    is per square metre of land, so a total needs the land fraction. The variable is
+    named explicitly; nothing infers it from `cell_methods`.
+
+    Which aux dataset is used is not said here: it is the link
+    [find_aux_by_id][esmporium.db.find_aux_by_id] recorded, decided by a linker. A
+    solve only reads it, and says `NEEDS_FIND_AUX` where nobody has looked yet.
+
+    An aux role sits below the role it belongs to: `nbp.sftlf`, and with a lineage
+    `control.nbp.sftlf`. One aux version may fill several of these.
+    """
+
+    model_config = RELATION_MODEL_CONFIG
+
+    variable: str
+    """The aux variable, e.g. `areacella`, `sftlf`, `sftof`"""
+
+    required: bool
+    """
+    Whether a leaf with no linked aux is unsatisfied (`True`), or satisfied and listed
+    in [SolveResult.missing_aux][esmporium.requirements.SolveResult.missing_aux]
+    (`False`, e.g. a global mean which falls back to cos(latitude) weights)
+
+    No default: which one an analysis needs is a decision about the analysis.
+    """
+
+    role: str | None = None
+    """What it is filed under, below the leaf's role; the variable by default"""
+
+    for_lineage: bool = True
+    """Whether each member of the leaf's lineage needs its own (the default) too"""
+
+    @field_validator("role")
+    @classmethod
+    def _valid_role(cls, value: str | None) -> str | None:
+        return None if value is None else check_role(value)
+
+    @property
+    def role_name(self) -> str:
+        """The role it is filed under: `role`, or the variable"""
+        return self.variable if self.role is None else self.role
+
+
+class DuplicateAuxRoleError(ValueError):
+    """
+    Raised when two aux of one leaf would be filed under the same role
+    """
+
+    def __init__(self, role: str, repeated: tuple[str, ...]) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        role
+            Role of the leaf
+
+        repeated
+            The aux roles named more than once
+        """
+        self.role = role
+        self.repeated = repeated
+        super().__init__(
+            f"Leaf {role!r} has more than one aux filed under "
+            + ", ".join(repr(each) for each in repeated)
+            + ". Give one of them a `role`."
+        )
+
+
+def check_aux_roles(role: str, aux: tuple[Aux, ...]) -> tuple[Aux, ...]:
+    """
+    Refuse two aux of one leaf filed under one role
+
+    Parameters
+    ----------
+    role
+        Role of the leaf
+
+    aux
+        Its aux
+
+    Returns
+    -------
+    :
+        `aux`, unchanged
+
+    Raises
+    ------
+    DuplicateAuxRoleError
+        Two of them share a role
+    """
+    names = [each.role_name for each in aux]
+    repeated = tuple(sorted({name for name in names if names.count(name) > 1}))
+    if repeated:
+        raise DuplicateAuxRoleError(role, repeated)
+
+    return aux

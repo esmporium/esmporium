@@ -1,6 +1,8 @@
 # Step 15c: `SpansFromBranchPoint`, "N years from where the run branched"
 
-Split out of 15b on review ([S4](15b-spans.md#decisions)): "we have 100 years, but not
+**As built** in [#97](https://github.com/esmporium/esmporium/pull/97), with two changes decided before the build: the branch point is read from the run's **own** header (`branch_time_in_child` on its own axis, `CatalogueEntry.own_branch`), so no lineage and no parent are needed and the lineage refusals below were dropped; and the start is compared exactly on the dated axis once the time bounds are read, to the month where only filenames are. `enrich_by_id` gained `parent_fixes` so a fix reaches the check without finding parents.
+
+Split out of 15b on review ([S4](spans.md#decisions)): "we have 100 years, but not
 from the branch point" should never be a surprise.
 
 ## Why `Spans` is not enough
@@ -130,7 +132,7 @@ None open for step 15c.
 ## Measurement behind C2
 
 Measured 2026-12-17 (details in
-[ground-truth.md](ground-truth.md#branch-point-vs-first-time-bound)): CMIP6 Amon
+[ground-truth.md](esgf-measurements-2026-12.md#branch-point-vs-first-time-bound)): CMIP6 Amon
 `tas`, abrupt-4xCO2 and 1pctCO2, one run per model and experiment (r1i1p1f1 where
 published), first file's header and first time bound. 122 of 135 runs read; 13 failed
 on unreachable data nodes.

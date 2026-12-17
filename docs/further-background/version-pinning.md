@@ -1,5 +1,7 @@
 # Step 16: version pinning
 
+**As built** in [#98](https://github.com/esmporium/esmporium/pull/98) (sticky retraction), [#99](https://github.com/esmporium/esmporium/pull/99) (pins) and [#100](https://github.com/esmporium/esmporium/pull/100) (`ParentVersionFix`). `one_version_only` was later replaced by `version_rank=()` in step 17.
+
 ## Why
 
 "Use ACCESS-ESM1-5 piControl tas **v20191112**", not whichever version is newest.
@@ -125,7 +127,7 @@ query already names exactly one dataset, which is what B is good for; see
 **C. Per dataset, on the requirement** (decided, [V1](#decisions)).
 
 **Datasets are named by our own database ID, not by ESGF's id string**
-([X1](index.md#decisions)). `id_project_specific` comes from ESGF and is not something
+([X1](steps-15b-to-18.md#decisions)). `id_project_specific` comes from ESGF and is not something
 we control or check. An ID is an integer, which nobody can read, so a pin names its
 dataset through a small helper, `DatasetRef`, which takes an ID, filters on the
 `Dataset` table's columns, or both:
@@ -195,7 +197,7 @@ locked = req.with_version_pins(result.version_pins())
 # solving `locked` gives the same versions however much is republished
 ```
 
-**What using IDs costs, accepted** ([X1](index.md#decisions)): an ID is only meaningful
+**What using IDs costs, accepted** ([X1](steps-15b-to-18.md#decisions)): an ID is only meaningful
 in the database that issued it. A requirement holding pins cannot be solved against
 another database (it fails loudly, through the double-check, rather than pinning the
 wrong dataset), and the same pins hash differently in two databases.
@@ -401,7 +403,7 @@ Answered on the `-zn` branch, 2026-12-17.
 | V7 | Sticky retraction | Yes, its own small PR, timing free |
 | V8 | Cut-off date | Never |
 | V9 | Fix version ordering here | Yes |
-| V10 | CMIP5 key | Gone: datasets are named by `DatasetRef` ([X1](index.md#decisions)) |
+| V10 | CMIP5 key | Gone: datasets are named by `DatasetRef` ([X1](steps-15b-to-18.md#decisions)) |
 | V11 | Pins and parents | Pins never reach parents; a parent's version changes only through a fix in the database |
 | V12 | `one_version_only` | Compile a list of ambiguous datasets, never an error that stops the process (in a solve and from `find_datasets`) |
 | V13 | When the parent-version fix is built | 16b, a small PR straight after 16: `ParentVersionFix` (child version, parent version, why), consulted by `choose_parent_version` when `find_parents_by_id` records a link. Kept out of 16 so 16 stays about pins |
