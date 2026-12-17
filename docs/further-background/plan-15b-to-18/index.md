@@ -99,7 +99,7 @@ Read top to bottom, a dataset's journey is:
 | (small) | | `ParentVersionFix`, if wanted (V13) | small |
 | 17 | 17 | `prefer` → `rank`: an ordered tuple of rankers, pluggable, version ranking in `find`; ties reported, never broken silently | medium |
 | 18a | 18 | aux links in the database: table, `SameRun` / `SameModelGrid` linkers, `find_aux_by_id` | large |
-| 18b | 18 | `Aux` in requirements: roles, required/optional, `accept` checks, lineage, `NEEDS_FIND_AUX`, `missing_aux` | medium |
+| 18b | 18 | `Aux` in requirements: roles, required/optional, lineage, `NEEDS_FIND_AUX`, `missing_aux` | medium |
 | 18c | 18 | `AuxFix`, the `cell_measures` note | small |
 
 `allow_retracted` is placed in step 16 rather than 17 (the PLAN has it in 17).
@@ -212,4 +212,4 @@ Answered on the `-zn` branch, 2026-12-17.
 | C1-C3 | [15c](15c-spans-from-branch.md#questions) | name; how exact "starts at the branch" is; order |
 | V12 | [16](16-version-pinning.md#questions) | `one_version_only`: `ambiguous` in a solve, an exception only from `find_datasets` |
 | V13 | [16](16-version-pinning.md#questions) | `ParentVersionFix`: own small PR after 16, or in 16 |
-| A16-A20 | [18](18-aux.md#questions) | same-run check; ties; fixed vs monthly aux; `cell_measures` note; one linking policy per database |
+| A17-A20 | [18](18-aux.md#questions) | ties; fixed vs monthly aux; `cell_measures` note; one linking policy per database |
