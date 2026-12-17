@@ -39,7 +39,10 @@ from esmporium.db import (
     preferred_parent_info,
     resolve_parent_links,
     save_parent_info,
+    with_parent_version_fixes,
 )
+from esmporium.fixes import ParentVersionFix
+from esmporium.requirements import DatasetRef
 from esmporium.search import ParentInfo
 
 PICONTROL = ("piControl",)
@@ -1551,3 +1554,98 @@ def test_the_decision_warning_summarises_more_simulations_than_it_names(
 
         assert len(result.version_decisions) == 4
         assert "and 1 more" in str(warned[0].message)
+
+
+# ---------------------------------------------------------------- parent-version fixes
+
+
+def a_child_with_three_parent_releases(session, a_dataset_version):
+    """A child at v20190406 whose parent has three releases, none of them its own"""
+    child = store(
+        session,
+        a_dataset_version,
+        "historical",
+        parent=a_parent("piControl"),
+        version="20190406",
+    )
+    first = a_dataset_version(session, experiment="piControl", version="20190410")
+    second = another_version(session, first, "20200630")
+    another_version(session, first, "20200828")
+    session.commit()
+
+    return child, second
+
+
+def child_ref(session, child: int) -> DatasetRef:
+    """Name the child's dataset by its ID"""
+    version = session.get(DatasetVersion, child)
+    assert version is not None
+    return DatasetRef(id=version.dataset_id)
+
+
+def test_a_parent_version_fix_sets_the_release(engine, a_dataset_version):
+    with Session(engine) as session:
+        child, wanted = a_child_with_three_parent_releases(session, a_dataset_version)
+        fix = ParentVersionFix(
+            child=child_ref(session, child),
+            child_version="v20190406",
+            parent_version="v20200630",
+            why="the analysis used this release",
+        )
+
+        result = resolve_parent_links(
+            session,
+            [child],
+            version_chooser=with_parent_version_fixes(session, [fix]),
+        )
+
+    link = result.linked[0]
+    assert link.parent_dataset_version_id == wanted
+    assert link.version_choice == ParentVersionChoice.FIXED
+
+
+def test_a_fix_for_another_child_version_changes_nothing(engine, a_dataset_version):
+    with Session(engine) as session:
+        child, _ = a_child_with_three_parent_releases(session, a_dataset_version)
+        fix = ParentVersionFix(
+            child=child_ref(session, child),
+            child_version="20180101",
+            parent_version="20200630",
+            why="another release of the child",
+        )
+
+        result = resolve_parent_links(
+            session,
+            [child],
+            version_chooser=with_parent_version_fixes(session, [fix]),
+        )
+
+    assert result.linked[0].version_choice == ParentVersionChoice.DEFAULTED_TO_NEWEST
+
+
+def test_a_fix_naming_a_release_not_held_leaves_the_parent_unresolved(
+    engine, a_dataset_version
+):
+    with Session(engine) as session:
+        child, _ = a_child_with_three_parent_releases(session, a_dataset_version)
+        fix = ParentVersionFix(
+            child=child_ref(session, child),
+            child_version="20190406",
+            parent_version="20990101",
+            why="a release nobody published",
+        )
+
+        result = resolve_parent_links(
+            session,
+            [child],
+            version_chooser=with_parent_version_fixes(session, [fix]),
+        )
+
+    assert not result.linked
+
+
+def test_a_parent_version_fix_has_to_say_why():
+    with pytest.raises(ValueError, match="has to say why"):
+        ParentVersionFix(
+            child=DatasetRef(id=1), child_version="1", parent_version="2", why=" "
+        )
