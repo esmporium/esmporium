@@ -17,27 +17,44 @@ These are **fixed fields** (`fx` / `Ofx`): published once per simulation, with n
 time axis. The use cases name them explicitly; there is no built-in mapping from
 "land variable" to `sftlf`.
 
-What you asked for, in two modes:
+What you asked for, in two modes. Two words are used throughout this doc:
 
-- **required**: "every data dataset the leaf chose (and, by default, each member of
-  its lineage) needs an aux dataset linked to it, or that data dataset is no use to
-  me and its leaf is unsatisfied";
-- **optional**: "link an aux dataset where there is one, go ahead without it where
-  there is not, and tell me which data datasets had none".
+- **the chosen dataset**: a dataset the solve picked to fill a role, e.g. the
+  UKESM1-0-LL 1pctCO2 `nbp` dataset, or its piControl `nbp` found as its control;
+- **its aux**: the fixed-field dataset that goes with it, e.g. a UKESM1-0-LL `sftlf`.
 
-Two things "dataset" does **not** mean here:
+The two modes, worked on one group (UKESM1-0-LL r1i1p1f1, `nbp` needing `sftlf`):
 
-- **Not one aux dataset each.** The check is per *data* dataset, but the aux dataset
-  linked to it may be shared: a model that publishes one `sftlf`, in piControl, gives
-  that same aux dataset to every one of its runs (one-to-many). "Each data dataset has
-  aux" means each one has *a* link, not its own copy.
-- **Not "at least one somewhere".** A model with aux for piControl but none reachable
-  for a regridded `gr` ocean run is unsatisfied for that run (when required), even
-  though aux exists for the model. The unit judged is always the data dataset filling
-  a role in a group, so the outcome is per group, as every other check's is.
+```text
+  chosen datasets in the group            its aux
+  ────────────────────────────            ───────
+  nbp      1pctCO2   r1i1p1f1 gn    ──►   sftlf piControl r1i1p1f1 gn   (found)
+  control.nbp  piControl r1i1p1f1 gn ──►  sftlf piControl r1i1p1f1 gn   (found, the same one)
 
-Wherever this doc says a dataset "has" or "lacks" aux below, it means a data dataset
-with or without a link to an aux dataset.
+  required=True    every chosen dataset needs its aux. Here both have one, so the
+                   leaf is satisfied. If either had none, the leaf would be
+                   unsatisfied, and so would this group.
+
+  required=False   use the aux where there is one; where a chosen dataset has none,
+                   carry on without it and add a note naming that chosen dataset.
+```
+
+What this means, and what it does not:
+
+- **The check is made once per chosen dataset.** Every chosen dataset (the one
+  filling the leaf's role and, by default, each member of its lineage) is asked "do
+  you have your aux?". It is not asked once per model or once per group.
+- **Several chosen datasets can share one aux.** In the drawing, the 1pctCO2 run and
+  its control both get the same piControl `sftlf`, because that is the only `sftlf`
+  the model published. That is fine: "has its aux" means "has *an* aux linked to it",
+  not "has its own copy".
+- **Aux existing somewhere for the model is not enough.** If the same model's
+  regridded (`gr`) ocean run has no aux on the `gr` grid, that chosen dataset has no
+  aux, even though the model has aux on its native grid. When aux is required, that
+  run's leaf is unsatisfied.
+
+Wherever this doc says a dataset "has" or "lacks" aux below, it means a chosen
+dataset with or without an aux linked to it.
 
 ## What the archive actually does (measured 2026-12-17)
 
