@@ -23,6 +23,7 @@ from esmporium.requirements import (
     SameTimeRange,
     Scope,
     Sibling,
+    Spans,
     all_of,
     any_of,
     leaf,
@@ -198,7 +199,10 @@ TCR = requirement(
         leaf(Query(variable="tas"), "tas")
         .where(Query(experiment="1pctCO2"))
         .with_lineage(TO_CONTROL)
-        .with_constraints(CONTROL_COVERS)
+        .with_constraints(
+            CONTROL_COVERS,
+            Spans(role="self", at_least=TimeDelta(80, TimeStep.YEARS)),
+        )
     ),
     where=MONTHLY,
     group_by=("model", "variant_label"),
@@ -209,6 +213,7 @@ Transient climate response: warming in 1pctCO2, relative to the control
 The first use case with a constraint:
 the warming is an anomaly from the control,
 so the control has to cover the years of 1pctCO2 which are used.
+TCR is the mean of years 61 to 80, so the run has to be at least 80 years long.
 """
 
 TCRE_FLAT10 = requirement(
@@ -425,16 +430,18 @@ def erf(experiments: tuple[str, ...]) -> Node:
 
 ERF_TRANSIENT = requirement(
     name="erf-transient",
-    tree=erf(PICLIM_TRANSIENT),
+    tree=erf(PICLIM_TRANSIENT).with_constraints(
+        Spans(role="control", at_least=TimeDelta(30, TimeStep.YEARS))
+    ),
     where=MONTHLY,
     group_by=FAN_OUT_OVER_EXPERIMENT,
 )
 """
 Effective radiative forcing over time, from the transient fixed-SST experiments
 
-Each year of the run against the mean of piClim-control, so no check on time: the
-control is a 30-year climatology and the run is the whole historical period. A check
-that the control is long enough to average is a follow-up.
+Each year of the run against the mean of piClim-control. The two never span the same
+years (the run is the whole historical period), so the only check on time is that the
+control is long enough to average: at least 30 years.
 """
 
 ERF_TIMESLICE = requirement(
@@ -542,14 +549,17 @@ def abrupt(name: str, experiments: str | tuple[str, ...]) -> Scope:
     The scope keeps one experiment's roles apart from another's, `abrupt4x.tas` and
     `abrupt2x.tas`, and holds the one check comparing the leaves rather than judging
     each: the regression uses warming and radiation together, year by year, so they
-    have to cover the same years.
+    have to cover the same years. A regression needs 150 years of each.
     """
     return scope(
         name,
         all_of(*(one_variable(variable) for variable in GREGORY_VARIABLES))
         .where(Query(experiment=experiments))
         .with_lineage(TO_CONTROL)
-        .with_constraints(CONTROL_COVERS),
+        .with_constraints(
+            CONTROL_COVERS,
+            Spans(role="self", at_least=TimeDelta(150, TimeStep.YEARS)),
+        ),
         constraints=[SameTimeRange(roles=GREGORY_VARIABLES)],
     )
 

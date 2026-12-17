@@ -49,10 +49,9 @@ from esmporium.datasets import (
     fits_on,
     has_no_time_axis,
     preferred_time_range,
-    projects_with_a_known_time_axis_vocabulary,
 )
 from esmporium.formatting import readable_list
-from esmporium.requirements.catalogue import Catalogue, CatalogueEntry, set_facets
+from esmporium.requirements.catalogue import Catalogue, CatalogueEntry
 from esmporium.requirements.constraints import (
     ISSUE_TRACKER_URL,
     ConstraintView,
@@ -69,6 +68,7 @@ from esmporium.requirements.recorded_ranges import (
     is_natural,
     needs_enrichment,
     no_judgeable_range,
+    selects_only_data_without_a_time_axis,
     worst_outcome,
 )
 
@@ -381,33 +381,9 @@ class Covers(BaseModel):
         CoversNeedsATimeAxisError
             Every dataset the query can select has no time axis
         """
-        asked = set_facets(query)
-        intervals = asked.get("reporting_interval")
-        if not intervals:
-            # A query which names no frequency can select anything, so there is
-            # nothing to refuse on. The solve-time tier catches whatever it finds.
-            return
-
-        # Every project the query names, or -- where it names none, so the query spans
-        # the archive -- every project we can answer for. Refusing then means the
-        # interval has no time axis in all of them, which `fx` does.
-        projects = asked.get("project") or tuple(
-            sorted(projects_with_a_known_time_axis_vocabulary())
-        )
-        try:
-            no_time_axis = all(
-                has_no_time_axis(project, interval)
-                for project in projects
-                for interval in intervals
-            )
-        except UnknownProjectTimeAxisError:
-            # We cannot say, so we do not refuse. Whether a project we know nothing
-            # about has a time axis is not a question to answer by guessing, and the
-            # solve-time tier will say so against the datasets it actually finds.
-            return
-
-        if no_time_axis:
-            raise CoversNeedsATimeAxisError(role, intervals, projects)
+        refused = selects_only_data_without_a_time_axis(query)
+        if refused is not None:
+            raise CoversNeedsATimeAxisError(role, *refused)
 
     def check_lineage(self, role: str, lineage: Relation | None) -> None:
         """
