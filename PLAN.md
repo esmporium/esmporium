@@ -119,7 +119,7 @@ interpreted.
 | **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | done · [#96](https://github.com/esmporium/esmporium/pull/96) |
 | **15c** | `SpansFromBranchPoint`: N years from where the run branched | 3 | 15b | done · [#97](https://github.com/esmporium/esmporium/pull/97) |
 | 16 | Version pinning | 3 | — | done · [#99](https://github.com/esmporium/esmporium/pull/99) |
-| 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
+| 17 | Rework `prefer` | 3 | 16 | done · [#101](https://github.com/esmporium/esmporium/pull/101) |
 | 18 | `Aux` | 3 | — | ready |
 | 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | blocked by 18 |
 | 20 | Data loading | 4 | — | needs a design pass first |
@@ -191,6 +191,7 @@ the constraint at once.
 | [#98](https://github.com/esmporium/esmporium/pull/98) | sticky retraction: a version is retracted if any document said so, a node disagreeing is logged; `SearchRunVersion.retracted` folds the same way | 16 | done |
 | [#99](https://github.com/esmporium/esmporium/pull/99) | version pinning: `DatasetRef` and `VersionPin` on the requirement, applied in `find` (never sent to the search, never to parents); `VersionFilter` replaced by `allow_retracted`; `one_version_only`; `FoundDatasets`; `SolveResult.version_pins()` and `notes`; `newest_first` ordering, also for parent versions | 16 | done |
 | [#100](https://github.com/esmporium/esmporium/pull/100) | `ParentVersionFix` and `PARENT_VERSION_FIXES`: which release of the parent a child's link uses, applied by `find_parents_by_id(parent_version_fixes=)` and recorded as `ParentVersionChoice.FIXED` | 16 | done |
+| [#101](https://github.com/esmporium/esmporium/pull/101) | `prefer` → `rank`: an ordered tuple of rankers stored by import path (`FacetRank`, your own), `version_rank` in `find` (`NewestVersion`, `LatestFirst`), ties reported never broken silently, `one_version_only` → `version_rank=()`, `facet_checks.py` | 17 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1994,6 +1995,11 @@ a specific version" is ranking a field the candidates already carry, rather than
 reaching back through a dataset to its versions. The gap between `versions` (a filter,
 which says what counts) and `prefer` (a ranking, which says what wins) is still this
 step's to close.
+
+**Done in [#101](https://github.com/esmporium/esmporium/pull/101)**, as planned in
+[17-rank.md](docs/further-background/plan-15b-to-18/17-rank.md) (R1 to R9): two stages,
+`rank` per role and `version_rank` per dataset, rankers stored by import path, the
+dict shorthand removed, and a tie left after every ranker reported as ambiguous.
 
 ## 18. `Aux`
 
