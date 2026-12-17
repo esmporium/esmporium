@@ -725,3 +725,62 @@ def test_a_search_record_with_no_range_records_why(engine, reporting_interval, s
     assert row is not None
     assert row.status == status
     assert row.start is None
+
+
+def retraction_document(*, retracted: bool, node: str) -> ParsedDocument:
+    """Get one node's document about one CMIP6 version, retracted or not"""
+    return ParsedDocument(
+        id_project_specific="CMIP6.CMIP.CSIRO.ACCESS-ESM1-5.piControl.r1i1p1f1.Amon.tas.gn",
+        datasets=(
+            DatasetFacets(
+                id_project_specific=(
+                    "CMIP6.CMIP.CSIRO.ACCESS-ESM1-5.piControl.r1i1p1f1.Amon.tas.gn"
+                ),
+                project="CMIP6",
+                model="ACCESS-ESM1-5",
+                institution="CSIRO",
+                experiment="piControl",
+                variant_label="r1i1p1f1",
+                variable="tas",
+                reporting_interval="mon",
+                grid_label="gn",
+                processing_id="Amon",
+            ),
+        ),
+        version="20190928",
+        is_latest=False,
+        retracted=retracted,
+        nodes=(DataNodeInfo(node),),
+        esgf_doc_id=f"CMIP6...v20190928|{node}",
+        raw_json="{}",
+        raw_docs_format_tag=SOLR_FORMAT_TAG,
+    )
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_retraction_is_sticky_whichever_node_is_saved_last(engine, order):
+    documents = [
+        retraction_document(retracted=retracted, node=f"node{index}.example")
+        for index, retracted in enumerate(order)
+    ]
+
+    with Session(engine) as session:
+        ingest_parsed_documents(session, documents)
+        session.commit()
+        (version,) = session.exec(select(DatasetVersion)).all()
+
+    assert version.retracted is True
+
+
+def test_a_document_disagreeing_with_a_retraction_is_logged(engine, caplog):
+    documents = [
+        retraction_document(retracted=True, node="a.example"),
+        retraction_document(retracted=False, node="b.example"),
+    ]
+
+    with Session(engine) as session, caplog.at_level("WARNING"):
+        ingest_parsed_documents(session, documents)
+
+    (record,) = [each for each in caplog.records if "un-retract" in each.message]
+    assert "b.example" in record.message
+    assert record.version == "20190928"
