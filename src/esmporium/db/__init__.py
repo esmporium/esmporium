@@ -8,6 +8,12 @@ This should be the only layer which touches the local databases directly.
 from __future__ import annotations
 
 from esmporium.datasets import TIME_RANGE_STATUS_BY_NO_RANGE_REASON, TimeRangeStatus
+from esmporium.db.aux_to_database import (
+    AuxLinkReport,
+    AuxSearcher,
+    AuxSearchGroup,
+    find_aux_by_id,
+)
 from esmporium.db.database_catalogue import (
     PARENT_STATUS_BY_RESOLUTION,
     DatabaseCatalogue,
@@ -205,6 +211,8 @@ from esmporium.db.schema import (
     BRANCH_POINT_IDENTITY_INDEX,
     METADATA,
     VERSION_TIME_RANGE_IDENTITY_INDEX,
+    AuxLinkSource,
+    AuxLinkStatus,
     DataAccess,
     DataNode,
     DataNodeCallRecord,
@@ -214,6 +222,7 @@ from esmporium.db.schema import (
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
+    DatasetVersionAuxLink,
     DatasetVersionBranchPoint,
     DatasetVersionDataNodeLink,
     DatasetVersionParentInfo,
@@ -311,6 +320,11 @@ __all__ = [
     "AmbiguousFileAttributionError",
     "AmbiguousParent",
     "AmbiguousParentVersion",
+    "AuxLinkReport",
+    "AuxLinkSource",
+    "AuxLinkStatus",
+    "AuxSearchGroup",
+    "AuxSearcher",
     "BranchPointOutsideParentRangeError",
     "CannotEnrich",
     "ChangeRecord",
@@ -330,6 +344,7 @@ __all__ = [
     "DatasetParentLink",
     "DatasetRawDoc",
     "DatasetVersion",
+    "DatasetVersionAuxLink",
     "DatasetVersionBranchPoint",
     "DatasetVersionDataNodeLink",
     "DatasetVersionParentInfo",
@@ -456,6 +471,7 @@ __all__ = [
     "file_candidate",
     "file_candidates",
     "file_fact_differences",
+    "find_aux_by_id",
     "find_datasets",
     "find_parents_by_id",
     "find_requirement",
