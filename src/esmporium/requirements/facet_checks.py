@@ -26,7 +26,7 @@ class UnrankableFacetError(ValueError):
     Only for a [FacetRank][esmporium.requirements.FacetRank] of a facet we model. One
     with `other_terms=True` is the escape hatch: a name there which nothing records
     ranks every candidate equally, so it narrows nothing and the tie is reported as
-    [ExplanationStatusNotOk.AMBIGUOUS][(m).ExplanationStatusNotOk] instead.
+    ambiguous instead.
     """
 
     def __init__(self, facets: Iterable[str], subject: str, candidates: int) -> None:
