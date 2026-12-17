@@ -1,5 +1,9 @@
 # Step 18: `Aux`, cell areas and land/sea fractions
 
+Revised 2026-12-17 after review on the `-zn` branch. The first draft had a fixed
+"ladder" of named levels and a `widest` setting on `Aux`; both are gone. The answers
+behind each change are in [Decisions](#decisions).
+
 ## Why
 
 A global mean or total needs to know how big each grid cell is, and for a land or
@@ -13,74 +17,79 @@ sea variable how much of each cell is land or sea:
 | `siconc` (sea ice) | | `areacello` (+ `sftof`) | |
 | `fCLandToOcean` | | `areacellr` | river grid |
 
-These are **fixed fields** (`fx` / `Ofx`): published once per simulation, with no
-time axis. The use cases name them explicitly; there is no built-in mapping from
-"land variable" to `sftlf`.
+These are mostly **fixed fields** (`fx` / `Ofx`): published once per simulation, with
+no time axis. Not always: CMIP7 has 23 monthly `areacello` datasets. The use cases
+name the aux variable explicitly; there is no built-in mapping from "land variable"
+to `sftlf`.
 
-Two words are used throughout this doc:
+Words used throughout:
 
-- **the chosen dataset**: a dataset the solve picked to fill a role, e.g. the
-  UKESM1-0-LL 1pctCO2 `nbp` dataset, or its piControl `nbp` found as its control;
-- **its aux**: the fixed-field dataset that goes with it, e.g. a UKESM1-0-LL `sftlf`.
+- **a data version**: a version of a dataset the solve chose, e.g. UKESM1-0-LL
+  1pctCO2 `nbp` v20190627, or its piControl `nbp` found as its control. Links are
+  recorded per *version*, as parent links are, because what a link records is a
+  choice made when that version was looked at;
+- **its aux**: the aux dataset *version* linked to it for one aux variable, e.g.
+  UKESM1-0-LL piControl `sftlf` v20190705.
 
-What you asked for comes in three modes:
+## The design in one picture
 
-1. **Aux per dataset.** Each chosen dataset needs aux published *for that run*: the
-   same experiment and variant. An aux from another run of the model will not do.
-   [we should be talking about dataset versions, rather than dataset if we're being very precise, but I assume the thinking is the same]
-2. **Aux per model.** Any aux the model published will do, so one aux can serve many
-   chosen datasets: UKESM1-0-LL's single `sftlf`, in piControl, serves its 1pctCO2,
-   historical and ssp585 runs alike. "Any aux of the model" still means the same
-   grid and the same physics index, since an aux on another grid describes different
-   cells (see the ladder below).
-3. **Aux if there is any, fine if there is none.** Use aux where it exists (found per
-   dataset or per model), and where a model has none at all, carry on and say so. For
-   a global mean the analysis can then fall back to weighting by cos(latitude)
-   instead of `areacella`, and the note tells you which datasets that applies to.
+Two separate moments, as for parents:
 
-These are two settings on `Aux`, combined:
+```text
+  LINK TIME (find_aux_by_id, once)              SOLVE TIME (every solve)
+  ─────────────────────────────────             ──────────────────────────────
+  for each data version and aux variable:       for each data version:
+    search ESGF narrowly                          read its link for `sftlf`
+    candidates: every aux version found             none recorded → NEEDS_FIND_AUX
+    a LINKER decides which one, if any:             NONE_FOUND    → missing aux
+      SameRun()            built in                 FOUND         → its aux
+      SameModelGrid()      built in, default      optional checks the user injects
+      your own             injected                 (e.g. "only from the same run")
+    record ONE link (or NONE_FOUND)               required? → unsatisfied / a note
+```
 
-- **`widest`**: how far from the chosen dataset an aux may be found:
-  `"same_run"` (mode 1) or `"same_model"` (mode 2). The levels in between are on the
-  ladder below.
-- **`required`**: whether a chosen dataset with no aux within `widest` makes its leaf
-  unsatisfied (`True`, modes 1 and 2), or is used without aux and noted (`False`,
-  mode 3).
+**At link time** the question is "which aux version goes with this data version?",
+and the answer is decided by a linker, which can be injected. **At solve time** the
+question is only "is there a linked aux, and is it acceptable to this analysis?". There
+is no ladder and no `widest` in a requirement.
+
+## Your three modes
+
+| Mode | What you said | How it is written |
+|---|---|---|
+| 1. Aux per run | "aux for each dataset, from its own run" | `Aux("sftlf", required=True, accept=(SameRunOnly(),))` |
+| 2. Aux per model, one to many | "any aux for the model will do" | `Aux("sftlf", required=True)` |
+| 3. Aux if any, fine if none | "carry on without it, e.g. cos(latitude), and tell me" | `Aux("areacella", required=False)` |
+
+Mode 1 is a check the user injects on the link (see [In a requirement](#in-a-requirement)),
+which works because the default linker always prefers the closest candidate: if the
+run has its own aux, that is what got linked.
 
 Worked on one group, UKESM1-0-LL r1i1p1f1, `nbp` needing `sftlf`. UKESM1-0-LL
 published `sftlf` for piControl only:
 
 ```text
-  chosen datasets in the group                 aux found
-  ────────────────────────────                 ─────────
-  nbp          1pctCO2   r1i1p1f1 gn   ──►   sftlf piControl r1i1p1f1 gn  (another run)
-  control.nbp  piControl r1i1p1f1 gn   ──►   sftlf piControl r1i1p1f1 gn  (its own run)
+  find_aux_by_id with SameModelGrid() (the default) records:
+    nbp 1pctCO2   r1i1p1f1 gn v20190627  ──►  sftlf piControl r1i1p1f1 gn v20190705
+    nbp piControl r1i1p1f1 gn v20190827  ──►  sftlf piControl r1i1p1f1 gn v20190705
+                                              (one aux version serving both)
 
-  mode 1  Aux("sftlf", widest="same_run", required=True)
-          control.nbp has its own aux ✔, nbp (1pctCO2) has none for its run ✘
-          → leaf unsatisfied: "no sftlf for UKESM1-0-LL 1pctCO2 r1i1p1f1 gn;
-            the model has one, for piControl"
-
-  mode 2  Aux("sftlf", widest="same_model", required=True)
-          both get the piControl sftlf, one aux serving two chosen datasets ✔
-          → satisfied, the explanation saying nbp's aux came from piControl
-
-  mode 3  Aux("areacella", widest="same_model", required=False)
-          for a model with no areacella anywhere (11% of CMIP6 tas data, measured):
-          → satisfied without aux, note: "no areacella for <model>: weight by
-            another means, e.g. cos(latitude)"
+  mode 1  accept=(SameRunOnly(),)
+          control.nbp ✔ (own run), nbp ✘ (its aux is piControl's)
+          → unsatisfied: "the sftlf linked to UKESM1-0-LL 1pctCO2 r1i1p1f1 is from
+            piControl r1i1p1f1, not the same run"
+  mode 2  both ✔ → satisfied, explanation: "nbp's sftlf is piControl r1i1p1f1's"
+  mode 3  for a model with no areacella anywhere (11% of CMIP6 tas data, measured):
+          → satisfied, listed in result.missing_aux: "no areacella for <model> gn"
 ```
 
 Two things hold in every mode:
 
-- **The question is asked once per chosen dataset** (the one filling the leaf's role
-  and, by default, each member of its lineage). In mode 2 the *answer* is often the
-  same aux for many of them, but each one is asked.
-- **Mode 3 is not "aux for at least one dataset in the group".** A chosen dataset with
-  no aux is noted on its own, even if other chosen datasets in the group have aux.
-
-Wherever this doc says a dataset "has" or "lacks" aux below, it means a chosen
-dataset with or without an aux linked to it, within `widest`.
+- **The question is asked once per data version** (the one filling the leaf's role and
+  each member of its lineage). In mode 2 the *answer* is often the same aux version
+  for many of them.
+- **Mode 3 is not "aux for at least one dataset in the group".** A data version with
+  no aux is listed on its own, even if others in the group have aux.
 
 ## What the archive actually does (measured 2026-12-17)
 
@@ -97,8 +106,8 @@ Full numbers and method in [ground-truth.md](ground-truth.md#aux). The short ver
 ```
 
 **2. So a strict match ("same model, grid, experiment and variant") finds aux for
-only about half the data.** Going narrow to broad, for CMIP6 data in 13 common
-experiments, the level at which each dataset first finds its aux:
+only about half the data.** For CMIP6 data in 13 common experiments, the closest
+candidate each dataset has:
 
 | Data → aux | same exp + variant | same exp, other variant | other exp, same variant | other exp, same physics | other physics | other grid only | none at all |
 |---|---|---|---|---|---|---|---|
@@ -109,10 +118,12 @@ experiments, the level at which each dataset first finds its aux:
 | `hfds` → `sftof` | 42% | 7% | 3% | 16% | 0% | 7% | 26% |
 | `siconc` → `areacello` | 61% | 13% | 4% | 11% | 0.3% | 3% | 8% |
 
-(Each row adds up to 100%, give or take rounding. "Same model and grid" holds in
-every column except "other grid only", which is a match on model alone and is **not
-usable**: it is regridded ocean data with aux only on the native grid. So for ocean
-data the real "none" is the last two columns together.)
+(Each row adds up to 100%, give or take rounding. "Other grid only" is a match on
+model alone and is **not usable**: it is regridded ocean data with aux only on the
+native grid. So for ocean data the real "none" is the last two columns together.)
+
+In the new design the first column is what `SameRun()` links; the first five columns
+are what `SameModelGrid()` links, closest first.
 
 **3. `sftof` is much rarer than `areacello`**: 48 models publish it, against 78 for
 `areacello`. Counting "other grid only" as none, requiring `sftof` leaves 31% of
@@ -121,18 +132,18 @@ data the real "none" is the last two columns together.)
 
 **4. Institution is not reliable.** E3SM-1-0 runs published by `UCSB` have their aux
 under `E3SM-Project`; UKESM1-0-LL runs published by `NIMS-KMA` have theirs under
-`MOHC`. Like `activity` for siblings, institution must never be required.
+`MOHC`. No built-in linker requires it.
 
-**5. At the level that matches, there is often more than one candidate**, but they
-are copies: other variants of the same experiment (344 cases for `tas` → `sftlf`),
-or other experiments with the same variant (87) or physics (147). A further 58 "ties"
-at level 1 are one dataset with two versions both flagged `latest` (NorCPM1), which
-is not a tie in esmporium: `find` keeps one version per dataset.
+**5. Among the closest candidates there is often more than one**, but they are
+copies: other variants of the same experiment (344 cases for `tas` → `sftlf`), or
+other experiments with the same variant (87) or physics (147). A further 58 "ties" at
+the closest level are one dataset with two versions both flagged `latest` (NorCPM1).
 
-**6. One hazard: geography can differ between experiments.** NESM3's only `sftlf` is
-in `lig127k` (the last interglacial). Paleo experiments like `lgm` have a different
-land-sea mask, so a fallback "any experiment" can reach an aux that does not
-describe the run. One model affected in what was measured. [we need to be able to provide more control than just 'any experiment' then]
+**6. Geography can differ between experiments.** NESM3's only `sftlf` is in
+`lig127k` (the last interglacial). Paleo experiments like `lgm` have a different
+land-sea mask, so "any experiment" can reach an aux that does not describe the run.
+One model affected in what was measured. Not special-cased: a user who cares injects
+a linker or ranker that excludes such experiments ([A7](#decisions)).
 
 **7. File headers name the variable, never the dataset.** Checked in a CMIP5, a
 CMIP6 and a CMIP7 file: `tas:cell_measures = "area: areacella"` and (CMIP6/7)
@@ -140,38 +151,39 @@ CMIP6 and a CMIP7 file: `tas:cell_measures = "area: areacella"` and (CMIP6/7)
 are never in `cell_measures`: `nbp` says `area: mean where land` in `cell_methods`,
 naming no variable at all.
 
-## The consequence of 7: a "link" still needs our own matching rule
+## Why links need our own rule (finding 7)
 
 The PLAN's note asks to drop `via="match"`: "if there isn't a link, fail the solve
 and tell the user that they need to enrich this dataset to add the auxiliary links".
-That is the recommended shape, with one correction to what a link is:
+That is the shape, with one correction to what a link is:
 
 ```text
   what we hoped:   header says "areacella is file X"   → link, no rule needed
   what is true:    header says "areacella"             → still have to pick
-                                                         which areacella dataset
+                                                         which areacella version
                    header says nothing for sftlf       → the user names it
 ```
 
-So a link is **our matching rule's answer, recorded once**, exactly as a parent link
-is the parent matchers' answer recorded once. That is a good thing: it is the same
-pattern as ancestry, it is durable and inspectable, a fix can override it, and every
-solve reads the same answer.
+So a link is **a linker's answer, recorded once**, exactly as a parent link is the
+parent matchers' answer recorded once. It is the same pattern as ancestry:
 
 ```text
    PARENTS (steps 10, 11)                    AUX (steps 18a, 18b)
    ──────────────────────                    ────────────────────
-   find_parents_by_id(ids)                   find_aux_by_id(ids, variables)
+   find_parents_by_id(ids)                   find_aux_by_id(ids, variables, linker=)
      reads headers, searches ESGF,             searches ESGF narrowly,
-     runs parent matchers,                     runs the aux ladder,
-     records DatasetVersionParentInfo          records DatasetVersionAuxLink
+     runs parent matchers,                     runs the linker,
+     records DatasetParentLink                 records DatasetVersionAuxLink
+     (parent dataset VERSION)                  (aux dataset VERSION)
    solve reads the link                      solve reads the link
    not looked yet → NEEDS_FIND_PARENTS       not looked yet → NEEDS_FIND_AUX
    result.find_parents_by_id_inputs          result.find_aux_by_id_inputs
-   parent_fixes                              aux_fixes (18c)
+   ParentFix                                 AuxFix (18c)
 ```
 
-The loop a user runs is then the one they already run for parents:
+Neither is enrichment; see [index.md](index.md#enrichment-and-links-are-different-things).
+
+The loop a user runs is the one they already run for parents:
 
 ```text
    search(requirement)
@@ -181,65 +193,79 @@ The loop a user runs is then the one they already run for parents:
         │                         │
         │                         ▼
         │            find_aux_by_id(engine, result.find_aux_by_id_inputs)
-        │               one narrow search per (project, model, grid, variable),
-        │               then the ladder, then a link per dataset
+        │               one narrow search per (project, model, grid, aux variable),
+        │               then the linker, then one link per data version
         │                         │
         ◄─────────────────────────┘
         ▼
    solve ──► satisfied, with nbp.sftlf, control.nbp.sftlf, ...
 ```
 
-## The ladder
+## Linkers
 
-A per-project matcher, swappable, in the shape of `sibling_matching.py`: what must
-always agree, then levels from narrow to broad. The first level with any candidate
-wins.
+A linker is handed one data version and every candidate aux version the narrow search
+found (same project, model, grid label and aux variable, any experiment, variant or
+frequency), and says which one to link, if any:
 
-```text
-  CMIP6 and CMIP7
-  always:  same model, same grid_label, same physics index
-  never:   institution, activity (measured above)
+```python
+class AuxLinker(Protocol):
+    def link(
+        self, data: CatalogueEntry, candidates: Sequence[CatalogueEntry]
+    ) -> AuxLinkDecision: ...      # one candidate + why, or none + why
 
-    level 1   "same_run"          same experiment, same variant     ┐ mode 1
-    level 2   "same_experiment"   same experiment, another variant  │
-    level 3   "same_variant"      another experiment, same variant  │
-    level 4   "same_model"        another experiment and variant    ┘ mode 2
-
-  CMIP5 (fx is r0i0pN: no realisation, a physics index)
-  always:  same model, same physics index
-    level 1   "same_run"          same experiment (CMIP5 fx has no variant, so
-                                  this is as close as it gets)
-    level 4   "same_model"        another experiment
+    def describe(self) -> str: ...  # recorded on the link, for explanations
 ```
 
-`widest` names one of these levels, and every level up to it is tried, narrowest
-first. Mode 1 is `widest="same_run"`, mode 2 is `widest="same_model"`, and the two
-in between are there for anyone who wants, say, "the same experiment, but any variant
-of it".
+Stored and passed exactly like step 17's rankers: a pydantic model, by import path,
+so a user's own linker is a class in their own package. ("Code changed, hash did not"
+applies, as for rankers.)
 
-Physics index is required at every level because a different physics configuration
-can be a different grid or land mask. Measured cost: 0.1% to 0.3% of datasets only
-had aux under another physics index.
+Two are built in. Each **accepts** some candidates and then **ranks** what it accepted,
+with step 17's `Ranker` protocol, so ties are settled the same way everywhere:
 
-**Ties within a level** (several copies, finding 5) are settled by a fixed order,
-not reported as ambiguous: same forcing index first, then the lowest realisation and
-initialisation numbers, then experiment name. Reporting them as ambiguous would make
-a quarter of all datasets ambiguous over copies. The link records how many
-candidates there were. See [A6](#questions).
+```text
+  SameRun()
+    accepts:  same model, grid, experiment, variant
+              (CMIP5: same model, experiment, physics index; fx is r0i0pN)
+    ranks:    newest version
 
-[I don't love having named levels. I think that will be too rigid.
-Ideally, we should be able to inject a function that can do the linking
-based on whatever candidates we find.
-We should definitely provide inbuilt linkers,
-but the user should be able to inject their own too while using `find_aux_by_id`.
+  SameModelGrid()                                          ← the default
+    accepts:  same model and grid label; anything else may differ
+              (variant, physics, institution, experiment, frequency)
+              (CMIP5 has no grid label: same model)
+    ranks, by default, closest first:
+              1. same experiment and variant
+              2. same experiment
+              3. same variant
+              4. same physics index
+              5. fixed field before time-varying (A18)
+              6. lowest realisation, initialisation, forcing numbers
+              7. experiment name, then newest version     (a total order: never ties)
+```
 
-On the actual levels, I think we only actually need:
+```python
+find_aux_by_id(engine, inputs)                                   # SameModelGrid()
+find_aux_by_id(engine, inputs, linker=SameRun())
+find_aux_by_id(engine, inputs, linker=SameModelGrid(rank=(       # own tie-breaking
+    NotPaleo(),                                                  # a user's Ranker
+    *SameModelGrid.DEFAULT_RANK,
+)))
+find_aux_by_id(engine, inputs, linker=MyLinker(...))             # fully your own
+```
 
-1. "same_run"
-1. "same_model_grid" (can differ in variant including physics, institution etc. but has to have same grid and model; anything with same grid and model is assumed to be usable)
+The old ladder's levels survive only as the default ranking, which is where the
+measurements say they matter (prefer the run's own aux when there is one). They are
+not settings anybody has to choose between.
 
-I don't know if anything else in between is actually that useful.
-]
+**Ties.** Built-in default rankings end in a total order, so they never tie. A user's
+ranking that leaves two candidates tied records the link as `AMBIGUOUS`, naming them,
+and the solve reports `ambiguous` for that data version: never a quiet pick, as in
+step 17 ([A17](#questions)).
+
+**One link per data version and aux variable** (unique in the table). A database
+holds one linking policy at a time: re-running `find_aux_by_id` with another linker
+skips versions already linked, unless `relink=True`, which replaces them
+([A20](#questions)).
 
 ## In a requirement
 
@@ -266,40 +292,48 @@ requirement(
 |---|---|---|
 | `variable` | the aux variable, named explicitly | required |
 | `role` | what it is filed under, below the leaf | the variable |
-| `required` | no aux → the leaf is unsatisfied (`True`), or the leaf is satisfied with a note (`False`) | required, no default (A3) |
-| `widest` | the broadest ladder level accepted: `"same_run"` (per dataset) to `"same_model"` (per model) | `"same_model"` (A5) | [alter this in line with the comments above. Also, this shouldn't be on `Aux`, it is only needed at enrichment time. At solve time, there is either a linked dataset with the required variable, or there isn't.]
+| `required` | no acceptable aux → the leaf is unsatisfied (`True`), or satisfied and listed in `missing_aux` (`False`) | required, no default |
+| `accept` | checks the user injects on a linked aux, each `(data, aux) -> reason or None`, stored by import path | `()`: any linked aux is fine |
 | `for_lineage` | whether each lineage member needs its own | `True` |
+
+One built-in check, `SameRunOnly()` (same experiment and variant; for CMIP5 same
+experiment). Users can write others ("not a paleo experiment", "same physics index")
+the same way as rankers.
 
 ### Roles
 
-An aux role sits **below** the role it belongs to, so every dataset's aux is named
-after that dataset:
+An aux role sits **below** the role it belongs to:
 
 ```text
-  nbp                     the 1pctCO2 nbp dataset
+  nbp                     the 1pctCO2 nbp version
   nbp.sftlf               its land fraction
   nbp.areacella           its cell area (if found)
-  control.nbp             the piControl nbp dataset
+  control.nbp             the piControl nbp version
   control.nbp.sftlf       piControl's land fraction
 ```
 
-Often `nbp.sftlf` and `control.nbp.sftlf` are the **same** aux dataset (one-to-many:
-a model with one `sftlf`, in piControl, serves every run). That is fine: roles map to
-entries, and `download_by_id_inputs` already de-duplicates by version.
+Often `nbp.sftlf` and `control.nbp.sftlf` are the **same** aux version (one to many).
+That is fine: roles map to entries, and `download_by_id_inputs` already de-duplicates
+by version.
 
 ### What a solve says
 
 | The link says | `required=True` | `required=False` |
 |---|---|---|
-| nobody has looked yet | `couldnt_answer`, `NEEDS_FIND_AUX`, inputs to hand `find_aux_by_id` | the same: we do not know yet, so "absent" would be a guess (the rule step 13 set for `optional`) |
-| found, within `widest` | role filled; explanation names the level when it is not `"same_run"` ("from piControl r1i1p1f1") | role filled, the same | [See above, solve shouldn't need any concept of widest. Either there is a linked aux dataset that matches, or there isn't]
-| found, but only beyond `widest` | unsatisfied, naming what exists and how far it is | satisfied, note naming it | [See above]
-| looked, none exists | unsatisfied: "no sftlf for UKESM1-0-LL gn anywhere" | satisfied, note: "no sftlf for ...", the mode-3 case (e.g. weight by cos(latitude) instead) |
-| found, but that aux version is retracted / not the pinned one | unsatisfied, naming the version | satisfied, note |
+| nobody has looked yet | `couldnt_answer`, `NEEDS_FIND_AUX`, inputs for `find_aux_by_id` | the same: "absent" would be a guess (the rule step 13 set for `optional`) |
+| `FOUND`, passes every `accept` check | role filled; explanation names where it came from when not the same run ("from piControl r1i1p1f1") | the same |
+| `FOUND`, fails an `accept` check | unsatisfied, naming the check's reason | satisfied, in `missing_aux` with the reason |
+| `FOUND`, but that aux version is retracted (`allow_retracted=False`) | unsatisfied, naming the version and saying to re-link | satisfied, in `missing_aux` |
+| `NONE_FOUND` | unsatisfied: "no sftlf for UKESM1-0-LL gn" | satisfied, in `missing_aux`: the mode-3 case |
+| `AMBIGUOUS` | `ambiguous`, naming the tied candidates | the same |
 
-"Tell me which datasets don't have it" is the notes, collected on the result as they
-are today (`SolveResult` already gathers notes per group). See [A9](#questions) for
-whether a structured list is wanted as well.
+Step 16's version pins and step 17's `version_rank` do **not** apply to aux: the link
+names the version ([A8](#decisions)). `allow_retracted` is applied as a check on the
+linked version, as `parent_of` does for parents since R3.
+
+`SolveResult.missing_aux` lists, per group, each data version without acceptable aux:
+its role, the aux variable, and why (none found, or which check failed)
+([A9](#decisions)). The same is in the notes, in words.
 
 ## The PR split
 
@@ -308,216 +342,188 @@ whether a structured list is wanted as well.
 The data half, with no requirement change, as step 10 was for ancestry.
 
 - `db/schema.py`: `DatasetVersionAuxLink`: `dataset_version_id`, `aux_variable`,
-  `status` (`FOUND`, `NONE_FOUND`), `aux_dataset_id` (nullable), `level`, `basis`
-  (words, for explanations), `candidates` (how many tied), `source` (`MATCH` now,
-  `FIX` in 18c), `recorded_at`. Unique on `(dataset_version_id, aux_variable)`.
-  Plus a migration.
+  `status` (`FOUND`, `NONE_FOUND`, `AMBIGUOUS`), `aux_dataset_version_id` (nullable),
+  `linker` (its stored form, import path and fields), `basis` (the linker's words,
+  for explanations), `candidates` (how many were accepted), `source` (`LINKER` now,
+  `FIX` in 18c), `recorded_at`. **Unique on `(dataset_version_id, aux_variable)`**,
+  so two aux versions can never be linked for one variable. Plus a migration.
 - `NONE_FOUND` is recorded too, so "looked, nothing" is not confused with "never
-  looked", which is what `ParentStatus` does for parents.
-- `requirements/aux_matching.py` (beside `sibling_matching.py`): `AuxMatcher`
-  protocol, `LadderAuxMatcher`, `AUX_MATCHERS_BY_PROJECT` for CMIP5, CMIP6,
-  CMIP6Plus, CMIP7, reusing the physics-index readers from `sibling_matching.py`.
-- `db/aux_to_database.py`: `find_aux_by_id(engine, inputs, *, selector, executors,
-  aux_matchers=...)`: group the inputs by `(project, model, grid_label, variable)`,
-  search ESGF once per group with only those facets plus the project's fixed-field
-  interval, save the results as ordinary datasets, run the ladder, record one link
-  per input. Already-linked inputs are skipped.
+  looked", as `ParentStatus` does for parents.
+- `requirements/aux_linking.py` (new, beside `sibling_matching.py`): `AuxLinker`
+  protocol, `AuxLinkDecision`, `SameRun`, `SameModelGrid` and its `DEFAULT_RANK`,
+  reusing the physics-index readers from `sibling_matching.py` and step 17's
+  `Ranker`.
+- `db/aux_to_database.py` (new): `find_aux_by_id(engine, inputs, *, selector,
+  executors, linker=SameModelGrid(), relink=False)`: group the inputs by `(project,
+  model, grid_label, aux variable)`, search ESGF once per group with only those
+  facets (no frequency, [A11](#decisions)), save the results as ordinary datasets,
+  run the linker, record one link per input.
 - `scripts/find_aux_demo.py`: UKESM1-0-LL historical `tas` → `areacella` from
-  piControl; EC-Earth3 at level 1; an ocean `gr` dataset finding nothing.
+  piControl; EC-Earth3 linked to its own run; the same inputs with `SameRun()`
+  showing UKESM1-0-LL's `NONE_FOUND`; an ocean `gr` dataset finding nothing.
 
 ### 18b: `Aux` in requirements
 
-- `requirements/relations.py`: `Aux`.
+- `requirements/relations.py`: `Aux`, the `AuxCheck` protocol, `SameRunOnly`.
 - `requirements/tree.py`: `Leaf.aux`, `.with_aux()` (pushes down like
   `with_constraints`, adding), aux role paths in `role_paths` and `walk_leaves`,
   duplicate-aux-role detection.
-- `requirements/catalogue.py`: `Catalogue.aux_of(entry, variable, ...) ->
-  AuxLookup` (status, entry, level, basis), `InMemoryCatalogue.aux_links`.
-- `db/database_catalogue.py`: `aux_of` reads the link, then `find`s the aux dataset's
-  version, so step 16's pins and `allow_retracted` and step 17's `version_rank` apply
-  to aux too. [Shouldn't need version_rank on aux: either there is a linked aux dataset version for the desired variable, or there isn't. We should never be able to link two dataset versions as auxilliary datasets for the same variable to a given dataset version]
+- `requirements/catalogue.py`: `Catalogue.aux_of(entry, variable, *, allow_retracted)
+  -> AuxLookup` (status, entry, basis, candidates), `InMemoryCatalogue.aux_links`.
+- `db/database_catalogue.py`: `aux_of` reads the link and loads the linked version.
 - `requirements/solve.py`: `_eval_aux` after the lineage and before the constraints;
-  `ExplanationStatusNotOk.NEEDS_FIND_AUX`; `SolveResult.find_aux_by_id_inputs`; aux
-  versions in `download_by_id_inputs`, never in `enrich_by_id_inputs`.
-  [For future, we need to be clearer about whether aux finding and parent finding come under the concept of enrichment or not, I may have got confused]
-- `search/search/planning.py`: unchanged, and the TODO there about aux queries is
-  resolved by this design (aux is found by the walk, not by the requirement's search).
+  `ExplanationStatusNotOk.NEEDS_FIND_AUX`; `SolveResult.find_aux_by_id_inputs`;
+  `SolveResult.missing_aux`; aux versions in `download_by_id_inputs`, never in
+  `enrich_by_id_inputs`.
+- `search/search/planning.py`: unchanged; the TODO there about aux queries is resolved
+  by this design (aux is found by the walk, not by the requirement's search).
 - `tests/unit/requirements/use_cases.py`: the `atmos` / `land` / `ocean` helpers get
-  their real `Aux` lists; 04, 06, 07, 08 and 16 move to them from plain leaves; 13
-  and 19 gain theirs. All twenty use cases build and solve.
+  real `Aux` lists; 04, 06, 07, 08 and 16 move to them from plain leaves; 13 and 19
+  gain theirs. All use cases build and solve. Whether `ocean()` requires `sftof` does
+  not matter for the demos ([A12](#decisions)); it stays `required=False` until the
+  OMIP papers are checked.
 
-### 18c (later, not planned in detail)
+### 18c: fixes and the `cell_measures` check
 
-- `aux_fixes`, keyed like sibling fixes: "for NESM3 `sftlf`, use piControl r1i1p1f1".
-- A check of the user's named area variable against the data's `cell_measures`
-  (already stored in `FileMetadataDoc` for enriched files), warning when an ocean
-  variable is given `areacella`.
-[Plan this now too]
+**Aux fixes.** As for parents, a correction lives in the database's path, not in a
+requirement:
 
-## What changes where (18a + 18b)
+```python
+AuxFix(
+    data=DatasetRef(model="NESM3", grid_label="gn", ...),   # step 16's helper; may
+                                                            # match many datasets
+    variable="sftlf",
+    aux=DatasetRef(id=9312), aux_version="20190812",
+    why="lig127k's land mask differs; piControl's sftlf from the modelling centre",
+)
+```
 
-| File | 18a | 18b |
-|---|---|---|
-| `db/schema.py` + migration | `DatasetVersionAuxLink` | |
-| `requirements/aux_matching.py` (new) | ladder, matchers | |
-| `db/aux_to_database.py` (new) | `find_aux_by_id` | |
-| `db/__init__.py` | exports | |
-| `requirements/relations.py` | | `Aux` |
-| `requirements/tree.py` | | `Leaf.aux`, `with_aux`, roles |
-| `requirements/catalogue.py` | | `aux_of`, `AuxLookup` |
-| `db/database_catalogue.py` | | `aux_of` |
-| `requirements/solve.py` | | `_eval_aux`, `NEEDS_FIND_AUX`, inputs |
-| `tests/unit/requirements/use_cases.py` | | helpers, 04 06 07 08 13 16 19 |
-| `scripts/` | `find_aux_demo.py` | a use-case demo end to end |
+`find_aux_by_id` applies fixes before the linker and records the link with
+`source=FIX` and the fix's `why` as its basis. Unlike a pin's `DatasetRef`, an
+`AuxFix`'s `data` may match many datasets (a whole model), since fixes are usually
+"every run of this model". Its `aux` must match exactly one.
+
+**The `cell_measures` check.** An `Aux` names an area variable; the data's own files
+say which one they use, for files whose headers have been read
+(`FileMetadataDoc.variable_attributes`, `"cell_measures": "area: areacella"`).
+
+```text
+  Aux("areacella") on fgco2, fgco2's header says "area: areacello"
+     → a note: "fgco2's files name areacello as their cell area, but the requirement
+       links areacella"
+```
+
+It only reads headers already read: it never asks for enrichment, so a requirement is
+never held up by it. A mismatch is a note, not a failure, because some analyses
+deliberately use another measure (an ocean variable regridded to the atmosphere grid).
+Fractions (`sftlf`, `sftof`) are not checked: `cell_methods` says "where land" without
+naming a variable. See [A19](#questions).
+
+## What changes where
+
+| File | 18a | 18b | 18c |
+|---|---|---|---|
+| `db/schema.py` + migration | `DatasetVersionAuxLink` | | |
+| `requirements/aux_linking.py` (new) | linkers | | |
+| `db/aux_to_database.py` (new) | `find_aux_by_id` | | applies `AuxFix` |
+| `fixes/aux.py` (new) | | | `AuxFix`, `AUX_FIXES` |
+| `requirements/relations.py` | | `Aux`, `AuxCheck`, `SameRunOnly` | |
+| `requirements/tree.py` | | `Leaf.aux`, `with_aux`, roles | |
+| `requirements/catalogue.py` | | `aux_of`, `AuxLookup` | |
+| `db/database_catalogue.py` | | `aux_of` | header read for `cell_measures` |
+| `requirements/solve.py` | | `_eval_aux`, `NEEDS_FIND_AUX`, inputs, `missing_aux` | the note |
+| `tests/unit/requirements/use_cases.py` | | helpers, 04 06 07 08 13 16 19 | |
+| `scripts/` | `find_aux_demo.py` | a use-case demo end to end | |
 
 ## Tests
 
-18a: `test_ladder_level_1_same_experiment_and_variant`,
-`test_ladder_falls_back_to_another_variant`,
-`test_ladder_falls_back_to_another_experiment`, `test_ladder_never_crosses_grid`,
-`test_ladder_never_crosses_physics_index`, `test_ladder_ignores_institution`,
-`test_cmip5_fx_matches_r0i0p_of_same_physics`, `test_ties_settled_by_fixed_order`,
+18a: `test_same_run_links_its_own_run`, `test_same_run_none_found_for_another_run`,
+`test_same_model_grid_prefers_its_own_run`, `test_same_model_grid_falls_back_to_another_experiment`,
+`test_same_model_grid_never_crosses_grid`, `test_same_model_grid_crosses_physics_when_it_must`,
+`test_linkers_ignore_institution`, `test_cmip5_fx_r0i0p_links`,
+`test_default_rank_never_ties`, `test_user_rank_tie_recorded_ambiguous`,
+`test_injected_linker_round_trips`, `test_fixed_field_preferred_to_monthly`,
 `test_none_found_is_recorded`, `test_already_linked_inputs_are_skipped`,
-`test_one_search_per_model_grid_variable`, and a live test (`SearchESGF` mark) for
-UKESM1-0-LL.
+`test_relink_replaces`, `test_one_link_per_version_and_variable`,
+`test_one_search_per_model_grid_variable`, `test_search_sends_no_frequency`, and a
+live test (`SearchESGF` mark) for UKESM1-0-LL.
 
-18b (the PLAN's list, adjusted): `test_aux_via_link`,
-`test_fractions_are_named_not_linked_from_headers`, `test_land_and_ocean_fractions`,
-`test_missing_required_sea_fraction`, `test_optional_aux_missing_is_a_note`,
+18b: `test_aux_via_link`, `test_fractions_are_named_not_linked_from_headers`,
+`test_land_and_ocean_fractions`, `test_missing_required_aux`,
+`test_optional_aux_missing_listed_in_missing_aux`,
 `test_aux_not_looked_for_is_couldnt_answer_even_when_optional`,
-`test_aux_beyond_widest_level`, `test_aux_for_lineage_members`,
-`test_aux_only_for_the_anchor_when_for_lineage_false`,
+`test_same_run_only_rejects_another_runs_aux`, `test_injected_aux_check_round_trips`,
+`test_retracted_linked_aux`, `test_ambiguous_link_is_ambiguous`,
+`test_aux_for_lineage_members`, `test_aux_only_for_the_anchor_when_for_lineage_false`,
 `test_one_aux_serves_many_roles`, `test_aux_role_defaults_to_variable`,
-`test_duplicate_aux_roles`, `test_aux_respects_version_pins`,
-`test_aux_in_download_inputs_not_enrich_inputs`. The PLAN's `test_fx_not_matched_by_default`,
-`test_fx_matched_with_opt_in_fallback` and `test_aux_needs_at_least_one_match_level`
-go, with `via="match"` and `MatchLevels`.
+`test_duplicate_aux_roles`, `test_pins_do_not_reach_aux`,
+`test_aux_in_download_inputs_not_enrich_inputs`.
+
+18c: `test_aux_fix_applied_before_linker`, `test_aux_fix_recorded_with_why`,
+`test_aux_fix_aux_ref_must_match_one`, `test_cell_measures_mismatch_is_a_note`,
+`test_cell_measures_unread_header_says_nothing`.
+
+The PLAN's `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`
+and `test_aux_needs_at_least_one_match_level` go, with `via="match"` and
+`MatchLevels`.
 
 ## Not in this step
 
-- `via="match"` (dropped, as you asked).
-- Aux found from the requirement's own search (`to_search_plan` emitting aux queries):
-  replaced by the narrow walk. See [A4](#questions).
-- Time-varying cell measures. CMIP7 has 23 `areacello` datasets at `mon`; only fixed
-  fields are searched for. See [A11](#questions).
-- Inferring which aux a variable needs (from `cell_measures`, or from CMIP7's
-  `area_label`, where `lnd` and `sea` say "mean where land/sea"). The user names it,
-  as the design note decided. [Agree, we can always add helpers for this later, not needed now]
+- `via="match"`, `MatchLevels`, named ladder levels and `widest`.
+- Aux from the requirement's own search (`to_search_plan` emitting aux queries):
+  replaced by the narrow walk.
+- Inferring which aux a variable needs (from `cell_measures`, or CMIP7's `area_label`).
+  The user names it; helpers can come later.
+- Version pins and `version_rank` on aux.
+
+## Decisions
+
+Answered on the `-zn` branch, 2026-12-17.
+
+| | Question | Decided |
+|---|---|---|
+| A1 | Link-only, built like ancestry | Yes |
+| A2 | 18a then 18b (then 18c) | Yes; 18c is now planned too |
+| A3 | `required` has no default | Yes |
+| A4 | Aux not in the requirement's search | Yes, for now |
+| A5 | Default `widest` | Gone: no `widest`. Linking is decided by an injectable linker in `find_aux_by_id`; built-ins `SameRun` and `SameModelGrid` |
+| A6 | Ties | Settled by rankers inside the linker; built-in defaults never tie, a user's ranking that ties is recorded `AMBIGUOUS` |
+| A7 | Paleo geography | Nothing special; a user's linker or ranker decides |
+| A8 | Link to the dataset or its version? | The **version**, as for parents; pins and `version_rank` do not apply to aux |
+| A9 | Structured list of what lacks aux | Yes, `SolveResult.missing_aux` |
+| A10 | Aux for lineage members | Every member |
+| A11 | Fixed fields only? | No: search with no frequency, so monthly `areacello` are found |
+| A12 | `sftof` required for ocean? | Not decided; doesn't matter for the demos; check the OMIP papers before real use |
+| A13 | Physics index required? | Not by `SameModelGrid` (preferred by its ranking); injectable |
+| A14 | CMIP5 ladder | Covered by the two built-in linkers |
+| A15 | Retire `via`, `match`, `MatchLevels` | Yes |
+| (new) | Can a requirement still insist on same-run aux? | Yes, by injecting a check: `accept=(SameRunOnly(),)` |
 
 ## Questions
 
-**A1. Link-only, built like ancestry.** `find_aux_by_id` records links, `solve` reads
-them, `NEEDS_FIND_AUX` when nobody has looked. This is your PLAN note, with the
-correction that a link is our ladder's recorded answer rather than something read off
-a header (the header never names a dataset). Agreed?
+**A16. Mode 1 as a check on the link.** `Aux(..., accept=(SameRunOnly(),))` refuses a
+linked aux from another run. This relies on the linker preferring the run's own aux,
+which both built-ins do. With a user's linker that does not, `SameRunOnly` could
+refuse a link while a same-run aux exists; the message would say to re-link with
+`SameRun()`. I think that is acceptable for something injected. Agreed?
 
-[Agreed]
+**A17. A tie left by a user's ranking.** Recorded as `AMBIGUOUS` at link time and
+reported `ambiguous` at solve time, naming the candidates, rather than the linker
+quietly choosing. That is the same rule as step 17. Agreed?
 
-**A2. Two PRs, 18a then 18b.** I'd split as ancestry was split (step 10, then 11):
-the database and walk first, provable with a demo, then the requirement side. 18c
-(fixes, the `cell_measures` check) later. Agreed?
+**A18. Fixed field or time-varying, when a run has both.** If a run publishes both an
+`fx` and a monthly `areacello`, `SameModelGrid`'s default ranking prefers the fixed
+field (smaller, and what every other model's data is used with). Not measured:
+whether the 23 CMIP7 models with monthly `areacello` also publish an `fx` one. If they
+do not, there is no choice to make; 18a measures it first. Prefer fixed, or prefer the
+one matching the data's frequency?
 
-[Sure]
+**A19. The `cell_measures` check.** A note only, only from headers already read, never
+asking for enrichment, only for area variables. Agreed, or should a mismatch fail a
+`required` aux?
 
-**A3. `required` has no default.** The prototype defaulted `required=True`. I'd make
-it required to write, in keeping with "nothing is defaulted" for `Covers`: whether a
-missing land fraction ends the analysis is the analysis's decision, and both answers
-are common in the use cases. Or default it to `True`?
-
-[Agree, no default]
-
-**A4. Aux is not in the requirement's search.** Aux is found by the walk's narrow
-searches (model + grid + variable + fixed-field interval), not by `to_search_plan`.
-The alternative, one broad search per aux variable, means e.g. every CMIP6 `sftlf`
-(16,500 datasets) for any requirement touching land. I'd go narrow. The cost is the
-extra round trip the loop above draws, which parents already have.
-
-[Yep fine with this for now, we can tweak later if we need]
-
-**A5. The default `widest`: per dataset or per model?** The prototype's default was
-per dataset (`"same_run"`), with fallback opt-in. Measured, per dataset finds aux for
-only about half the data, and every level up to `"same_model"` is the same model, grid
-and physics, so the same geometry in every case but the paleo one. I'd default to per
-model (`"same_model"`), with the level always named in the explanation when it is not
-`"same_run"`, so a user who wants mode 1 says `widest="same_run"`. This reverses the
-prototype's default. Or should `widest` have no default, like `required` (A3), so
-every `Aux` says which mode it is?
-
-[See comments above, which I hope resolve this question]
-
-**A6. Ties at a level are settled, not ambiguous.** Fixed order: same forcing index,
-then lowest realisation and initialisation, then experiment name; the link records how
-many there were. Reporting them as ambiguous would mark a quarter of datasets
-ambiguous over copies. Agreed? (The data are almost certainly identical, but this is
-inferred: checksums differ because each file's header names its own experiment, so I
-could not confirm it cheaply.)
-
-[See comments above, which I hope resolve this question. Maybe we need a ranker as part of `find_aux_by_id` to settle these ties, which might change the design slightly?]
-
-**A7. Paleo geography.** NESM3's only `sftlf` is in `lig127k`. Options: (a) nothing
-special: the explanation names the experiment, and an `aux_fix` (18c) overrides it;
-(b) a per-project list of experiments never used as a fallback (`lgm`,
-`midPliocene-eoi400`, ...); (c) prefer the run's own ancestors' experiments
-(piControl, historical) at levels 3 and 4, which needs parent links at walk time.
-I'd do (a): one model affected, (b) hardcodes vocabulary we would have to keep
-current, and (c) is complex. **This one is a science call**: is `lig127k`'s land mask
-the pre-industrial one in PMIP4 (I believe it is, so NESM3 would be fine), and are
-there experiments whose geography differs that you would never want used?
-
-[I don't know. For now, don't treat NESM3 in any special way. If a user uses a ranker which allows this when using `find_aux_by_id`, that dataset will be used as the aux dataset. If they don't, it won't. This shouldn't be a choice we have to make now.]
-
-**A8. Link to the aux dataset, not its version.** The link records *which* aux
-dataset; `solve` then chooses its version with `find` as for any dataset, so pins,
-`allow_retracted` and `version_rank` apply and a republished aux needs no re-link.
-Parents record a version because the header names the parent's run, and the
-choice between its versions is made then (R3); nothing names an aux version. I'd link
-the dataset. Agreed?
-
-[Link to the aux dataset version, same idea as parent links.]
-
-**A9. "Tell me which datasets don't have it."** Notes on the result, as `optional`
-does since step 13 (no structured field was added then because nothing read it). I'd
-do notes only, plus a line in the demo script printing them. Want a structured
-`SolveResult.missing_aux` as well?
-
-[Add SolveResult.missing_aux]
-
-**A10. Aux for lineage members.** `for_lineage=True` by default gives each lineage
-member, intermediate parents included, its own aux. Use case 06 needs the 1pctCO2
-parent's data as well as the control's, so I'd include every member. Or only the
-anchor and the end?
-
-[Every member]
-
-**A11. Fixed fields only.** Search with the project's fixed-field interval (`fx`, which
-covers CMIP6's `fx` and `Ofx` tables), so CMIP7's 23 monthly `areacello` are not used.
-I'd leave time-varying cell measures out until a model needs them. Agreed?
-
-[No, search without assuming fixed-fields. This should make hardly any difference to search results and avoids missing the 23 monthly areacello files]
-
-**A12. Is `sftof` required for ocean data?** The prototype's `ocean()` makes `sftof`
-required ("mean where sea"). Measured, that leaves 31% of `fgco2` and 33% of `hfds`
-datasets without aux, against 16% and 14% if only `areacello` were required. On a native ocean grid,
-land cells are masked, so `areacello` over the unmasked cells may already be the sea
-area, and `sftof` matters for partial coastal cells and for data regridded to the
-atmosphere grid. **This is a science call for your supervisor**: required, optional, or
-required only for regridded (`gr`) ocean data?
-
-[Doesn't matter for these demos. For actual applications, we'll have to go back and look at the OMIP papers to figure out whether we need sftof in our calculations or not (from memory, I don't think we do in order to calculate total flux into the ocean from hfds)]
-
-**A13. Physics index required at every level.** Costs 0.1% to 0.3% of datasets.
-I'd require it. Agreed?
-
-[As above, let the user be able to inject this. My suggestions of levels above should resolve this question I hope]
-
-**A14. The CMIP5 ladder.** fx is `r0i0pN`, one per experiment, so two levels: same
-experiment, then any experiment, always the same model and physics index. CMIP5 has no
-grid label, so a model with two atmosphere grids could not be told apart; I have not
-found one. Agreed?
-
-[Hopefully my comments above answer this. If not, ask]
-
-**A15. Retire `via`, `match` and `MatchLevels`.** They were the prototype's. I'd drop
-all three, and the PLAN's tests that exist only for them. A one-word answer is enough.
-
-[Agree]
+**A20. One linking policy per database.** Because a data version has one link per aux
+variable, two analyses wanting different linkers on one database cannot both have
+their way; `relink=True` replaces links. With mode 1 done by a check (A16), I don't
+expect this to matter: link once with `SameModelGrid`, and check per analysis. Agreed,
+or do you want links recorded per linker?

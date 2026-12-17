@@ -79,8 +79,9 @@ differs between nodes. Example, one dataset:
 ```
 
 `results_to_database` overwrites `DatasetVersion.retracted` and `is_latest` with each
-document saved, so the stored flag is whichever node was saved last.
-[There's not really anything we can do about this except report it. We have no way to know which node is right and which is wrong.]
+document saved, so the stored flag is whichever node was saved last. Which node is
+right cannot be known; the plan is to make retraction sticky and report
+disagreement, nothing more (see V7).
 
 ### CMIP5 version strings
 

@@ -48,9 +48,10 @@ the same move `Covers` made, where `min_overlap` equal to the run's own extent
 reduces to containment.
 
 (d) is different in kind: where an experiment "starts" is the branch point, which
-only a lineage has. It is closer to `Covers` than to this. **Recommended: not in
-15b** (see [S4](#questions)).
-[Do d) in this PR too. It's a good check to have and nicely stronger than just 'length']
+only a lineage has. It is closer to `Covers` than to this. **Decided: (d) is wanted,
+as its own constraint, in its own PR straight after this one**:
+[15c-spans-from-branch.md](15c-spans-from-branch.md). Keeping it separate keeps 15b
+free of branch points, so 15b needs no parents found and no headers read.
 
 ## The shape
 
@@ -59,7 +60,7 @@ Spans(
     role="self",                              # or "control", "end", "chain.0"
     at_least=TimeDelta(30, TimeStep.YEARS),   # required
     ideal_at_least=None,                      # optional: shorter than this → Degraded
-    within=None,                              # optional: ("1995-01", "2014-12") [Need to think carefully about units we support here]
+    within=None,                              # optional: (date(1995, 1, 1), date(2015, 1, 1))
 )
 ```
 
@@ -67,16 +68,27 @@ Spans(
   (the leaf's dataset), the lineage's role or `"end"`, or `"chain.<i>"`. Unlike
   `Covers` and the leaf form of `SameTimeRange`, a leaf **without** a lineage is fine,
   since one dataset is enough to measure. Required, with no default, as every
-  other time check states its subject (see [S6](#questions)).
+  other time check states its subject (see [S6](#decisions)).
 - **`at_least`**: a `TimeDelta`. Required: a `Spans` that requires nothing is refused,
   as `Covers` refuses `pad=None` with no ideal.
 - **`ideal_at_least`**: shorter than this but at least `at_least` → `Degraded`, the
   same pairing `Covers` has with `ideal_pad` and `ideal_min_overlap`. Must be at least
   `at_least`.
-- **`within`**: inclusive first and last labels, `"YYYY"` or `"YYYY-MM"`, the way
-  `SameTimeRange` already prints ranges (`1850-01 to 2014-12`). When given, only the
-  part of the range inside the window counts.
-  [Yep I don't love the units for this. Let's consider whether we should insist on datetime or cftime.datetime objects or something that is more robust than strings]
+- **`within`**: a window as two `datetime.date`s, start and end, **half-open** (the
+  end is the first day *not* wanted), the same convention as every `TimeRange` in the
+  package. When given, only the part of the range inside the window counts. In this
+  PR both dates must be the first of a month, which is the finest a natural (monthly
+  or yearly) axis can place, and is refused otherwise when the check is built. Why
+  dates and not strings or `cftime`: see [S10](#questions).
+
+  ```text
+  within=(date(1995, 1, 1), date(2015, 1, 1))
+
+           1995-01-01                       2015-01-01
+               [================================)
+               first day wanted                 first day NOT wanted
+               = 1995-01 to 2014-12, 20 years
+  ```
 
 ### Examples
 
@@ -93,7 +105,11 @@ Spans(role="self", at_least=TimeDelta(150, TimeStep.YEARS))
 Spans(role="end", at_least=TimeDelta(500, TimeStep.YEARS))
 
 # a climatology window: historical has all of 1995-2014
-Spans(role="self", at_least=TimeDelta(20, TimeStep.YEARS), within=("1995", "2014"))
+Spans(
+    role="self",
+    at_least=TimeDelta(20, TimeStep.YEARS),
+    within=(date(1995, 1, 1), date(2015, 1, 1)),
+)
 
 # at least 30 years, ideally 50
 Spans(
@@ -169,11 +185,15 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
   and `bounds_were_read` from `recorded_ranges.py`, and `preferred_time_range` from
   `esmporium.datasets`. So a `Spans` and a `Covers` on the same dataset ask the
   enricher for the same fact in the same words.
-- **Imports nothing from `covers.py`**, keeping the guard that nothing special-cases
-  `Covers`. [I don't know what this guard is. I don't think we need to keep it, am I wrong?]
-- **The window parser** (`"1995"` / `"1995-01"` to a natural-axis value) is new. It
-  belongs in `esmporium.datasets.time` beside `total_months` and `year_and_month`,
-  since `SameTimeRange._described` does the reverse.
+- **Imports nothing from `covers.py`.** There is a test,
+  `test_nothing_in_the_package_special_cases_covers`, which checks that `Covers` is
+  named in only four files. It was written so the solver could not quietly grow a
+  special case for `Covers`. `Spans` passes it without trying, because it shares
+  `recorded_ranges.py` rather than `covers.py`, so the test costs nothing here; it
+  can be deleted whenever it gets in the way, and nothing in this plan relies on it.
+- **Placing the window on an axis** uses `TimePoint.from_year_and_month`, which
+  already exists. On a dated axis (`days since ...`) the `date` is placed with the
+  axis's calendar, which needs the `calendars` extra (`cftime`), as `Covers` does.
 
 ## Where it can go
 
@@ -185,7 +205,7 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
 - **Not as a scope's or requirement's own `constraints=`**: there it would see role
   paths rather than a lineage, and measuring one named role path is the same check
   written a second way. Refused when built, with a message pointing at
-  `.with_constraints()`. See [S7](#questions).
+  `.with_constraints()`. See [S7](#decisions).
 - **With `optional` and `any_of`**: a failing `Spans` makes its leaf unsatisfied, so
   "abrupt-2xCO2 if it is at least 150 years long" is
   `optional(scope("abrupt2x", ...).with_constraints(Spans(...)))`, with nothing new.
@@ -210,8 +230,8 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 - **The prototype's wording for 09 cannot be met.** It says "piClim-control has to
   span at least the same length as piClim-histall". piClim-control runs 30 to 50
   years and piClim-histall 165 to 251, so a relative length would fail every pair.
-  An absolute 30 years is what the PLAN chose; see [S2](#questions).
-  [Claude is write on all this: my notes for 09 were just wrong]
+  An absolute 30 years is what the PLAN chose, and what was confirmed
+  ([S2](#decisions)).
 - **piControl lengths vary enough that "at least 500 years" is a real filter**: 32
   of 85 would fail it.
 
@@ -221,9 +241,9 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 |---|---|
 | `requirements/spans.py` (new) | `Spans`, its build-time checks (`check_lineage`, `check_leaf`), `evaluate` |
 | `requirements/recorded_ranges.py` | nothing, or a small helper if `Spans` and `SameTimeRange` both want "one range for one entry" |
-| `datasets/time.py` | a window-label parser: `"1995-01"` → a `TimePoint` on a natural months axis |
+| `datasets/time.py` | nothing new expected: `TimePoint.from_year_and_month` places a window edge on a natural axis |
 | `requirements/__init__.py` | export `Spans` and its errors |
-| `tests/unit/requirements/use_cases.py` | 09 gains `Spans(role="control", at_least=30 years)`; its docstring loses "a follow-up" |
+| `tests/unit/requirements/use_cases.py` | 09 gains `Spans(role="control", at_least=30 years)`, its docstring loses "a follow-up"; ECS's `abrupt(...)` gains `Spans(role="self", at_least=150 years)`; TCR gains `Spans(role="self", at_least=80 years)` (S8) |
 | `scripts/erf_demo.py` | `--transient` runs the enrich loop, as the timeslice case does |
 | `PLAN.md`, `changelog/` | at the end, as usual |
 
@@ -236,73 +256,54 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 `test_spans_on_an_ancestor_end`, `test_spans_fails_on_a_gap`,
 `test_spans_fails_on_a_climatology`, `test_spans_refused_on_an_fx_only_leaf`,
 `test_spans_window_contains`, `test_spans_window_outside_the_range_fails`,
+`test_spans_window_not_on_a_month_start_refused`,
+`test_spans_window_on_a_dated_axis`, `test_spans_failing_on_optional_abrupt2x_drops_it`,
 `test_spans_360_months_is_30_years`, `test_spans_dated_axis_anchors_at_start`,
 `test_spans_refused_as_a_scope_constraint`, and 09 through `test_use_case`.
 
 ## Not in this PR
 
-- "From the start" (d), see [S4](#questions). [See comments above]
-- `at_most` (see [S3](#questions)).
-- A relative length (`at_least_as_long_as="self"`, see [S2](#questions)).
+- "From the start" (d): step 15c,
+  [15c-spans-from-branch.md](15c-spans-from-branch.md).
+- `at_most` (see [S3](#decisions)).
+- A relative length (`at_least_as_long_as="self"`, see [S2](#decisions)).
 - A string shorthand for lengths (`at_least="30 years"`): the TODO in `covers.py`
   for `TimeDelta.parse` covers both when it is done.
 
+## Decisions
+
+Answered on the `-zn` branch, 2026-12-17.
+
+| | Question | Decided |
+|---|---|---|
+| S1 | One class or several? | One `Spans` for (a), (b) and (c). (d) is its own constraint, step 15c |
+| S2 | Relative length? | Absolute only. The prototype's wording for 09 was wrong |
+| S3 | `at_most`? | Not built |
+| S4 | "From the start" (d)? | Wanted: "we have 100 years, but not from the branch point" must not be a surprise. Its own PR, 15c |
+| S5 | A gap? | `Fail`, naming the gap |
+| S6 | `role` required? | Required |
+| S7 | As a scope's or requirement's own constraint? | Refused: one spelling for now; a second can be added later if it makes life much easier |
+| S8 | Which use cases? | 09, and ECS and TCR too: a Gregory regression cannot be done on 20 years |
+| S9 | Name? | `Spans` |
+
+ECS and TCR's lengths, proposed: **ECS** `at_least=150 years` on each abrupt
+experiment (the standard Gregory window), and **TCR** `at_least=80 years`, since TCR
+is the mean of years 61 to 80 of 1pctCO2. Both are really "from the start" questions,
+so 15c switches them to `SpansFromBranch`; until then `Spans` stops the 20-year case.
+Correct the numbers if your analyses use other windows.
+
 ## Questions
 
-**S1. One class or several?** One `Spans` with an optional `within`, covering
-"length" (a), "window" (b) and "length in a window" (c). I'd do one, because (b) and
-(c) are (a) with the range clipped first, and three classes would mean three
-copies of steps 1 to 5 above. The alternative is `Spans(at_least=)` plus a separate
-`HasPeriod(start=, end=)`, which reads more plainly for (b) but is the same code.
-[One class. I guess (d) will need its own thing though]
+**S10. What `within` takes.** The options:
 
-**S2. Absolute length, not relative.** The prototype's 09 says "at least the same
-length as piClim-histall", which no real pair meets (30-50 years against 165-251).
-I'd build only an absolute `at_least` and record in the use case why: the analysis
-averages the control, so it needs enough years to average, not as many years as the
-run. Correct me if a relative length is wanted for something else.
-[Correct, only need absolute length for now]
+| | Example | For | Against |
+|---|---|---|---|
+| strings (the first draft) | `("1995-01", "2014-12")` | short | ad hoc format; inclusive ends, unlike everything else; typos found late |
+| **`datetime.date`** (recommended) | `(date(1995, 1, 1), date(2015, 1, 1))` | standard library, checked when built, stored as ISO text by pydantic with no custom code | cannot write a 360-day calendar's 30 February (never needed for a month-aligned window) |
+| `cftime.datetime` | `cftime.datetime(1995, 1, 1, calendar="noleap")` | calendar-aware | needs the `calendars` extra just to *write* a requirement; pydantic cannot store it without a custom serialiser; the window is a label, not an instant, so its calendar adds nothing |
+| `datetime.datetime` | | | a time of day means nothing for a window |
 
-**S3. `at_most`?** I'd leave it out: no use case asks for a maximum, and "too long"
-is never a reason an analysis cannot run, since you can use a subset.
-[Agree]
-
-**S4. "From the start" (d).** I'd leave it for later. It needs the branch point, so
-it is a `Covers`-like check, and our use cases are served by (a) as long as
-experiments are published from their first year. That is inferred, not measured: I
-have not checked how often a dataset starts later than its branch point. If you want
-it, it could be a later `starts_at_branch=True`
-on `Spans` reading the lineage's branch point. Is there a use case behind your
-"at least 30 years from the start" that (a) does not cover?
-[Add this in. We don't want the nasty surprise of "we have 100 years, but not from the branch point"]
-
-**S5. A gap fails.** A gapped range is `Fail`, as for `SameTimeRange`. The
-alternative, measuring the longest unbroken piece, needs where the gap is, and we
-store only `is_contiguous`. I'd fail, naming the gap, and revisit if a real case
-shows up. Agreed?
-[Agree]
-
-**S6. `role` required, or defaulting to `"self"`?** `Covers.target` defaults to
-`"self"`, as "role naming rather than part of the question". But here `role` *is*
-the question (which dataset is measured), and 09's role is `"control"`, not `self`.
-I'd make it required. A one-word answer is enough.
-[Yep keep it required]
-
-**S7. Refused as a scope's or requirement's own constraint.** I'd refuse it there
-with a message pointing at `.with_constraints()`, so there is one way to write
-it. The alternative is to accept role paths there (`Spans(role="control.rlut")`),
-which is a second spelling of the same check.
-[Let's keep one spelling for now, we can always add in second spellings later if we think they make life much easier]
-
-**S8. Which use cases gain it in this PR?** Only 09, which is the case that
-motivated the step. ECS's "150 years of abrupt-4xCO2" and TCR's "1pctCO2 at least
-140 years" are good examples, but they are not in the use cases' stated needs, so I'd
-put them in the tests and the docstring, not in `use_cases.py`. Want them added to
-the use cases instead?
-[Alter the ECS and TCR examples so the span is in there too. I should have put the span in from the start, I just forget (you can't do gregory calculations on 20 years of data, for example)]
-
-**S9. Name.** `Spans` is the PLAN's name, and the old `Span` value type is gone
-(#80 replaced it with `TimeDelta`), so there is no clash. Alternatives: `MinLength`,
-`LongEnough`. I'd keep `Spans`, which reads well with `within`:
-"spans at least 20 years within 1995-2014".
-[Agree, spans is good]
+I'd take `date`, half-open, first of a month only for now. A window is a calendar
+*label* ("1995 to 2014"), and every calendar CMIP uses has a 1 January, so the
+calendar only matters when the label is placed on a dated axis, which the check does
+with the data's own calendar. Agreed?
