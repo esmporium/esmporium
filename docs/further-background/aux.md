@@ -1,5 +1,7 @@
 # Step 18: `Aux`, cell areas and land/sea fractions
 
+**As built** in [#102](https://github.com/esmporium/esmporium/pull/102) (18a), [#103](https://github.com/esmporium/esmporium/pull/103) (18b) and 18c. One change decided before the build: aux rankings take the data version too (`AuxRanker.rank(data, candidates)`), since "closest" means closest to it.
+
 Revised 2026-12-17 after review on the `-zn` branch. The first draft had a fixed
 "ladder" of named levels and a `widest` setting on `Aux`; both are gone. The answers
 behind each change are in [Decisions](#decisions).
@@ -100,7 +102,7 @@ Two things hold in every mode:
 
 ## What the archive actually does (measured 2026-12-17)
 
-Full numbers and method in [ground-truth.md](ground-truth.md#aux). The short version:
+Full numbers and method in [ground-truth.md](esgf-measurements-2026-12.md#aux). The short version:
 
 **1. Aux is published at very different granularities.**
 
@@ -188,7 +190,7 @@ parent matchers' answer recorded once. It is the same pattern as ancestry:
    ParentFix                                 AuxFix (18c)
 ```
 
-Neither is enrichment; see [index.md](index.md#enrichment-and-links-are-different-things).
+Neither is enrichment; see [index.md](steps-15b-to-18.md#enrichment-and-links-are-different-things).
 
 The loop a user runs is the one they already run for parents:
 

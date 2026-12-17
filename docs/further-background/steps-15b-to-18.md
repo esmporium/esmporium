@@ -1,5 +1,7 @@
 # Plan for steps 15b to 18: `Spans`, version pinning, `rank` and `Aux`
 
+The overview written to plan steps 15b to 18, kept for what the steps share. Each step's own note is linked below.
+
 Written 2026-12-17, while step 15 (`Sibling`, PR #92) is still being finished.
 Revised the same day after review on the `-zn` branch: every doc now has a
 **Decisions** table for what was answered, and **Questions** only for what is still
@@ -11,12 +13,12 @@ before the work starts, so each PR can run straight through.
 
 | Doc | Step | One line |
 |---|---|---|
-| [15b-spans.md](15b-spans.md) | 15b | A check on **one** dataset's own length: "the control is at least 30 years long" |
-| [15c-spans-from-branch-point.md](15c-spans-from-branch-point.md) | 15c | "At least 150 years **from where the run branched**" |
-| [16-version-pinning.md](16-version-pinning.md) | 16 | "Use **this** version of this dataset", as a filter |
-| [17-rank.md](17-rank.md) | 17 | `prefer` becomes `rank`: ordered, pluggable, and able to rank versions |
-| [18-aux.md](18-aux.md) | 18 | Cell areas and land/sea fractions, linked by an injectable linker and recorded as links |
-| [ground-truth.md](ground-truth.md) | all | What live ESGF looked like on 2026-12-17, and how it was measured |
+| [15b-spans.md](spans.md) | 15b | A check on **one** dataset's own length: "the control is at least 30 years long" |
+| [15c-spans-from-branch-point.md](spans-from-branch-point.md) | 15c | "At least 150 years **from where the run branched**" |
+| [16-version-pinning.md](version-pinning.md) | 16 | "Use **this** version of this dataset", as a filter |
+| [17-rank.md](ranking.md) | 17 | `prefer` becomes `rank`: ordered, pluggable, and able to rank versions |
+| [18-aux.md](aux.md) | 18 | Cell areas and land/sea fractions, linked by an injectable linker and recorded as links |
+| [ground-truth.md](esgf-measurements-2026-12.md) | all | What live ESGF looked like on 2026-12-17, and how it was measured |
 
 ## How to answer the questions
 
@@ -103,12 +105,12 @@ Read top to bottom, a dataset's journey is:
 | 18c | 18 | `AuxFix`, the `cell_measures` note | small |
 
 `allow_retracted` is placed in step 16 rather than 17 (the PLAN has it in 17).
-See [V6](16-version-pinning.md#decisions): pinning is the first thing to need a
+See [V6](version-pinning.md#decisions): pinning is the first thing to need a
 plain "may I have retracted data?" switch, and keeping the old three-way
 `VersionFilter` alongside pins would mean designing their interaction twice.
 
 Step 18 is split in two the way ancestry was (step 10 recorded parent links, step 11
-read them in requirements). See [18-aux.md](18-aux.md#the-pr-split).
+read them in requirements). See [18-aux.md](aux.md#the-pr-split).
 
 ## What the four steps share
 
@@ -131,7 +133,7 @@ Generated, not typed: `SolveResult.version_pins()` writes `DatasetRef`s with bot
 cost, accepted: an ID only means something in the database that issued it, so a
 requirement with pins cannot move to another database (it fails loudly, through the
 double-check) and hashes differently in each. Details in
-[16-version-pinning.md](16-version-pinning.md#where-the-pin-is-written).
+[16-version-pinning.md](version-pinning.md#where-the-pin-is-written).
 
 **2. "Record once, read when solving."** Parents work this way: a walk
 (`find_parents_by_id`) records links, and `solve` reads them, saying

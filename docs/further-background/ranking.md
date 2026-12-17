@@ -1,5 +1,7 @@
 # Step 17: `prefer` becomes `rank`
 
+**As built** in [#101](https://github.com/esmporium/esmporium/pull/101), as planned below.
+
 ## Why
 
 `prefer` breaks ties between candidates for a role: `prefer={"grid_label": ("gn",
