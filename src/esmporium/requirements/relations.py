@@ -16,7 +16,7 @@ from typing import Annotated, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from esmporium.datasets import BranchPoint
-from esmporium.query import QueryCanonical
+from esmporium.query import CANONICAL_FACETS, QueryCanonical
 from esmporium.requirements.catalogue import (
     CatalogueEntry,
     accept_any_query_style,
@@ -131,7 +131,176 @@ class Ancestors(BaseModel):
         return self
 
 
-Relation = Annotated[Union[Ancestors], Field(discriminator="kind")]
+class EmptySiblingQueryError(ValueError):
+    """
+    Raised when a sibling is described by a query which sets no facets
+    """
+
+    def __init__(self, role: str) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        role
+            Role the sibling is filed under
+        """
+        self.role = role
+        super().__init__(
+            f"The `query` of the sibling filed under {role!r} sets no facets, so the "
+            "sibling would be asked for exactly as the dataset it hangs off is, and "
+            "the only dataset which matches that is the dataset itself. Name what "
+            'differs, e.g. `query=Query(experiment="piClim-control")`.'
+        )
+
+
+class Sibling(BaseModel):
+    """
+    Find a related dataset by matching facets, rather than by following parent links
+
+    For a reference run which is not an ancestor. piClim-4xCO2 and piClim-control are
+    both children of piControl, so walking back from piClim-4xCO2 reaches piControl and
+    never piClim-control; an ERF calculation needs piClim-control all the same.
+
+    Nothing published says which dataset is a run's sibling, so the match is a rule of
+    ours rather than something read off the data, and it is chosen per project: see
+    [esmporium.requirements.sibling_matching][]. Each dataset the leaf chooses gets one
+    sibling, filed under [role][(c).role].
+
+    No time is checked here. Whether the sibling has to span the same period is the
+    analysis's call, made with a constraint such as
+    [SameTimeRange][esmporium.requirements.SameTimeRange]. There is no branch point
+    between siblings, so a check which maps a run onto its ancestor through one
+    refuses a sibling.
+    """
+
+    model_config = RELATION_MODEL_CONFIG
+
+    kind: Literal["sibling"] = "sibling"
+    """
+    Which relation this is
+    """
+
+    query: QueryCanonical
+    """
+    The facets in which the sibling differs, e.g. `Query(experiment="piClim-control")`
+
+    Written and stored as [Leaf.query][esmporium.requirements.Leaf.query] is: any query
+    style is accepted and translated on the way in.
+
+    Each facet it sets replaces the same facet of the leaf's query, and every other
+    facet of the leaf's query is kept, so the sibling is the same variable, reported
+    the same way, from the other experiment. See
+    [sibling_query][esmporium.requirements.sibling_query].
+    """
+
+    role: str
+    """
+    Role the sibling is filed under
+
+    Yours to choose, subject to the same rules as a leaf's role (see
+    [check_role][esmporium.requirements.roles.check_role]), and it may not be the role
+    of the leaf it is attached to.
+    """
+
+    _accept_any_style = field_validator("query", mode="before")(accept_any_query_style)
+
+    @field_validator("role")
+    @classmethod
+    def _valid_role(cls, value: str) -> str:
+        return check_role(value)
+
+    @model_validator(mode="after")
+    def _query_sets_a_facet(self) -> Sibling:
+        # After the field validators, so `query` is already canonical and `role` is
+        # available to name in the error.
+        if not set_facets(self.query):
+            raise EmptySiblingQueryError(self.role)
+
+        return self
+
+
+def _homes(query: QueryCanonical) -> tuple[dict[str, tuple[str, ...]], ...]:
+    """
+    Get a query's facets, split by the home each sits in
+
+    Parameters
+    ----------
+    query
+        Query to split
+
+    Returns
+    -------
+    :
+        The facets it declares as fields, its query-specific facets, and its
+        `other_terms`, in that order
+    """
+    declared = {
+        name: values
+        for name in sorted(CANONICAL_FACETS)
+        if (values := getattr(query, name))
+    }
+
+    return declared, dict(query.query_specific_facets), dict(query.other_terms)
+
+
+def sibling_query(query: QueryCanonical, sibling: Sibling) -> QueryCanonical:
+    """
+    Get the query a sibling is looked for with
+
+    Parameters
+    ----------
+    query
+        The query of the leaf the sibling hangs off, as it will be solved, i.e. its
+        effective query (see [effective_query][esmporium.requirements.effective_query])
+
+    sibling
+        The sibling
+
+    Returns
+    -------
+    :
+        `query`, with every facet [Sibling.query][(m).Sibling.query] sets replaced by
+        the sibling's values, in the sibling's home
+
+        A facet is replaced whichever home either side keeps it in, so a leaf which
+        put `experiment` in `other_terms` is not asked for both experiments at once.
+
+    Examples
+    --------
+    >>> from esmporium.query import Query, QueryCanonical
+    >>> from esmporium.requirements import set_facets
+    >>> leaf_query = QueryCanonical(
+    ...     variable=("rlut",),
+    ...     experiment=("piClim-4xCO2", "piClim-aer"),
+    ...     reporting_interval=("mon",),
+    ... )
+    >>> control = Sibling(query=Query(experiment="piClim-control"), role="control")
+    >>> set_facets(sibling_query(leaf_query, control))
+    {'experiment': ('piClim-control',), 'reporting_interval': ('mon',), \
+'variable': ('rlut',)}
+    """
+    replaced = set_facets(sibling.query).keys()
+    kept = tuple(
+        {name: values for name, values in home.items() if name not in replaced}
+        for home in _homes(query)
+    )
+    declared, query_specific, other = (
+        {**mine, **theirs}
+        for mine, theirs in zip(kept, _homes(sibling.query), strict=True)
+    )
+
+    # `model_validate` for the reason `esmporium.requirements.tree.add_facets` gives.
+    return QueryCanonical.model_validate(
+        {
+            **declared,
+            "query_specific_facets": query_specific,
+            "other_terms": other,
+        }
+    )
+
+
+Relation = Annotated[Union[Ancestors, Sibling], Field(discriminator="kind")]
 """
 How a leaf's related datasets -- its control, its sibling -- are found
 """
@@ -149,12 +318,22 @@ class Lineage:
 
     The *anchor* is the dataset which filled the leaf's role, and `end` is the one the
     relation was looking for. At least two long: a relation which resolved to nothing
-    is not a lineage, it is an unsatisfied leaf.
+    is not a lineage, it is an unsatisfied leaf. A sibling's lineage is always exactly
+    two long, `(anchor, sibling)`.
     """
 
     end_role: str
     """
     Role the last member is filed under, i.e. the relation's own `role`
+    """
+
+    kind: Literal["ancestors", "sibling"] = "ancestors"
+    """
+    The kind of relation which was resolved, i.e. its `kind`
+
+    Says whether each member is the parent of the one before it (`"ancestors"`), so
+    that there is a branch point between them, or a dataset found by matching facets
+    (`"sibling"`), with no branch point between it and the anchor.
     """
 
     branch_points: tuple[tuple[BranchPoint, ...], ...] | None = None

@@ -5,7 +5,7 @@ Sits beside the search demos (`search_cmipx.py`, `check_query_values_demo.py`) a
 answers a different question. Those ask "what exists that matches these facets?". This
 asks "do I have everything one analysis needs, *together*, and for which models?".
 
-Nine scenes, each a use case the solver is built for:
+Ten scenes, each a use case the solver is built for:
 
 1. everything is there, for both models
 2. one leaf, several variables, `variable` in `group_by` -- one group per variable
@@ -19,6 +19,9 @@ Nine scenes, each a use case the solver is built for:
 8. `any_of`: wind speed, or failing that its two components, chosen model by model
 9. `SameTimeRange`: one variable ten years short, so the experiment is used but the
    solution notes the period its datasets share
+10. `Sibling`: an ERF, each piClim-4xCO2 run against its piClim-control, which is not
+    its ancestor and so is found by matching facets -- the same variant where there is
+    one, another where there is not, and ambiguous where two would do equally well
 
 Then two short epilogues:
 reading the datasets back out of a solution,
@@ -54,6 +57,7 @@ from esmporium.requirements import (
     InMemoryCatalogue,
     Node,
     SameTimeRange,
+    Sibling,
     SolveResult,
     all_of,
     any_of,
@@ -65,12 +69,13 @@ from esmporium.requirements import (
 )
 
 
-def catalogue_entry(
+def catalogue_entry(  # noqa: PLR0913 - one argument per facet a scene varies
     entry_id: int,
     model: str,
     variable: str,
     experiment: str = "1pctCO2",
     grid_label: str = "gn",
+    variant_label: str = "r1i1p1f1",
 ) -> CatalogueEntry:
     """Get one stored dataset, as the solver sees it."""
     return CatalogueEntry(
@@ -78,12 +83,14 @@ def catalogue_entry(
         version="20200101",
         is_latest=True,
         retracted=False,
-        id_project_specific=f"CMIP6.{model}.{experiment}.{variable}.{grid_label}",
+        id_project_specific=(
+            f"CMIP6.{model}.{experiment}.{variant_label}.{variable}.{grid_label}"
+        ),
         project="CMIP6",
         model=model,
         institution="ExampleInstitute",
         experiment=experiment,
-        variant_label="r1i1p1f1",
+        variant_label=variant_label,
         variable=variable,
         reporting_interval="mon",
         grid_label=grid_label,
@@ -359,6 +366,48 @@ WIND_RUNS = InMemoryCatalogue(
 )
 
 
+# -------------------------------------------------------------------- 10. Sibling
+
+# An ERF compares a fixed-SST run with piClim-control, which is not its ancestor: both
+# are children of piControl. So the control is a sibling, found by matching facets,
+# and each variable has to span the same years as its own control.
+ERF = requirement(
+    name="erf-timeslice",
+    tree=leaf(Query(variable="rlut", experiment="piClim-4xCO2"), "rlut")
+    .with_lineage(Sibling(query=Query(experiment="piClim-control"), role="control"))
+    .with_constraints(SameTimeRange(roles=("self", "control"))),
+    group_by=("model", "variant_label", "experiment"),
+    where=Query(reporting_interval="mon"),
+)
+
+# CanESM5's run has a control of its own variant. ACCESS-CM2 ran r2i1p1f1 against the
+# only control it published, r1i1p1f1, which is what an ERF compares it with. NorESM2-LM
+# ran its control for 90 years against the run's 30, so they share 30. MIROC6 published
+# two controls, r1i1p1f1 and r11i1p1f1, and nothing says which its r2i1p1f1 goes with.
+ERF_RUNS_SPEC = (
+    ("CanESM5", "piClim-4xCO2", "r1i1p1f1", (1850, 1879)),
+    ("CanESM5", "piClim-control", "r1i1p1f1", (1850, 1879)),
+    ("ACCESS-CM2", "piClim-4xCO2", "r2i1p1f1", (960, 989)),
+    ("ACCESS-CM2", "piClim-control", "r1i1p1f1", (960, 989)),
+    ("NorESM2-LM", "piClim-4xCO2", "r1i1p1f1", (1, 30)),
+    ("NorESM2-LM", "piClim-control", "r1i1p1f1", (1, 90)),
+    ("MIROC6", "piClim-4xCO2", "r2i1p1f1", (1850, 1879)),
+    ("MIROC6", "piClim-control", "r1i1p1f1", (1850, 1879)),
+    ("MIROC6", "piClim-control", "r11i1p1f1", (1850, 1879)),
+)
+ERF_ENTRIES = tuple(
+    catalogue_entry(400 + index, model, "rlut", experiment, variant_label=variant)
+    for index, (model, experiment, variant, _) in enumerate(ERF_RUNS_SPEC)
+)
+ERF_RUNS = InMemoryCatalogue(
+    entries=ERF_ENTRIES,
+    time_ranges={
+        entry.id: years(*span)
+        for entry, (*_, span) in zip(ERF_ENTRIES, ERF_RUNS_SPEC, strict=True)
+    },
+)
+
+
 def main() -> None:
     """Run each scene in turn."""
     show(
@@ -408,6 +457,11 @@ def main() -> None:
     show(
         "9. ACCESS-CM2's abrupt-2xCO2 rlut is ten years short: used, and noted",
         solve(GREGORY_WITH_OPTIONAL_EXPERIMENTS, ONE_SHORT_RUN),
+    )
+
+    show(
+        "10. piClim-control as a sibling: matched by facets, not by parent links",
+        solve(ERF, ERF_RUNS),
     )
 
     # What a solution is actually *for*: the datasets to do the analysis with,

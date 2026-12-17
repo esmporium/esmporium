@@ -26,6 +26,7 @@ from esmporium.requirements.constraints import (
     MissingFeature,
     MissingTimeFact,
     NeedsEnrichment,
+    Outcome,
     Pass,
 )
 
@@ -250,3 +251,54 @@ def joined_messages(
         Their messages, in the order the lineages were judged, or `""` for none
     """
     return "; ".join(outcome.message for outcome in outcomes)
+
+
+def worst_outcome(outcomes: Sequence[Outcome]) -> Outcome:
+    """
+    Reduce one outcome per lineage to one outcome for the check
+
+    `Fail` before `MissingFeature` before `NeedsEnrichment` before `Degraded` before
+    `Pass`.
+
+    Parameters
+    ----------
+    outcomes
+        One outcome per lineage judged
+
+    Returns
+    -------
+    :
+        The worst of them, with the messages of every outcome of that kind joined
+
+        `NeedsEnrichment` is the one which really has to be joined rather than picked
+        from: its whole value is that one call to the enricher clears every dataset
+        the solve could not judge, so every input has to survive.
+    """
+    failed = [outcome for outcome in outcomes if isinstance(outcome, Fail)]
+    if failed:
+        return Fail(joined_messages(failed))
+
+    unsupported = [
+        outcome for outcome in outcomes if isinstance(outcome, MissingFeature)
+    ]
+    if unsupported:
+        return MissingFeature(joined_messages(unsupported))
+
+    needed = [outcome for outcome in outcomes if isinstance(outcome, NeedsEnrichment)]
+    if needed:
+        inputs: dict[EnrichmentInput, None] = {}
+        for outcome in needed:
+            inputs.update(dict.fromkeys(outcome.inputs))
+
+        return NeedsEnrichment(joined_messages(needed), inputs=tuple(inputs))
+
+    degraded = [outcome for outcome in outcomes if isinstance(outcome, Degraded)]
+    if degraded:
+        return Degraded(joined_messages(degraded))
+
+    # A pass can carry what it assumed, and that has to survive as well.
+    commented = [
+        outcome for outcome in outcomes if isinstance(outcome, Pass) and outcome.message
+    ]
+
+    return Pass(joined_messages(commented))

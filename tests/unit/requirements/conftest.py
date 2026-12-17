@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from esmporium.datasets import DATASET_FACET_COLUMNS
-from esmporium.requirements import CatalogueEntry, asked_facets
+from esmporium.requirements import CatalogueEntry, Sibling, asked_facets
 from esmporium.requirements.tree import effective_query, walk_leaves
 
 from .catalogues import (
@@ -93,6 +93,11 @@ def satisfying_catalogue(make_entry):
     That parent is recorded as a root, so a requirement which traced its lineage one
     hop further would be `unsatisfied` here rather than running off the end.
 
+    A leaf with a [Sibling][esmporium.requirements.Sibling] gets its sibling the same
+    way, with the sibling's `query` written over the top, and recorded as nobody's
+    parent. It spans the same period as the leaf's own entry, so a `SameTimeRange`
+    between them passes.
+
     Every entry also has a recorded time range, and every child a branch point,
     chosen so that a parent covers its child with plenty to spare,
     so [Covers][esmporium.requirements.Covers] is met without being degraded.
@@ -142,6 +147,26 @@ def satisfying_catalogue(make_entry):
             entry = entry_for(modelled, literal)
 
             if each_leaf.lineage is None:
+                continue
+
+            if isinstance(each_leaf.lineage, Sibling):
+                differs = asked_facets(each_leaf.lineage.query)
+                entry_for(
+                    {
+                        **modelled,
+                        **{
+                            facet: values[0]
+                            for facet, values in differs.modelled.items()
+                        },
+                    },
+                    {
+                        **literal,
+                        **{
+                            facet: values[0]
+                            for facet, values in differs.literal.items()
+                        },
+                    },
+                )
                 continue
 
             until = asked_facets(each_leaf.lineage.until)

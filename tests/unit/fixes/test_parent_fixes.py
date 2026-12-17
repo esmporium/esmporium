@@ -9,8 +9,8 @@ from esmporium.db import (
 )
 from esmporium.fixes import (
     PARENT_FIXES,
-    fixes_from_mapping,
     no_parent_fixes,
+    parent_fixes_from_mapping,
 )
 
 NODE = "esgf.example.org"
@@ -60,7 +60,7 @@ class TestTheShippedFixes:
 
 class TestLookingOneUp:
     def test_a_simulation_with_a_fix_gets_it(self):
-        assert fixes_from_mapping(PARENT_FIXES)(INMCM4) is PARENT_FIXES[INMCM4]
+        assert parent_fixes_from_mapping(PARENT_FIXES)(INMCM4) is PARENT_FIXES[INMCM4]
 
     def test_a_simulation_without_one_gets_nothing(self):
         """
@@ -73,7 +73,7 @@ class TestLookingOneUp:
             variant_label="r1i1p1f2",
         )
 
-        assert fixes_from_mapping(PARENT_FIXES)(healthy) is None
+        assert parent_fixes_from_mapping(PARENT_FIXES)(healthy) is None
 
     def test_correcting_nothing_is_a_valid_choice(self):
         assert no_parent_fixes(INMCM4) is None

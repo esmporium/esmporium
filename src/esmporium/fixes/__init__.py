@@ -9,21 +9,41 @@ statement about the *data*, not about our database -- and because the intention 
 these can eventually be shared, which means they have to be a thing in their own right
 rather than an implementation detail of how we happen to store facts.
 
-Only parent information is corrected today. See [esmporium.fixes.parents][].
+Two kinds of fix:
+
+- **parents**, correcting a simulation whose published parent is wrong or missing. See
+  [esmporium.fixes.parents][].
+- **siblings**, choosing which simulation a run is compared with where nothing
+  published says, e.g. which of two piClim-control runs an ERF uses. Defined in
+  [esmporium.requirements.sibling_fixes][], beside the rules they override, because
+  `esmporium.requirements` may not import from here (this package reaches
+  [esmporium.db][]), and re-exported here so that every fix is found in one place.
 """
 
 from esmporium.fixes.parents import (
     PARENT_FIXES,
     ParentFix,
     ParentFixes,
-    fixes_from_mapping,
     no_parent_fixes,
+    parent_fixes_from_mapping,
+)
+from esmporium.requirements.sibling_fixes import (
+    SiblingFix,
+    SiblingFixes,
+    SiblingFixKey,
+    no_sibling_fixes,
+    sibling_fixes_from_mapping,
 )
 
 __all__ = [
     "PARENT_FIXES",
     "ParentFix",
     "ParentFixes",
-    "fixes_from_mapping",
+    "SiblingFix",
+    "SiblingFixKey",
+    "SiblingFixes",
     "no_parent_fixes",
+    "no_sibling_fixes",
+    "parent_fixes_from_mapping",
+    "sibling_fixes_from_mapping",
 ]

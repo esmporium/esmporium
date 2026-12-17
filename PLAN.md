@@ -115,7 +115,8 @@ interpreted.
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
 | **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
-| 15 | `Sibling` | 3 | 14 | blocked by 14 |
+| 15 | `Sibling` | 3 | 14 | done · [#92](https://github.com/esmporium/esmporium/pull/92) |
+| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | ready |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
@@ -182,6 +183,7 @@ the constraint at once.
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
 | [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
+| [#92](https://github.com/esmporium/esmporium/pull/92) | `Sibling`: `Sibling` and `sibling_query`, the control found by facets (same model and physics index, preferably the same variant then institution, the variable reported the same way), ties left ambiguous; per-project `SiblingMatcher`s, overridable through `solve`'s `sibling_matchers`; sibling fixes (`SiblingFix`, `SiblingFixKey`, `sibling_fixes_from_mapping`) through `solve`'s `sibling_fixes`, re-exported from `esmporium.fixes`; `SameTimeRange` allowed on a leaf with a lineage; sibling queries in the search plan; parent `fixes_from_mapping` and `fixes=` renamed `parent_fixes_from_mapping` and `parent_fixes=`; use cases 09 and 10; scene 10 of `scripts/requirements_solve_demo.py`; `scripts/erf_demo.py`, ERF against live ESGF | 15 | done |
 | [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built; `FileTimeRange.calendar_raw` keeps the name as published | 14a | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
@@ -1724,6 +1726,8 @@ compared.
 
 ## 15. `Sibling`
 
+DONE: See PR #92.
+
 *Step 18 until 2026-12-15; was R10.* Lands right after step 14, whose
 `SameTimeRange` is what the ERF use cases check between a run and its sibling.
 
@@ -1746,6 +1750,84 @@ would never match. And "the same period" compares year labels, so it relies on a
 labelling a run and its sibling control alike; a centre counting the control from
 year 1 and the experiment from 1850 would fail a pair which is fine. Open one real
 ERF pair's ranges first and decide from those.
+
+*Checked on 2026-12-16 (CMIP6 Amon `rlut`, every piClim experiment).* Timeslice: 185
+of 215 pairs had identical ranges, 21 overlapped (degraded) and none were disjoint, so
+models do label a run and its control alike and `SameTimeRange` fits. Transient: 0 of
+76 had the same range, so 09 has no time check, and the length check is step 15b.
+
+**Sibling fixes, added in the same PR (2026-12-16).** The rule leaves some choices
+ambiguous (MIROC6 published piClim-control as r1i1p1f1 and r11i1p1f1), and a user who
+knows the answer needs a way to say so. `solve(..., sibling_fixes=...)` takes
+`sibling_fixes_from_mapping({SiblingFixKey(...): SiblingFix(variant_label, reason)})`:
+
+- **Key:** project, model and sibling experiment, optionally narrowed to the run's
+  experiment and/or variant. The most specific fix wins. Two fixes that tie, one
+  naming only the experiment and one only the variant, are refused if they disagree.
+- **A fix chooses the simulation.** It overrides the physics index and the
+  preferences, and the explanation says when the physics index differs. The variable
+  must still be reported the same way.
+- **A fix whose sibling isn't found is unsatisfied, naming the fix.** It never falls
+  back to the rule.
+- **Every matcher is handed the fix**, so a custom one can use or ignore it.
+- **No fixes ship.** Fixes are not part of the requirement, so its hash is
+  unchanged.
+- **Where the code lives:** `esmporium/requirements/sibling_fixes.py`, because
+  `esmporium.requirements` may not import `esmporium.fixes`. The names are
+  re-exported from `esmporium.fixes`.
+- **Parent fixes renamed:** `fixes_from_mapping` is now `parent_fixes_from_mapping`,
+  and the `fixes=` argument of `build_header_facts_provider` is now `parent_fixes=`.
+
+**Why siblings are matched when solving rather than stored:** see *Sibling
+relationships in the database* under
+[Out of scope](#out-of-scope-named-as-follow-ups).
+
+## 15b. `Spans`: a minimum length for one dataset
+
+*New step, added 2026-12-16.* The follow-up to step 15, and the PR straight after it.
+It shares 15's number because it finishes 15's use cases, as 12a, 12b and 12c share
+one: numbering it 16 would have moved every step after it again.
+
+**Why.** Transient ERF (`09-erf-transient`) compares piClim-histall, about 1850 to
+2014, with the mean of a piClim-control. `SameTimeRange` is the wrong check there:
+measured on 2026-12-16, 0 of 76 transient pairs (CMIP6 Amon `rlut`) had the same
+range, and they never will. So step 15 gave 09 no time check at all, and a
+piClim-control of any length is accepted. What the analysis needs is "the control
+is at least 30 years long", which is a check on one dataset by itself.
+
+**Shape, a sketch to settle when we get there:**
+
+- `Spans(role="control", at_least=TimeDelta(30, TimeStep.YEARS))`, a constraint
+  that reads time information, in its own module beside `covers.py` and
+  `same_time_range.py`. It shares range reading with them through
+  `recorded_ranges.py` and imports nothing from `covers.py`.
+- Outcomes: long enough passes. Shorter fails, naming the length it has. No range
+  recorded is `NeedsEnrichment`, asking for the same fact `Covers` and
+  `SameTimeRange` ask for. A length it cannot compare, such as a count of months
+  against years with no calendar to convert by, is `MissingFeature`.
+- Where it goes: on a leaf, naming `self` or a lineage member (`control`, `end`,
+  `chain.<i>`), as the leaf form of `SameTimeRange` does. Unlike `SameTimeRange`, a
+  leaf without a lineage is fine, because one dataset is enough to measure.
+  "piControl at least 500 years" (`end` of an `Ancestors`) is the same check.
+
+**Open questions:**
+
+- Should a shorter dataset fail, or degrade with an `ideal_at_least`, as `Covers`
+  has `min_overlap` and `ideal_min_overlap`?
+- Is an `at_most` wanted?
+- Does a gap in the range fail, as it does for `SameTimeRange`?
+- Is 30 years whole years on the natural axis, or the extent of the dated range?
+  `TimeDelta.in_steps` already makes 360 months equal 30 years.
+- **Check live first:** are any published piClim-control runs shorter than 30
+  years? Known so far: most are 30, CESM2-WACCM 32 to 33, NorESM2-LM p2 90.
+
+Use case: `09-erf-transient` gains `Spans(role="control", at_least=30 years)` on
+each leaf, and `scripts/erf_demo.py --transient` runs the enrich loop as the
+timeslice case already does.
+
+Tests: `test_spans_passes_a_long_enough_dataset`,
+`test_spans_fails_naming_the_length`, `test_spans_asks_for_enrichment_without_a_range`,
+`test_spans_on_a_sibling_measures_the_sibling`, `test_spans_on_a_plain_leaf`.
 
 ## 16. Version pinning
 
@@ -2181,6 +2263,19 @@ Not steps of their own, but written down so they are not lost:
 - **Narrowing auxiliary searches.** Auxiliary queries inherit nothing, so they find fx data for
   every model. If that proves too broad, narrow first and widen only when nothing is found, the
   way `ancestry_until` is handled. [I'm not convinced the logic of this is right, let's see when we get to auxiliary]
+- **Sibling relationships in the database.** Come back to this. Ideally the database
+  would record which runs are siblings, as it records parents. It doesn't yet, because
+  the relationship is complicated: is the sibling the run you take a difference from,
+  and must the two share a time axis? So for now siblings are matched by facets when
+  solving (step 15), using rules and fixes the user passes in. This also points to a
+  gap in how climate data is managed. Should it be easy to tell which experiments to
+  compare with which, or is that a boundary where the user has to decide or know for
+  themselves, because the information can't be provided in advance? It is probably a
+  spectrum. For the ERF timeslice experiments the sibling control is essential:
+  without it the calculation can't be done with confidence. For another kind of
+  analysis, the user decides what to compare or bring together, and no index could
+  capture the links they want to use. Step 15's rules and fixes sit at the
+  user-decides end. (Raised in review of step 15, 2026-12-16.)
 - **Calendars.** ~~`time_range` and `branch_time_in_parent` stay plain fractional
   years.~~ **Decided the other way at step 12c**, which stores natural units and,
   where the time variable's attributes give us one, a calendar. Fractional years looked

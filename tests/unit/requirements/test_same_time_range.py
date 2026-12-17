@@ -379,16 +379,27 @@ def test_months_against_years_is_a_missing_feature(entries):
 # ------------------------------------------------------- refused when it is built
 
 
-def test_refused_on_a_leaf():
+def test_refused_on_a_leaf_with_no_lineage():
+    # Only once the requirement is built: a leaf may be given its check before its
+    # lineage, so "has none" is not final until then.
+    lonely = leaf(Query(variable="tas"), "tas").with_constraints(
+        SameTimeRange(roles=("self", "control"))
+    )
+
     with pytest.raises(SameTimeRangeOnALeafError, match="attached to the leaf 'tas'"):
-        leaf(Query(variable="tas"), "tas").with_constraints(TAS_AND_RLUT)
+        requirement(name="lonely", tree=lonely, group_by=GROUP_BY)
 
 
-def test_refused_when_pushed_down_from_above():
+def test_refused_when_pushed_down_from_above_onto_leaves_with_no_lineage():
     # `.with_constraints()` reaches every leaf, where a comparison has nothing to
-    # compare, so it is refused there rather than passing without comparing anything.
+    # compare unless the leaf has a lineage, so it is refused rather than passing
+    # without comparing anything.
     with pytest.raises(SameTimeRangeOnALeafError):
-        gregory().with_constraints(TAS_AND_RLUT)
+        requirement(
+            name="gregory",
+            tree=gregory().with_constraints(TAS_AND_RLUT),
+            group_by=GROUP_BY,
+        )
 
 
 def test_refused_when_a_role_is_not_in_its_scope():

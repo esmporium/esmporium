@@ -20,15 +20,24 @@ from esmporium.query import (
     QueryProtocol,
     translate_canonical_to_projects,
 )
-from esmporium.requirements import Requirement, effective_query, walk_leaves
+from esmporium.requirements import (
+    Ancestors,
+    Requirement,
+    Sibling,
+    effective_query,
+    sibling_query,
+    walk_leaves,
+)
+from esmporium.requirements.roles import ROLE_SEPARATOR
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# TODO for future: two more things join the leaf queries and `ancestry_until` as the
-# tree grows, and each is another field on `SearchPlan` rather than a change to the ones
-# here: sibling queries (R10, from `Sibling`) and auxiliary queries (R11, from `Aux`).
-# That is why this returns a class rather than a tuple of queries.
+# TODO for future: auxiliary queries (from `Aux`) join the leaf queries and
+# `ancestry_until` as the tree grows. Sibling queries did not need a field of their own:
+# a sibling is searched for like a leaf, under the role path it fills
+# (`control.rlut`), so everything downstream of `leaves` -- the sub-searches, and which
+# part of a requirement came back empty -- names it without knowing it is one.
 
 
 @dataclass(frozen=True)
@@ -52,7 +61,9 @@ class LeafSearch:
     The role paths which asked for this query, in tree order
 
     Usually one. It is several when two leaves ask for exactly the same thing under
-    different roles, which is a real thing to write.
+    different roles, which is a real thing to write. A
+    [Sibling][esmporium.requirements.Sibling] asks under the path it fills, e.g.
+    `control.rlut`.
 
     Never empty.
     """
@@ -67,6 +78,9 @@ class SearchPlan:
     leaves: tuple[LeafSearch, ...]
     """
     One entry per distinct query the tree asks for, in tree order
+
+    A leaf's own query, and its sibling's straight after it when it has one: a sibling
+    is found by matching facets, so it has to be searched for like any other dataset.
 
     Empty is not possible: a tree has at least one leaf, and a leaf's query has to
     set at least one facet
@@ -106,7 +120,8 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
     Work out which queries have to be searched for to satisfy a requirement
 
     One query per leaf, with the requirement's `where` added, deduplicated so that
-    two roles asking for the same dataset are searched for once.
+    two roles asking for the same dataset are searched for once. A leaf with a
+    [Sibling][esmporium.requirements.Sibling] asks for the sibling's query too.
 
     The plan deliberately says nothing about projects. A query may name several, or
     none; turning that into the searches to actually run is
@@ -180,6 +195,23 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
     >>> [query.experiment for query in plan.ancestry_until]
     [('piControl', 'esm-piControl')]
 
+    A sibling is found by matching facets rather than by following links, so it is
+    searched for, under the role path it fills:
+
+    >>> from esmporium.requirements import Sibling
+    >>> erf = requirement(
+    ...     name="erf",
+    ...     tree=leaf(Query(variable="rlut"), "rlut").with_lineage(
+    ...         Sibling(query=Query(experiment="piClim-control"), role="control")
+    ...     ),
+    ...     group_by=("model",),
+    ...     where=Query(project="CMIP6", experiment="piClim-4xCO2"),
+    ... )
+    >>> for leaf_search in to_search_plan(erf).leaves:
+    ...     print(leaf_search.roles, leaf_search.query.experiment)
+    ('rlut',) ('piClim-4xCO2',)
+    ('control.rlut',) ('piClim-control',)
+
     Two roles which want the same dataset are searched for once:
 
     >>> scaling = requirement(
@@ -202,10 +234,7 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
     # experiment say so once.
     until: dict[str, QueryCanonical] = {}
 
-    for role_prefix, leaf_node in walk_leaves(requirement.tree):
-        path = f"{role_prefix}{leaf_node.role}"
-        query = effective_query(leaf_node, requirement.where)
-
+    def ask(query: QueryCanonical, path: str) -> None:
         key = _dedupe_key(query)
         if key in found:
             # The alternatives of an `any_of` may fill one role with the same query,
@@ -215,9 +244,18 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
         else:
             found[key] = (query, [path])
 
-        if leaf_node.lineage is not None:
-            until.setdefault(
-                _dedupe_key(leaf_node.lineage.until), leaf_node.lineage.until
+    for role_prefix, leaf_node in walk_leaves(requirement.tree):
+        query = effective_query(leaf_node, requirement.where)
+        ask(query, f"{role_prefix}{leaf_node.role}")
+
+        lineage = leaf_node.lineage
+        if isinstance(lineage, Ancestors):
+            until.setdefault(_dedupe_key(lineage.until), lineage.until)
+
+        if isinstance(lineage, Sibling):
+            ask(
+                sibling_query(query, lineage),
+                f"{role_prefix}{lineage.role}{ROLE_SEPARATOR}{leaf_node.role}",
             )
 
     return SearchPlan(

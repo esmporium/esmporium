@@ -5,7 +5,9 @@ A check comparing the datasets of several roles, side by side, on what is record
 about each one's time: a Gregory regression uses temperature and radiation together,
 so they have to cover the same years. Attach it to the
 [Scope][esmporium.requirements.Scope] holding those roles, or to the
-[Requirement][esmporium.requirements.Requirement].
+[Requirement][esmporium.requirements.Requirement]. Or attach it to a leaf with a
+lineage, to compare each dataset with the members of its own lineage: a timeslice ERF
+compares each piClim run with its own sibling piClim-control.
 
 Unlike [Covers][esmporium.requirements.Covers] there is no branch point between the
 datasets to line them up: they are compared as their ranges stand, so they have to be
@@ -16,6 +18,7 @@ enrich. See the note above `CoversNeedsATimeAxisError` in
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
@@ -49,12 +52,14 @@ from esmporium.requirements.recorded_ranges import (
     is_natural,
     needs_enrichment,
     no_judgeable_range,
+    worst_outcome,
 )
+from esmporium.requirements.relations import LINEAGE_END
 from esmporium.requirements.roles import ROLE_SEPARATOR, check_role
 
 if TYPE_CHECKING:
-    from esmporium.query import QueryCanonical
     from esmporium.requirements.catalogue import Catalogue
+    from esmporium.requirements.relations import Lineage, Relation
 
 QUESTION = "whether they span the same period"
 """What this check answers, as its messages say it"""
@@ -62,7 +67,7 @@ QUESTION = "whether they span the same period"
 
 class SameTimeRangeOnALeafError(ValueError):
     """
-    Raised when a `SameTimeRange` is attached to a leaf, where it has nothing to compare
+    Raised when a `SameTimeRange` is on a leaf with no lineage, so nothing to compare
     """
 
     def __init__(self, role: str) -> None:
@@ -76,12 +81,43 @@ class SameTimeRangeOnALeafError(ValueError):
         """
         self.role = role
         super().__init__(
-            f"SameTimeRange was attached to the leaf {role!r}, which sees one dataset "
-            "and its lineage, so there is nothing to compare it with. Attach it to "
-            "the `scope` holding the roles to compare, with "
+            f"SameTimeRange was attached to the leaf {role!r}, which has no lineage, "
+            "so it sees one dataset and there is nothing to compare it with. Attach "
+            "it to the `scope` holding the roles to compare, with "
             "`scope(name, node, constraints=[SameTimeRange(...)])`, or to the "
-            "requirement. `.with_constraints()` pushes a check down to every leaf, "
-            "so it is not the way to attach this one."
+            "requirement. On a leaf it compares the members of the leaf's lineage, "
+            'e.g. `SameTimeRange(roles=("self", "control"))`, so the leaf needs one.'
+        )
+
+
+class SameTimeRangeNotInLineageError(ValueError):
+    """
+    Raised when a `SameTimeRange` on a leaf names something its lineage does not have
+    """
+
+    def __init__(self, role: str, missing: Sequence[str], lineage_role: str) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        role
+            Role of the leaf
+
+        missing
+            The names which are not members of the lineage
+
+        lineage_role
+            Role the leaf's lineage files its last member under
+        """
+        self.role = role
+        self.missing = tuple(missing)
+        self.lineage_role = lineage_role
+        super().__init__(
+            f"SameTimeRange on the leaf {role!r} names {readable_list(self.missing)}, "
+            "which its lineage does not have. On a leaf the roles are the lineage's "
+            f"own names: 'self', {lineage_role!r} or {LINEAGE_END!r}, and "
+            "'chain.<i>' for a parent in between."
         )
 
 
@@ -116,7 +152,9 @@ class SameTimeRange(BaseModel):
     The datasets in several roles have to span the same period
 
     For example `SameTimeRange(roles=("tas", "rsdt", "rlut"))` on a scope requires
-    the three datasets inside it to start and end together.
+    the three datasets inside it to start and end together, and
+    `SameTimeRange(roles=("self", "control"))` on a leaf with a lineage requires each
+    dataset the leaf chooses to start and end with its own control.
 
     Three outcomes:
 
@@ -148,16 +186,26 @@ class SameTimeRange(BaseModel):
     """
     The roles whose datasets are compared, relative to where this is attached
 
-    Any role path in view, so a lineage's role works too, e.g. `control.tas`. Every
-    dataset filling them is compared, which with
+    On a scope or the requirement: any role path in view, so a lineage's role works
+    too, e.g. `control.tas`. Every dataset filling them is compared, which with
     [Cardinality.ALL][esmporium.requirements.Cardinality] can be several per role,
     so one role on its own is a check that all of its datasets agree.
+
+    On a leaf: the names of members of its lineage, as
+    [Lineage.index_of][esmporium.requirements.Lineage.index_of] reads them -- `self`,
+    the lineage's role or `end`, and `chain.<i>`. Each dataset the leaf chooses is
+    compared with the members of its own lineage, one lineage at a time.
     """
 
     @field_validator("roles")
     @classmethod
     def _valid_roles(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         for path in value:
+            # A lineage's own words, which nobody may take as a role and which are
+            # exactly what a check on a leaf names.
+            if _is_lineage_word(path):
+                continue
+
             for part in path.split(ROLE_SEPARATOR):
                 check_role(part)
 
@@ -168,27 +216,41 @@ class SameTimeRange(BaseModel):
 
         return value
 
-    def check_leaf(self, role: str, query: QueryCanonical) -> None:
+    def check_lineage(self, role: str, lineage: Relation | None) -> None:
         """
-        Refuse every leaf: this check compares several, and a leaf holds one
+        Refuse a leaf with no lineage, and names its lineage does not have
 
         Returns nothing: this is here to raise. See
-        [ChecksItsLeaf][esmporium.requirements.ChecksItsLeaf].
+        [ChecksItsLineage][esmporium.requirements.ChecksItsLineage].
 
         Parameters
         ----------
         role
             Role of the leaf, named in the error
 
-        query
-            Not read
+        lineage
+            The leaf's lineage, or `None` if, now the requirement is built, it has none
 
         Raises
         ------
         SameTimeRangeOnALeafError
-            Always
+            The leaf has no lineage
+
+        SameTimeRangeNotInLineageError
+            One of [roles][(c).roles] is not a name of a member of the lineage
         """
-        raise SameTimeRangeOnALeafError(role)
+        if lineage is None:
+            raise SameTimeRangeOnALeafError(role)
+
+        names = {"self", LINEAGE_END, lineage.role}
+        missing = [
+            name
+            for name in self.roles
+            if name not in names
+            and not (lineage.kind == "ancestors" and _is_chain(name))
+        ]
+        if missing:
+            raise SameTimeRangeNotInLineageError(role, missing, lineage.role)
 
     def check_roles(self, roles: frozenset[str]) -> None:
         """
@@ -234,6 +296,9 @@ class SameTimeRange(BaseModel):
             An entry's time ranges were not loaded, which is a bug in whatever built
             `view`
         """
+        if view.leaf is not None:
+            return self._evaluate_on_a_leaf(view, view.leaf)
+
         involved = [
             _Involved(role, entry)
             for role in self.roles
@@ -246,20 +311,150 @@ class SameTimeRange(BaseModel):
             if unfilled
             else ""
         )
-        if len(involved) < 2:  # noqa: PLR2004 - a comparison needs two
-            return Pass(skipped)
 
-        subject = readable_list([each.label for each in involved], quote=False)
-        entries = [each.entry for each in involved]
-        unjudgeable = no_judgeable_range(entries, subject, question=QUESTION)
-        if unjudgeable is not None:
-            return unjudgeable
+        return _judge(involved, skipped)
 
-        chosen = _on_one_axis(involved, subject)
-        if isinstance(chosen, (Fail, MissingFeature, NeedsEnrichment)):
-            return chosen
+    def _evaluate_on_a_leaf(self, view: ConstraintView, leaf: str) -> Outcome:
+        """
+        Compare each dataset a leaf chose with the members of its own lineage
 
-        return _compare(involved, chosen, skipped)
+        Parameters
+        ----------
+        view
+            A leaf's view
+
+        leaf
+            The leaf's role, relative to the view's prefix
+
+        Returns
+        -------
+        :
+            The worst outcome across the lineages, so that a `NeedsEnrichment` names
+            every dataset to enrich
+        """
+        lineages = view.lineages.get(leaf, ())
+        if not lineages:
+            # Refused when the requirement is built (`check_lineage`), so only a view
+            # built by hand reaches this.
+            return Fail(f"{view.prefix}{leaf} has no lineage to compare with")
+
+        return worst_outcome(
+            [
+                _judge(
+                    [
+                        _Involved(_member_path(lineage, name, leaf), member)
+                        for name, member in _members(lineage, self.roles)
+                    ],
+                    "",
+                )
+                for lineage in lineages
+            ]
+        )
+
+
+def _is_chain(name: str) -> bool:
+    """Whether a name is `chain.<i>`, a lineage's name for a parent in between"""
+    return re.fullmatch(rf"chain{re.escape(ROLE_SEPARATOR)}\d+", name) is not None
+
+
+def _is_lineage_word(name: str) -> bool:
+    """Whether a name is one only a lineage uses for its members"""
+    return name == "self" or _is_chain(name)
+
+
+def _members(
+    lineage: Lineage, names: Sequence[str]
+) -> list[tuple[str, CatalogueEntry]]:
+    """
+    Get the members of a lineage which a check names, each once
+
+    Parameters
+    ----------
+    lineage
+        The lineage
+
+    names
+        The names, as [Lineage.index_of][esmporium.requirements.Lineage.index_of]
+        reads them
+
+    Returns
+    -------
+    :
+        Name and member, in the order named, leaving out a second name for a member
+        already named (the lineage's role and `end` are one member)
+    """
+    seen: set[int] = set()
+    members = []
+    for name in names:
+        index = lineage.index_of(name)
+        if index not in seen:
+            seen.add(index)
+            members.append((name, lineage.members[index]))
+
+    return members
+
+
+def _member_path(lineage: Lineage, name: str, leaf: str) -> str:
+    """
+    Get the role path a member of a leaf's lineage fills, for a message
+
+    Parameters
+    ----------
+    lineage
+        The lineage
+
+    name
+        The member's name, as the check gave it
+
+    leaf
+        The leaf's role
+
+    Returns
+    -------
+    :
+        e.g. `rlut` for `self` and `control.rlut` for the lineage's role or `end`
+    """
+    index = lineage.index_of(name)
+    if index == 0:
+        return leaf
+
+    if index == len(lineage.members) - 1:
+        return f"{lineage.end_role}{ROLE_SEPARATOR}{leaf}"
+
+    return f"{name}{ROLE_SEPARATOR}{leaf}"
+
+
+def _judge(involved: Sequence[_Involved], skipped: str) -> Outcome:
+    """
+    Judge whether the datasets involved span the same period
+
+    Parameters
+    ----------
+    involved
+        The datasets, and the roles they fill
+
+    skipped
+        What was left out of the comparison and why, or `""`
+
+    Returns
+    -------
+    :
+        The outcome, see [SameTimeRange][(m).SameTimeRange]
+    """
+    if len(involved) < 2:  # noqa: PLR2004 - a comparison needs two
+        return Pass(skipped)
+
+    subject = readable_list([each.label for each in involved], quote=False)
+    entries = [each.entry for each in involved]
+    unjudgeable = no_judgeable_range(entries, subject, question=QUESTION)
+    if unjudgeable is not None:
+        return unjudgeable
+
+    chosen = _on_one_axis(involved, subject)
+    if isinstance(chosen, (Fail, MissingFeature, NeedsEnrichment)):
+        return chosen
+
+    return _compare(involved, chosen, skipped)
 
 
 @dataclass(frozen=True)

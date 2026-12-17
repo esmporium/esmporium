@@ -1030,10 +1030,9 @@ def test_a_leaf_which_could_select_fx_among_others_is_allowed():
 
 def test_a_requirements_where_is_part_of_what_a_leaf_selects():
     # The same mistake written one level up, which is why the check runs when the
-    # requirement is built as well as when a leaf is. Wrapped by pydantic here,
-    # because this is the half which only the requirement's own validator can see --
-    # the same shape `check_lineages_do_not_start_at_their_target` has.
-    with pytest.raises(ValidationError, match="has no time axis"):
+    # requirement is built as well as when a leaf is. `requirement()` runs it before
+    # the model's validator does, so it arrives as itself rather than wrapped.
+    with pytest.raises(CoversNeedsATimeAxisError, match="has no time axis"):
         requirement(
             name="areas",
             tree=leaf(Query(variable="areacella"), "areas")

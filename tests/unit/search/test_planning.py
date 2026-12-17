@@ -10,6 +10,7 @@ from esmporium.query import Query, QueryCMIP6, to_canonical
 from esmporium.requirements import (
     Ancestors,
     ConflictingFacetsError,
+    Sibling,
     all_of,
     any_of,
     leaf,
@@ -298,3 +299,68 @@ def test_two_scopes_asking_the_same_share_one_search():
     (only,) = to_search_plan(req).leaves
 
     assert only.roles == ("one.tas", "two.tas")
+
+
+TO_PICLIM_CONTROL = Sibling(query=Query(experiment="piClim-control"), role="control")
+
+
+def test_erf_includes_sibling_query():
+    # A sibling is found by matching facets, not by following links, so it has to be
+    # searched for: the leaf's query, with the experiment swapped, under the role path
+    # it fills.
+    req = a_requirement(
+        all_of(
+            leaf(Query(variable="rsdt"), "rsdt"),
+            leaf(Query(variable="rlut"), "rlut"),
+        ).with_lineage(TO_PICLIM_CONTROL),
+        where=QueryCMIP6(experiment_id="piClim-4xCO2", frequency="mon"),
+    )
+
+    plan = to_search_plan(req)
+
+    assert [(each.roles, each.query.experiment) for each in plan.leaves] == [
+        (("rsdt",), ("piClim-4xCO2",)),
+        (("control.rsdt",), ("piClim-control",)),
+        (("rlut",), ("piClim-4xCO2",)),
+        (("control.rlut",), ("piClim-control",)),
+    ]
+    assert set_facets(plan.leaves[1].query) == {
+        "experiment": ("piClim-control",),
+        "project": ("CMIP6",),
+        "reporting_interval": ("mon",),
+        "variable": ("rsdt",),
+    }
+    assert plan.ancestry_until == ()
+
+
+def test_siblings_of_several_experiments_share_one_search():
+    # Every timeslice experiment has the same control, so asking for several of them
+    # asks for piClim-control once per variable.
+    req = a_requirement(
+        leaf(Query(variable="rlut"), "rlut")
+        .where(Query(experiment=("piClim-4xCO2", "piClim-aer")))
+        .with_lineage(TO_PICLIM_CONTROL),
+    )
+
+    plan = to_search_plan(req)
+
+    assert [each.roles for each in plan.leaves] == [("rlut",), ("control.rlut",)]
+    assert plan.leaves[1].query.experiment == ("piClim-control",)
+
+
+def test_a_sibling_asking_what_a_leaf_asks_joins_its_search():
+    req = a_requirement(
+        all_of(
+            leaf(
+                Query(variable="rlut", experiment="piClim-4xCO2"), "rlut"
+            ).with_lineage(TO_PICLIM_CONTROL),
+            leaf(Query(variable="rlut", experiment="piClim-control"), "baseline"),
+        )
+    )
+
+    plan = to_search_plan(req)
+
+    assert [each.roles for each in plan.leaves] == [
+        ("rlut",),
+        ("control.rlut", "baseline"),
+    ]

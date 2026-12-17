@@ -22,6 +22,7 @@ from esmporium.requirements import (
     Requirement,
     SameTimeRange,
     Scope,
+    Sibling,
     all_of,
     any_of,
     leaf,
@@ -83,6 +84,35 @@ FLAT10 = ("esm-flat10", "esm-flat10-zec", "esm-flat10-cdr")
 ABRUPT = ("abrupt-4xCO2", "abrupt4xCO2", "abrupt-2xCO2", "abrupt-0p5xCO2")
 """The abrupt CO2 experiments, both spellings of abrupt-4xCO2 included"""
 
+PICLIM_TRANSIENT = ("piClim-histall", "piClim-histaer")
+"""
+The transient fixed-SST experiments, run over the historical period and beyond
+
+Compared with the mean of piClim-control, which is about 30 years against their 165 or
+more, so their ranges never match and nothing checks that they do.
+"""
+
+PICLIM_TIMESLICE = (
+    "piClim-4xCO2",
+    "piClim-aer",
+    "piClim-anthro",
+    "piClim-CH4",
+    "piClim-N2O",
+    "piClim-NOx",
+    "piClim-ODS",
+    "piClim-SO2",
+)
+"""
+The timeslice fixed-SST experiments, each about 30 years with one forcing changed
+
+Compared with piClim-control over the same years. Measured on live CMIP6 data on
+2026-12-16, 185 of 215 such pairs span exactly the same years, the rest overlap, and
+none are disjoint.
+"""
+
+RADIATION = ("rsdt", "rlut", "rsut")
+"""The top-of-atmosphere radiation terms an ERF is the change in"""
+
 PATTERN_SCALING_FIELDS = (
     "tas",
     "tasmax",
@@ -133,6 +163,14 @@ The control should cover the dataset, but there are workarounds if it does not
 `pad=None` is how "nothing is required" is said: only `ideal_pad` is judged, so a
 control which falls short is
 [Degraded][esmporium.requirements.Degraded] rather than a failure.
+"""
+
+SIBLING_CONTROL = Sibling(query=Query(experiment="piClim-control"), role="control")
+"""
+The fixed-SST control a piClim experiment is compared with
+
+A sibling rather than an ancestor: a piClim experiment and piClim-control are both
+children of piControl, so walking back from one never reaches the other.
 """
 
 MONTHLY = Query(reporting_interval="mon")
@@ -373,6 +411,48 @@ FLAT10_CDR = requirement(
 )
 """The response to carbon dioxide removal, from esm-flat10-cdr"""
 
+
+def erf(experiments: tuple[str, ...]) -> Node:
+    """
+    Get what an ERF needs: the radiation terms in each experiment and in its control
+    """
+    return (
+        all_of(*(one_variable(variable) for variable in RADIATION))
+        .where(Query(experiment=experiments))
+        .with_lineage(SIBLING_CONTROL)
+    )
+
+
+ERF_TRANSIENT = requirement(
+    name="erf-transient",
+    tree=erf(PICLIM_TRANSIENT),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+Effective radiative forcing over time, from the transient fixed-SST experiments
+
+Each year of the run against the mean of piClim-control, so no check on time: the
+control is a 30-year climatology and the run is the whole historical period. A check
+that the control is long enough to average is a follow-up.
+"""
+
+ERF_TIMESLICE = requirement(
+    name="erf-timeslice",
+    tree=erf(PICLIM_TIMESLICE).with_constraints(
+        SameTimeRange(roles=("self", "control"))
+    ),
+    where=MONTHLY,
+    group_by=FAN_OUT_OVER_EXPERIMENT,
+)
+"""
+Effective radiative forcing of one forcing agent, from the timeslice experiments
+
+The run and its control are compared year for year, so each variable has to span the
+same years as its own control. On the leaves rather than the requirement, so the
+failure is local to the variable it is about.
+"""
+
 GCMAGICC_VARIABLES = all_of(
     one_variable("hurs"),
     one_variable("huss"),
@@ -566,6 +646,8 @@ USE_CASES: dict[str, Requirement] = {
     "06-zec-1pct": ZEC_1PCT,
     "07-zec-bell": ZEC_BELL_REQ,
     "08-flat10-cdr": FLAT10_CDR,
+    "09-erf-transient": ERF_TRANSIENT,
+    "10-erf-timeslice": ERF_TIMESLICE,
     "11-tas-scenario-anomalies": TAS_SCENARIO_ANOMALIES,
     "12-gcmagicc": GCMAGICC,
     "14-pattern-effect": PATTERN_EFFECT,

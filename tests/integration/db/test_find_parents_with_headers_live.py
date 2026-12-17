@@ -24,7 +24,7 @@ from esmporium.db import (
 )
 from esmporium.db.migrate import upgrade_to_head
 from esmporium.db.schema import Dataset, DatasetVersion, File
-from esmporium.fixes import PARENT_FIXES, fixes_from_mapping
+from esmporium.fixes import PARENT_FIXES, parent_fixes_from_mapping
 from esmporium.query import QueryCMIP5, QueryCMIP6
 from esmporium.search import search_single_project
 from esmporium.search.search.errors import NoFacadeAnsweredError
@@ -135,7 +135,7 @@ def walk(session, version_ids, *, until):
         until_experiment=until,
         searcher=build_parent_searcher_with_file_access(),
         facts_provider=build_header_facts_provider(
-            fixes=fixes_from_mapping(PARENT_FIXES)
+            parent_fixes=parent_fixes_from_mapping(PARENT_FIXES)
         ),
         # The targets are real; `test_find_parents_live.py` checks that separately, and
         # checking it again here is a request per run for nothing.
