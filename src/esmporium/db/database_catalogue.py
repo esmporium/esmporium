@@ -31,6 +31,7 @@ from esmporium.db.schema import (
     DatasetVersion,
     DatasetVersionBranchPoint,
     DatasetVersionParentInfo,
+    DatasetVersionTimeAxis,
     DatasetVersionTimeRange,
     ParentResolution,
     ParentVersionChoice,
@@ -42,6 +43,8 @@ from esmporium.query import (
 )
 from esmporium.requirements import (
     CatalogueEntry,
+    OwnBranch,
+    ParentDeclaration,
     ParentLookup,
     ParentStatus,
     UnrecordedFacetError,
@@ -1109,10 +1112,116 @@ def with_time_ranges(
     ):
         records[row.dataset_version_id].append(row.to_record())
 
+    own = own_branches(session, [entry.id for entry in entries])
+
     return tuple(
-        replace(entry, time_ranges=tuple(records.get(entry.id, ())))
+        replace(
+            entry,
+            time_ranges=tuple(records.get(entry.id, ())),
+            own_branch=own[entry.id],
+        )
         for entry in entries
     )
+
+
+AXIS_TRUST_ORDER = (InformationSource.FIX, InformationSource.VARIABLE_ATTRIBUTES)
+"""Which recorded time axis of a version to believe, most trusted first"""
+
+
+def own_branches(
+    session: Session, dataset_version_ids: Sequence[int]
+) -> dict[int, OwnBranch]:
+    """
+    Get what each version says about where it branched, from its own metadata alone
+
+    Two queries for all of them, however many there are. Nothing about a parent is
+    read: no link and no parent's data, so this answers before
+    [find_parents_by_id][esmporium.db.find_parents_by_id] has run.
+
+    Parameters
+    ----------
+    session
+        The session to read with
+
+    dataset_version_ids
+        The versions
+
+    Returns
+    -------
+    :
+        One [OwnBranch][esmporium.requirements.OwnBranch] per version
+
+        Whether it has a parent is the believed parent-info row's answer.
+        `branch_time_in_child` is the first stated in trust order, so a fix which is
+        silent about it keeps what the header said. The axis is the believed
+        recorded time axis.
+    """
+    infos: dict[int, list[DatasetVersionParentInfo]] = defaultdict(list)
+    for info in session.exec(
+        select(DatasetVersionParentInfo).where(
+            col(DatasetVersionParentInfo.dataset_version_id).in_(dataset_version_ids)
+        )
+    ):
+        infos[info.dataset_version_id].append(info)
+
+    axes: dict[int, dict[InformationSource, DatasetVersionTimeAxis]] = defaultdict(dict)
+    for axis_row in session.exec(
+        select(DatasetVersionTimeAxis)
+        .where(col(DatasetVersionTimeAxis.dataset_version_id).in_(dataset_version_ids))
+        .order_by(col(DatasetVersionTimeAxis.id))
+    ):
+        axes[axis_row.dataset_version_id].setdefault(
+            InformationSource(axis_row.source), axis_row
+        )
+
+    answers: dict[int, OwnBranch] = {}
+    for version_id in dataset_version_ids:
+        rows = infos.get(version_id, [])
+        believed = preferred_parent_info(rows, PARENT_INFO_TRUST_ORDER)
+        believed_axis = next(
+            (
+                axes[version_id][source]
+                for source in AXIS_TRUST_ORDER
+                if source in axes.get(version_id, {})
+            ),
+            None,
+        )
+        axis = None if believed_axis is None else believed_axis.to_time_axis()
+        if believed is None:
+            answers[version_id] = OwnBranch(ParentDeclaration.NOT_READ, axis=axis)
+            continue
+
+        trusted = sorted(
+            rows,
+            key=lambda row: (
+                PARENT_INFO_TRUST_ORDER.index(row.source)
+                if row.source in PARENT_INFO_TRUST_ORDER
+                else len(PARENT_INFO_TRUST_ORDER)
+            ),
+        )
+        answers[version_id] = OwnBranch(
+            declaration=(
+                ParentDeclaration.NO_PARENT
+                if believed.resolution == ParentResolution.NO_PARENT_DECLARED
+                else ParentDeclaration.PARENT
+            ),
+            header_read=any(
+                row.source
+                in (InformationSource.GLOBAL_ATTRIBUTES, InformationSource.FIX)
+                for row in rows
+            ),
+            branch_time_in_child=next(
+                (
+                    row.branch_time_in_child
+                    for row in trusted
+                    if row.branch_time_in_child is not None
+                ),
+                None,
+            ),
+            axis=axis,
+        )
+
+    return answers
 
 
 @dataclass(frozen=True)

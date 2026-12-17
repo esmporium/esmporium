@@ -221,6 +221,88 @@ def _missing_cmip5_variant_label(
     )
 
 
+def _branch_time_in_child(  # noqa: PLR0913 - one argument per fact the fix states
+    *,
+    model: str,
+    experiment: str,
+    first_time_bound: float,
+    published: float,
+    checked: str,
+    variant_label: str = "r1i1p1f1",
+    parent_experiment: str = "piControl",
+) -> tuple[ParentSimulation, ParentFix]:
+    """
+    Build the fix for a CMIP6 run whose `branch_time_in_child` is not its data's start
+
+    The run's data covers its experiment's full length from its first file, so it is
+    the header's `branch_time_in_child` which is wrong, and the run's first time bound
+    is where it branched on its own axis. The parent is restated as the header names
+    it, because a fix is a whole parent and one stating only a branch time would read
+    as "no parent".
+
+    Parameters
+    ----------
+    model
+        The run's model, also its parent's
+
+    experiment
+        The run's experiment
+
+    first_time_bound
+        Its first file's first time bound, in its own time units
+
+    published
+        The `branch_time_in_child` its header publishes
+
+    checked
+        When the header and bounds were read
+
+    variant_label
+        The run's variant, also its parent's
+
+    parent_experiment
+        The parent experiment the header names
+
+    Returns
+    -------
+    :
+        The simulation and its fix, ready to put in a mapping
+    """
+    simulation = ParentSimulation(
+        project="CMIP6",
+        model=model,
+        experiment=experiment,
+        variant_label=variant_label,
+    )
+
+    return simulation, ParentFix(
+        info=ParentInfo(
+            parent_project="CMIP6",
+            parent_activity="CMIP",
+            parent_model=model,
+            parent_experiment=parent_experiment,
+            parent_variant_label=variant_label,
+            parent_time_units="days since 1850-01-01",
+            # Not corrected: silence keeps what the header said.
+            branch_time_in_parent=None,
+            branch_time_in_child=first_time_bound,
+        ),
+        reason=(
+            f"the header publishes branch_time_in_child = {published}, but the run's "
+            f"first time bound is {first_time_bound} days since 1850-01-01"
+        ),
+        evidence=(
+            "ASSUMPTION, not confirmed with the modelling centre. Read "
+            f"{checked} from the first file's header and time bounds: the data "
+            f"starts at {first_time_bound} and covers the experiment's full length "
+            "from there, so the run is taken to start where its data does, the only "
+            "reading which fits; that leading data is missing instead is not ruled "
+            "out. The header's branch_time_in_parent is not corrected, because "
+            "nothing here shows what it should be."
+        ),
+    )
+
+
 PARENT_FIXES: Mapping[ParentSimulation, ParentFix] = dict(
     [
         # `inmcm4` -- spelled `INM-CM4` by CMIP5's search index, see
@@ -245,15 +327,39 @@ PARENT_FIXES: Mapping[ParentSimulation, ParentFix] = dict(
             variant_label="r1i1p1",
             parent_experiment="historical",
         ),
+        # `CMCC-CM2-HR4` publishes 0 and its files start at 1913-01 (191301-206312).
+        *(
+            _branch_time_in_child(
+                model="CMCC-CM2-HR4",
+                experiment=experiment,
+                first_time_bound=22995.0,
+                published=0.0,
+                checked="2026-12-17",
+            )
+            for experiment in ("abrupt-4xCO2", "1pctCO2")
+        ),
+        # `KIOST-ESM` publishes 0 and its first time bound is day 1, `[1, 32]`.
+        *(
+            _branch_time_in_child(
+                model="KIOST-ESM",
+                experiment=experiment,
+                first_time_bound=1.0,
+                published=0.0,
+                checked="2026-12-17",
+            )
+            for experiment in ("abrupt-4xCO2", "1pctCO2")
+        ),
     ]
 )
 """
 The corrections we have, keyed by the simulation each corrects
 
-Three, all of them CMIP5, and all of them the same shape: a run whose header names its
-parent experiment but not the parent's variant. Every one is marked an **assumption**
-in its [evidence][esmporium.fixes.ParentFix.evidence], because the grounds are "this is
-the only variant published" and that is not proof -- see this module's docstring.
+Two shapes. Three CMIP5 runs whose header names the parent experiment but not the
+parent's variant, each marked an **assumption** in its
+[evidence][esmporium.fixes.ParentFix.evidence], because the grounds are "this is the
+only variant published" and that is not proof -- see this module's docstring. And four
+CMIP6 runs whose `branch_time_in_child` is not where their data starts, corrected to
+their first time bound, which is read from the data.
 
 Deliberately short. A table of fixes is worth building up and perhaps publishing one
 day, and the way to build it is from cases that have actually been met and checked, not

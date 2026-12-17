@@ -62,6 +62,7 @@ from esmporium.db.results_to_database import (
     flushed_id,
     get_or_create,
     replace_time_range_values,
+    save_parent_info,
 )
 from esmporium.db.schema import (
     Dataset,
@@ -111,6 +112,7 @@ if TYPE_CHECKING:
     from esmporium.datasets import NoRangeReason
     from esmporium.downloads import DataNodeSelector
     from esmporium.enrich import GlobalAttributesParser, ParsedTimeVariable
+    from esmporium.fixes import ParentFixes
     from esmporium.headers import HeaderReadCallObserver, ReadBudget
     from esmporium.query import QueryProtocol
 
@@ -709,6 +711,7 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     header_budget: ReadBudget = HEADER_READ_BUDGET,
     time_bounds_budget: ReadBudget = TIME_BOUNDS_READ_BUDGET,
     batch_size: int = DEFAULT_ENRICHMENT_BATCH_SIZE,
+    parent_fixes: ParentFixes | None = None,
 ) -> EnrichmentReport:
     """
     Record what the files of some dataset versions, given by id, say about their time
@@ -822,6 +825,17 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
     batch_size
         How many versions to enrich between commits
 
+    parent_fixes
+        Corrections for simulations whose published parent is wrong, or `None` for none
+
+        Applied to each version whose global attributes are read, beside what the
+        header said, as [find_parents_by_id][esmporium.db.find_parents_by_id]'s
+        header reader applies them. So a fix stating `branch_time_in_child` reaches a
+        check which reads it without the parent ever being found, such as
+        [SpansFromBranchPoint][esmporium.requirements.SpansFromBranchPoint]. Pass
+        `parent_fixes_from_mapping(PARENT_FIXES)` from [esmporium.fixes][] to apply
+        the ones we have evidence for.
+
     Returns
     -------
     :
@@ -882,6 +896,7 @@ def enrich_by_id(  # noqa: PLR0913 - one argument per injection seam
             run=run,
             parsers=parsers,
             reading=reading,
+            parent_fixes=parent_fixes,
         )
         session.commit()
 
@@ -901,6 +916,7 @@ def _enrich_batch(  # noqa: PLR0913 - a batch, and how to enrich it
     run: _Run,
     parsers: Mapping[str, GlobalAttributesParser],
     reading: _Reading,
+    parent_fixes: ParentFixes | None = None,
 ) -> None:
     """Enrich one batch of versions, then derive the branch points they touch."""
     ids = [each.dataset_version_id for each in batch]
@@ -928,6 +944,18 @@ def _enrich_batch(  # noqa: PLR0913 - a batch, and how to enrich it
             parsers=parsers,
             reading=reading,
         )
+
+    if parent_fixes is not None:
+        for version in planned(InformationSource.GLOBAL_ATTRIBUTES):
+            fix = parent_fixes(version.simulation)
+            if fix is not None:
+                save_parent_info(
+                    session,
+                    version.dataset_version_id,
+                    fix.info,
+                    InformationSource.FIX,
+                )
+                run.wrote("datasetversionparentinfo", 1)
 
     values_versions = planned(InformationSource.VARIABLE_VALUES)
     if values_versions:

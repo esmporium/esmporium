@@ -17,7 +17,12 @@ from esmporium.datasets import (
     TimeStep,
     TimeUnits,
 )
-from esmporium.requirements import CatalogueEntry, InMemoryCatalogue
+from esmporium.requirements import (
+    CatalogueEntry,
+    InMemoryCatalogue,
+    OwnBranch,
+    ParentDeclaration,
+)
 
 MONTHLY_AXIS = TimeAxis(TimeUnits(TimeStep.MONTHS))
 """
@@ -127,6 +132,7 @@ def catalogue_with_time_info(
     parents: Mapping[int, int | None] | None = None,
     time_ranges: Mapping[int, TimeRangeRecord] | None = None,
     branch_points: Mapping[int, BranchPoint] | None = None,
+    own_branches: Mapping[int, OwnBranch] | None = None,
 ) -> InMemoryCatalogue:
     """
     Get an in-memory catalogue which knows one range and one branch point per entry
@@ -150,6 +156,9 @@ def catalogue_with_time_info(
     branch_points
         Entry ID -> where it branched from its parent
 
+    own_branches
+        Entry ID -> what it says about where it branched, from its own header
+
     Returns
     -------
     :
@@ -164,4 +173,20 @@ def catalogue_with_time_info(
         branch_points={
             entry_id: (each,) for entry_id, each in (branch_points or {}).items()
         },
+        own_branches=dict(own_branches or {}),
+    )
+
+
+def starts_at_its_branch(axis: TimeAxis = MONTHLY_AXIS) -> OwnBranch:
+    """
+    Get a run's own word that it branched at 0 on its own axis
+
+    Where every child in these catalogues starts, so a check from the branch point
+    passes unless a test says otherwise.
+    """
+    return OwnBranch(
+        ParentDeclaration.PARENT,
+        header_read=True,
+        branch_time_in_child=0,
+        axis=axis,
     )

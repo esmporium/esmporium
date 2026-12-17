@@ -117,6 +117,7 @@ interpreted.
 | **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
 | 15 | `Sibling` | 3 | 14 | done · [#92](https://github.com/esmporium/esmporium/pull/92) |
 | **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | done · [#96](https://github.com/esmporium/esmporium/pull/96) |
+| **15c** | `SpansFromBranchPoint`: N years from where the run branched | 3 | 15b | done · [#97](https://github.com/esmporium/esmporium/pull/97) |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
@@ -186,6 +187,7 @@ the constraint at once.
 | [#92](https://github.com/esmporium/esmporium/pull/92) | `Sibling`: `Sibling` and `sibling_query`, the control found by facets (same model and physics index, preferably the same variant then institution, the variable reported the same way), ties left ambiguous; per-project `SiblingMatcher`s, overridable through `solve`'s `sibling_matchers`; sibling fixes (`SiblingFix`, `SiblingFixKey`, `sibling_fixes_from_mapping`) through `solve`'s `sibling_fixes`, re-exported from `esmporium.fixes`; `SameTimeRange` allowed on a leaf with a lineage; sibling queries in the search plan; parent `fixes_from_mapping` and `fixes=` renamed `parent_fixes_from_mapping` and `parent_fixes=`; use cases 09 and 10; scene 10 of `scripts/requirements_solve_demo.py`; `scripts/erf_demo.py`, ERF against live ESGF | 15 | done |
 | [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built; `FileTimeRange.calendar_raw` keeps the name as published | 14a | done |
 | [#96](https://github.com/esmporium/esmporium/pull/96) | `Spans`: one dataset at least so long, optionally inside a half-open window of two `TimePoint`s, with an `ideal_at_least`; on a leaf with or without a lineage, refused as a scope's own constraint; the fixed-fields build check and `described_range` moved into `recorded_ranges.py`; use cases 01, 02 and 09; `erf_demo.py --transient` enriches and checks the control | 15b | done |
+| [#97](https://github.com/esmporium/esmporium/pull/97) | `SpansFromBranchPoint`: the run's data starts exactly at its own `branch_time_in_child` (on its dated axis once bounds are read) and is long enough from there; read from the run's own header (`CatalogueEntry.own_branch`, `OwnBranch`), so no parent need be found; CMIP5 assumes its first bound; `enrich_by_id(parent_fixes=)`; `branch_time_in_child` fixes for CMCC-CM2-HR4 and KIOST-ESM; use cases 01 and 02 | 15c | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1802,6 +1804,18 @@ S10). `Spans(role=..., at_least=..., ideal_at_least=..., within=...)`: a gap fai
 window is two `TimePoint`s, half-open, and there is no `at_most` and no relative
 length. Use cases 01 (80 years), 02 (150 years) and 09 (the control, 30 years) carry
 it; 15c moves 01 and 02 to `SpansFromBranchPoint`.
+
+## 15c. `SpansFromBranchPoint`: N years from where the run branched
+
+*New step, added 2026-12-17*, split out of 15b on review: "we have 100 years, but not
+from the branch point" must not be a surprise. **Done in
+[#97](https://github.com/esmporium/esmporium/pull/97)**, as planned in
+[15c-spans-from-branch-point.md](docs/further-background/plan-15b-to-18/15c-spans-from-branch-point.md),
+with two changes decided before the build: the branch is read from the run's **own**
+header (`branch_time_in_child` on its own axis), so no lineage and no parent are
+needed; and the start is compared exactly on the dated axis where the time bounds
+have been read, to the month where only the filenames have. Use cases 01 and 02 moved
+to it from `Spans`.
 
 ## 16. Version pinning
 

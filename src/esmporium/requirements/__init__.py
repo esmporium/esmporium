@@ -60,6 +60,8 @@ from esmporium.requirements.catalogue import (
     CatalogueEntry,
     DuplicateEntryIDError,
     InMemoryCatalogue,
+    OwnBranch,
+    ParentDeclaration,
     ParentLookup,
     ParentStatus,
     UnknownReferenceError,
@@ -164,6 +166,7 @@ from esmporium.requirements.spans import (
     SpansNotInLineageError,
     SpansOnAScopeError,
 )
+from esmporium.requirements.spans_from_branch_point import SpansFromBranchPoint
 from esmporium.requirements.tree import (
     AllOf,
     AnyOf,
@@ -262,6 +265,8 @@ __all__ = [
     "NotSerialisableConstraintError",
     "OptionalNode",
     "Outcome",
+    "OwnBranch",
+    "ParentDeclaration",
     "ParentLookup",
     "ParentStatus",
     "Pass",
@@ -283,6 +288,7 @@ __all__ = [
     "Solution",
     "SolveResult",
     "Spans",
+    "SpansFromBranchPoint",
     "SpansLengthError",
     "SpansNeedsATimeAxisError",
     "SpansNotInLineageError",

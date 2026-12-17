@@ -24,6 +24,7 @@ from esmporium.requirements import (
     Scope,
     Sibling,
     Spans,
+    SpansFromBranchPoint,
     all_of,
     any_of,
     leaf,
@@ -201,7 +202,7 @@ TCR = requirement(
         .with_lineage(TO_CONTROL)
         .with_constraints(
             CONTROL_COVERS,
-            Spans(role="self", at_least=TimeDelta(80, TimeStep.YEARS)),
+            SpansFromBranchPoint(role="self", at_least=TimeDelta(80, TimeStep.YEARS)),
         )
     ),
     where=MONTHLY,
@@ -213,7 +214,8 @@ Transient climate response: warming in 1pctCO2, relative to the control
 The first use case with a constraint:
 the warming is an anomaly from the control,
 so the control has to cover the years of 1pctCO2 which are used.
-TCR is the mean of years 61 to 80, so the run has to be at least 80 years long.
+TCR is the mean of years 61 to 80, so the run has to hold its first 80 years from
+where it branched.
 """
 
 TCRE_FLAT10 = requirement(
@@ -549,7 +551,8 @@ def abrupt(name: str, experiments: str | tuple[str, ...]) -> Scope:
     The scope keeps one experiment's roles apart from another's, `abrupt4x.tas` and
     `abrupt2x.tas`, and holds the one check comparing the leaves rather than judging
     each: the regression uses warming and radiation together, year by year, so they
-    have to cover the same years. A regression needs 150 years of each.
+    have to cover the same years. A regression needs the first 150 years after the
+    branch.
     """
     return scope(
         name,
@@ -558,7 +561,7 @@ def abrupt(name: str, experiments: str | tuple[str, ...]) -> Scope:
         .with_lineage(TO_CONTROL)
         .with_constraints(
             CONTROL_COVERS,
-            Spans(role="self", at_least=TimeDelta(150, TimeStep.YEARS)),
+            SpansFromBranchPoint(role="self", at_least=TimeDelta(150, TimeStep.YEARS)),
         ),
         constraints=[SameTimeRange(roles=GREGORY_VARIABLES)],
     )
