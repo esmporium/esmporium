@@ -366,3 +366,15 @@ def test_no_versions_at_all_is_the_one_case_with_no_answer():
     assert outcome.parent_version is None
     assert not outcome.is_ambiguous
     assert outcome.candidates == ()
+
+
+def test_a_cmip5_date_version_beats_a_short_one():
+    """
+    CEDA labels some CMIP5 versions `1`, `2` and `4` where NCI uses dates for the same
+    data, and as text `"4"` sorts above `"20120727"`
+    """
+    candidates = [a_version("4"), a_version("20120727"), a_version("1")]
+
+    outcome = choose_parent_version(a_version("20261008"), candidates)
+
+    assert outcome.parent_version is candidates[1]

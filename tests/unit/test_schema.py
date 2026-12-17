@@ -373,11 +373,13 @@ CATALOGUE_ENTRY_ONLY_FIELDS = {
     "facets_loaded",
     "time_ranges",
     "own_branch",
+    "dataset_id",
 }
 
-# The columns an entry leaves out, and why. `DatasetVersion.dataset_id` because nothing
-# in a solve needs dataset identity (groups form on facet values, and a lookup finds
-# one version per dataset); `Dataset.id` because the entry's `id` is the version's.
+# The columns an entry leaves out, and why. `DatasetVersion.dataset_id` is not mirrored
+# in place: the entry carries it among its extras, optional, because a version pin names
+# a dataset but an entry built by hand may stand alone as a dataset of its own.
+# `Dataset.id` because the entry's `id` is the version's.
 VERSION_COLUMNS_NOT_ON_THE_ENTRY = {"dataset_id"}
 DATASET_COLUMNS_NOT_ON_THE_ENTRY = {"id"}
 

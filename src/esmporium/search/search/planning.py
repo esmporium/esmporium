@@ -128,6 +128,20 @@ def to_search_plan(requirement: Requirement) -> SearchPlan:
     [plan_sub_searches][(m).plan_sub_searches]' job, because which query class each
     project uses is a choice made at search time.
 
+    **Why there is no version argument.** A requirement's version pins are applied when
+    a version is chosen, in [find_datasets][esmporium.db.find_datasets], never sent to
+    the search. Every version an index holds is saved (nothing sends `latest=`), and
+    sending pins would cost far more than it saves:
+
+    - *little to save*: measured on CMIP6 Amon `tas` (four experiments, 1,667
+      datasets, 2026-12-17), 89% have one version, 9% two, 2% three or four, so
+      asking for one version rather than all shrinks a response by about 12%;
+    - *pins are per dataset, searches are per facet set*: 40 pinned datasets over 40
+      models would become 40 searches, rather than one over all 40 models;
+    - *it reaches nothing new*: an index which does not hold an old version (STAC,
+      for CMIP6, keeps the latest only) does not return it when asked by version
+      either.
+
     Parameters
     ----------
     requirement

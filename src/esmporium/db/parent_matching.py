@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from esmporium.datasets import newest_first
 from esmporium.db.schema import Dataset, DatasetVersion, ParentVersionChoice
 
 if TYPE_CHECKING:
@@ -507,7 +508,9 @@ def choose_parent_version(
        same generation. Preferred **even when it is older** than other releases, because
        a contemporaneous pair is internally consistent where a 2019 child against a 2021
        parent may not be.
-    3. **several, none of them the child's** -- the highest `version` string, labelled
+    3. **several, none of them the child's** -- the newest, by
+       [newest_first][esmporium.datasets.newest_first] (a date before CMIP5's short
+       `1`, `2` or `4`), labelled
        [DEFAULTED_TO_NEWEST][esmporium.db.schema.ParentVersionChoice.DEFAULTED_TO_NEWEST].
 
     Retracted releases are dropped before 2 and 3, so a retracted match never beats a
@@ -537,9 +540,9 @@ def choose_parent_version(
     [DatasetVersion.version][esmporium.db.schema.DatasetVersion.version] notes that
     CMIP5 replicas carry inconsistent version strings across nodes (a date on one, `1`
     on another), and a version row's identity is `(dataset_id, version)`, so one
-    publication seen two ways is two rows. Taking the highest string picks the date over
-    the bare integer, which is the informative one -- but it is reported as a decision
-    all the same, so CMIP5 slightly over-reports having made one.
+    publication seen two ways is two rows. Taking the newest picks the date over the
+    bare integer, which is the informative one -- but it is reported as a decision all
+    the same, so CMIP5 slightly over-reports having made one.
     """
     if not candidates:
         return VersionMatchOutcome(
@@ -560,7 +563,7 @@ def choose_parent_version(
     chosen = next((one for one in live if one.version == child.version), None)
     choice = ParentVersionChoice.CHILD_VERSION
     if chosen is None:
-        chosen = max(live, key=lambda one: one.version)
+        chosen = min(live, key=lambda one: newest_first(one.version))
         choice = ParentVersionChoice.DEFAULTED_TO_NEWEST
 
     return VersionMatchOutcome(

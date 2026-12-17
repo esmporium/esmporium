@@ -15,7 +15,11 @@ import httpx
 from sqlmodel import Session, col, select
 
 from esmporium.datasets import AccessService, ContainerFormat
-from esmporium.db.database_catalogue import UnknownDatasetVersionError, find_datasets
+from esmporium.db.database_catalogue import (
+    UnknownDatasetVersionError,
+    find_datasets,
+    report_unsettled,
+)
 from esmporium.db.schema import (
     DataAccess,
     DataNode,
@@ -40,7 +44,6 @@ from esmporium.downloads import (
     esmporium_layout,
     local_path,
 )
-from esmporium.requirements import VersionFilter
 
 if TYPE_CHECKING:
     from sqlalchemy import Engine
@@ -235,7 +238,9 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
     query: QueryProtocol,
     root: Path,
     *,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
+    version_pins: Mapping[int, str] | None = None,
+    one_version_only: bool = False,
     layout: PathBuilder = esmporium_layout,
     skip_done: bool = True,
 ) -> tuple[DownloadPlanItem, ...]:
@@ -244,6 +249,10 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
 
     [find_datasets][esmporium.db.find_datasets] chooses the versions, and
     [plan_downloads_by_id][(m).plan_downloads_by_id] plans them.
+
+    Why there is no version argument for the search itself: see
+    [to_search_plan][esmporium.search.to_search_plan]. Every version is saved, and
+    [find_datasets][esmporium.db.find_datasets] chooses.
 
     Parameters
     ----------
@@ -257,10 +266,19 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
     root
         The directory to download into. See [esmporium.downloads.paths][].
 
-    versions
-        Which of a dataset's versions count. Passed to
+    allow_retracted
+        Whether retracted versions count. Passed to
         [find_datasets][esmporium.db.find_datasets], which chooses one version per
-        dataset, and that version is the one planned.
+        dataset.
+
+    version_pins
+        Dataset ID -> the only version of it which counts. Passed to
+        [find_datasets][esmporium.db.find_datasets].
+
+    one_version_only
+        Whether a dataset with several versions left is skipped rather than taken at
+        its newest. Skipped datasets, and pins which could not be honoured, are
+        logged as warnings by [report_unsettled][esmporium.db.report_unsettled].
 
     layout
         Where under `root` each file goes. See
@@ -276,7 +294,16 @@ def plan_downloads_by_query(  # noqa: PLR0913 - one argument per thing a plan ha
         One item per file, in a stable order (by version, then filename). See
         [plan_downloads_by_id][(m).plan_downloads_by_id].
     """
-    entries = find_datasets(session, query, versions=versions)
+    entries = report_unsettled(
+        find_datasets(
+            session,
+            query,
+            allow_retracted=allow_retracted,
+            version_pins=version_pins,
+            one_version_only=one_version_only,
+        ),
+        logger,
+    )
     if not entries:
         return ()
 
@@ -300,9 +327,8 @@ def plan_downloads_by_id(
     """
     Work out which files some dataset versions, given by id, hold that we do not have
 
-    Exactly the versions asked for are planned: no
-    [VersionFilter][esmporium.requirements.VersionFilter] applies, so a retracted
-    version asked for by id is planned like any other. Choosing versions is
+    Exactly the versions asked for are planned: nothing about retraction applies, so
+    a retracted version asked for by id is planned like any other. Choosing versions is
     [find_datasets][esmporium.db.find_datasets]'s job, and
     [plan_downloads_by_query][(m).plan_downloads_by_query] is that followed by this.
 
@@ -677,7 +703,9 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
     query: QueryProtocol,
     root: Path,
     *,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
+    version_pins: Mapping[int, str] | None = None,
+    one_version_only: bool = False,
     selector: DataNodeSelector = DEFAULT_DATA_NODE_SELECTOR,
     layout: PathBuilder = esmporium_layout,
     client: httpx.Client | None = None,
@@ -705,8 +733,16 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
     root
         The directory to download into.
 
-    versions
-        Which of a dataset's versions count. See
+    allow_retracted
+        Whether retracted versions count. See
+        [plan_downloads_by_query][(m).plan_downloads_by_query].
+
+    version_pins
+        Dataset ID -> the only version of it which counts. See
+        [plan_downloads_by_query][(m).plan_downloads_by_query].
+
+    one_version_only
+        Whether a dataset with several versions left is skipped. See
         [plan_downloads_by_query][(m).plan_downloads_by_query].
 
     selector
@@ -747,7 +783,9 @@ def download_by_query(  # noqa: PLR0913 - one argument per thing a download has 
             session,
             query,
             root,
-            versions=versions,
+            allow_retracted=allow_retracted,
+            version_pins=version_pins,
+            one_version_only=one_version_only,
             layout=layout,
         )
 

@@ -42,7 +42,6 @@ from esmporium.query import (
     modelled_facet_names,
 )
 from esmporium.requirements.catalogue import (
-    VersionFilter,
     accept_any_query_style,
     set_facets,
     to_stored_query,
@@ -55,6 +54,7 @@ from esmporium.requirements.constraints import (
     Constraints,
     check_constraint,
 )
+from esmporium.requirements.dataset_ref import VersionPin
 from esmporium.requirements.relations import Ancestors, Relation, Sibling
 from esmporium.requirements.roles import ROLE_SEPARATOR, check_role
 
@@ -1388,17 +1388,44 @@ class Requirement(BaseModel):
     # and nothing reads `prefer` until R3, so this waits for it rather than guessing
     # at it now.
 
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED
+    allow_retracted: bool = False
     """
-    Which of a dataset's stored versions count when looking for it
+    Whether retracted versions count
 
-    [solve][esmporium.requirements.solve] passes this to every
+    `False`, the default, drops retracted versions before a dataset's version is
+    chosen, so a dataset whose newest version was retracted is still found at the one
+    before it. [solve][esmporium.requirements.solve] passes this to every
     [Catalogue.find][esmporium.requirements.Catalogue.find] it makes, so one solve
-    cannot end up part-answered from two different sets of versions.
+    cannot end up part-answered from two different sets of versions, and checks every
+    parent's recorded version against it.
 
-    See [VersionFilter][esmporium.requirements.VersionFilter], and note that it
-    changes what entries *say* as well as which come back: it decides which version's
-    search documents describe a dataset.
+    It changes what entries *say* as well as which come back: it decides which
+    version's search documents describe a dataset.
+    """
+
+    version_pins: tuple[VersionPin, ...] = ()
+    """
+    Datasets whose version is fixed: only the pinned version counts
+
+    Applied to every dataset the requirement's own queries find (its leaves and their
+    siblings), never to parents or aux datasets, whose version is the one their link
+    records. A pinned version which is not held, or is retracted (unless
+    [allow_retracted][(c).allow_retracted]), leaves its dataset unfound, and the
+    solve says so. Part of the requirement's identity, so pins change its hash.
+
+    Hand-writing pins is not expected: see
+    [SolveResult.version_pins][esmporium.requirements.SolveResult.version_pins] and
+    [with_version_pins][(c).with_version_pins].
+    """
+
+    one_version_only: bool = False
+    """
+    Whether to report a dataset with more than one version left, rather than use its
+    newest
+
+    For a user who never wants "newest" to decide: after retracted versions are dropped
+    and pins applied, a dataset with several versions left fills its role as
+    `ambiguous`, naming the versions. Nothing stops: the rest of the solve carries on.
     """
 
     cardinality: Cardinality = Cardinality.ONE
@@ -1452,6 +1479,53 @@ class Requirement(BaseModel):
     """
 
     _accept_any_style = field_validator("where", mode="before")(accept_any_query_style)
+
+    @field_validator("version_pins")
+    @classmethod
+    def _one_pin_per_ref(cls, value: tuple[VersionPin, ...]) -> tuple[VersionPin, ...]:
+        repeated = sorted(
+            {
+                pin.dataset.describe()
+                for pin in value
+                if [each.dataset for each in value].count(pin.dataset) > 1
+            }
+        )
+        if repeated:
+            msg = (
+                f"{readable_list(repeated, quote=False)} "
+                f"{'is' if len(repeated) == 1 else 'are'} pinned more than once; a "
+                "dataset has one pinned version."
+            )
+            raise ValueError(msg)
+
+        return value
+
+    def with_version_pins(self, pins: Iterable[VersionPin]) -> Requirement:
+        """
+        Get this requirement with its version pins replaced
+
+        Parameters
+        ----------
+        pins
+            The pins, e.g. from a solve's
+            [version_pins][esmporium.requirements.SolveResult.version_pins]
+
+        Returns
+        -------
+        :
+            A copy, pinned
+
+        Examples
+        --------
+        Freeze the versions one solve chose, so that solving again gives the same
+        versions however much is republished:
+
+        ```python
+        result = solve(req, catalogue)
+        locked = req.with_version_pins(result.version_pins())
+        ```
+        """
+        return self.model_copy(update={"version_pins": tuple(pins)})
 
     @model_validator(mode="after")
     def _check_tree(self) -> Requirement:
@@ -2407,7 +2481,9 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
     group_by_other_terms: tuple[str, ...] = (),
     prefer: Mapping[str, tuple[str, ...]] | None = None,
     prefer_other_terms: Mapping[str, tuple[str, ...]] | None = None,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
+    version_pins: Iterable[VersionPin] = (),
+    one_version_only: bool = False,
     cardinality: Cardinality = Cardinality.ONE,
     constraints: Iterable[AnyConstraint] = (),
 ) -> Requirement:
@@ -2449,9 +2525,17 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         Further preferences, keyed as a search document names the facet.
         See [Requirement.prefer_other_terms][(m).Requirement.prefer_other_terms].
 
-    versions
-        Which of a dataset's stored versions count when looking for it.
-        See [Requirement.versions][(m).Requirement.versions].
+    allow_retracted
+        Whether retracted versions count.
+        See [Requirement.allow_retracted][(m).Requirement.allow_retracted].
+
+    version_pins
+        Datasets whose version is fixed.
+        See [Requirement.version_pins][(m).Requirement.version_pins].
+
+    one_version_only
+        Whether to report a dataset with several versions left rather than use its
+        newest. See [Requirement.one_version_only][(m).Requirement.one_version_only].
 
     cardinality
         How many datasets fill each leaf's role, per group.
@@ -2597,7 +2681,9 @@ def requirement(  # noqa: PLR0913 - one argument per field of the requirement
         prefer_other_terms=(
             {} if prefer_other_terms is None else dict(prefer_other_terms)
         ),
-        versions=versions,
+        allow_retracted=allow_retracted,
+        version_pins=tuple(version_pins),
+        one_version_only=one_version_only,
         cardinality=cardinality,
         constraints=checked,
     )

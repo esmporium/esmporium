@@ -26,7 +26,6 @@ from esmporium.db import (
     DatabaseCatalogue,
     ParentLinkMissingError,
     ParentResolutionError,
-    UnknownVersionFilterError,
     facet_filters,
     find_datasets,
     find_parents_by_id,
@@ -50,12 +49,14 @@ from esmporium.requirements import (
     Ancestors,
     Catalogue,
     CatalogueEntry,
+    DatasetRef,
+    DatasetRefMismatchError,
+    DatasetRefNotFoundError,
     InMemoryCatalogue,
     ParentLookup,
     ParentStatus,
     UnloadedFacetError,
     UnrecordedFacetError,
-    VersionFilter,
     all_of,
     leaf,
     requirement,
@@ -251,7 +252,7 @@ def test_version_filter_any_includes_a_retracted_dataset(engine, store):
 
     catalogue = DatabaseCatalogue(engine)
 
-    assert found(catalogue, Query(variable="tas"), versions=VersionFilter.ANY) == [
+    assert found(catalogue, Query(variable="tas"), allow_retracted=True) == [
         "retracted_ps"
     ]
 
@@ -290,14 +291,6 @@ def test_a_superseded_dataset_is_available_from_its_newest_live_version(engine, 
     catalogue = DatabaseCatalogue(engine)
 
     assert found(catalogue, Query(variable="tas")) == ["superseded_ps"]
-    assert (
-        found(
-            catalogue,
-            Query(variable="tas"),
-            versions=VersionFilter.LATEST_NOT_RETRACTED,
-        )
-        == []
-    )
 
 
 def test_the_default_describes_a_superseded_dataset_by_its_live_version(engine, store):
@@ -325,23 +318,20 @@ def test_the_default_describes_a_superseded_dataset_by_its_live_version(engine, 
 
     assert entry.facet("realm") == "atmos"
     # `any` reaches past the retraction, and then the newest version does speak.
-    (any_entry,) = catalogue.find(Query(variable="tas"), versions=VersionFilter.ANY)
+    (any_entry,) = catalogue.find(Query(variable="tas"), allow_retracted=True)
     assert any_entry.facet("realm") == "ocean"
 
 
-@pytest.mark.parametrize("versions", list(VersionFilter))
-def test_a_dataset_with_no_versions_is_never_found(engine, store, versions):
+@pytest.mark.parametrize("allow_retracted", [True, False])
+def test_a_dataset_with_no_versions_is_never_found(engine, store, allow_retracted):
     """An entry is a version, so a dataset with none has nothing to be found as"""
     store("no-versions", variable="tas", versions=())
 
     catalogue = DatabaseCatalogue(engine)
 
-    assert found(catalogue, Query(variable="tas"), versions=versions) == []
-
-
-def test_a_version_filter_we_do_not_know_is_refused(engine):
-    with pytest.raises(UnknownVersionFilterError, match="latest_not_retracted"):
-        DatabaseCatalogue(engine).find(Query(variable="tas"), versions="whatever")  # type: ignore[arg-type]
+    assert (
+        found(catalogue, Query(variable="tas"), allow_retracted=allow_retracted) == []
+    )
 
 
 # -------------------------------------------------- project_facets and other_terms
@@ -506,7 +496,7 @@ def test_document_facets_come_from_the_version_the_version_filter_matched(
     catalogue = DatabaseCatalogue(engine)
 
     (live_entry,) = catalogue.find(Query(variable="tas"))
-    (any_entry,) = catalogue.find(Query(variable="tas"), versions=VersionFilter.ANY)
+    (any_entry,) = catalogue.find(Query(variable="tas"), allow_retracted=True)
 
     assert live_entry.facet("realm") == "atmos"
     assert any_entry.facet("realm") == "ocean"
@@ -548,11 +538,10 @@ def test_an_entry_is_the_version_it_was_chosen_as(engine, store):
             )
         }
 
-    for versions, expected in (
-        (VersionFilter.NOT_RETRACTED, "20200101"),
-        (VersionFilter.ANY, "20200202"),
-    ):
-        (entry,) = catalogue.find(Query(variable="tas"), versions=versions)
+    for allow_retracted, expected in ((False, "20200101"), (True, "20200202")):
+        (entry,) = catalogue.find(
+            Query(variable="tas"), allow_retracted=allow_retracted
+        )
         row = by_version[expected]
         assert (entry.id, entry.version, entry.is_latest, entry.retracted) == (
             row.id,
@@ -1257,7 +1246,7 @@ def test_a_parent_held_only_as_a_retracted_release(engine, a_dataset_version, en
     # rather than about the data -- so asking for everything finds it.
     assert catalogue.parent_of(entry_of(child)).status is ParentStatus.NO_USABLE_VERSION
     assert (
-        catalogue.parent_of(entry_of(child), versions=VersionFilter.ANY).status
+        catalogue.parent_of(entry_of(child), allow_retracted=True).status
         is ParentStatus.FOUND
     )
 
@@ -1460,12 +1449,6 @@ def test_the_parent_is_the_release_the_link_records(
     assert (found.parent.id, found.parent.version) == (recorded, "20261008")
     assert "matched the child's version string" in found.provenance
 
-    # A filter the recorded release fails is a check, not a reason to take another.
-    strict = catalogue.parent_of(
-        entry_of(child), versions=VersionFilter.LATEST_NOT_RETRACTED
-    )
-    assert strict.status is ParentStatus.NO_USABLE_VERSION
-
 
 def test_parent_of_version_and_the_catalogue_agree(engine, a_dataset_version, entry_of):
     """The session-level primitive gives what the engine-level wrapper gives"""
@@ -1537,3 +1520,97 @@ def test_a_walk_writes_links_a_solve_can_read(engine, a_dataset_version, entry_o
     assert sorted(group.roles) == ["chain.0.field", "control.field", "field"]
     assert group.one("chain.0.field").experiment == "historical"
     assert group.one("control.field").experiment == "piControl"
+
+
+# ---------------------------------------------------------------- version pins
+
+
+THREE_VERSIONS = (
+    ("20191112", False, False, None),
+    ("20191214", False, True, None),
+    ("20210316", True, False, None),
+)
+"""ACCESS-ESM1-5 piControl tas's three versions, the middle one retracted here"""
+
+
+def test_a_pin_keeps_only_its_version(engine, store):
+    dataset_id = store("pic", variable="tas", versions=THREE_VERSIONS)
+    catalogue = DatabaseCatalogue(engine)
+
+    (entry,) = catalogue.find(
+        Query(variable="tas"), version_pins={dataset_id: "20191112"}
+    )
+
+    assert (entry.version, entry.dataset_id) == ("20191112", dataset_id)
+
+
+def test_a_pin_on_a_retracted_version_is_reported(engine, store):
+    dataset_id = store("pic", variable="tas", versions=THREE_VERSIONS)
+    catalogue = DatabaseCatalogue(engine)
+
+    blocked = catalogue.find(
+        Query(variable="tas"), version_pins={dataset_id: "20191214"}
+    )
+    allowed = catalogue.find(
+        Query(variable="tas"),
+        version_pins={dataset_id: "20191214"},
+        allow_retracted=True,
+    )
+
+    assert blocked == ()
+    (pin,) = blocked.unhonoured_pins
+    assert "retracted" in pin.reason
+    assert [entry.version for entry in allowed] == ["20191214"]
+
+
+def test_a_pin_on_a_version_never_held_is_reported(engine, store):
+    dataset_id = store("pic", variable="tas", versions=THREE_VERSIONS)
+
+    found = DatabaseCatalogue(engine).find(
+        Query(variable="tas"), version_pins={dataset_id: "20180101"}
+    )
+
+    assert found == ()
+    (pin,) = found.unhonoured_pins
+    assert pin.reason == "is not a version we hold"
+
+
+def test_one_version_only_lists_ambiguous_from_find_datasets(engine, store):
+    dataset_id = store("pic", variable="tas", versions=THREE_VERSIONS)
+    store("single", variable="tas", versions=live())
+
+    found = DatabaseCatalogue(engine).find(Query(variable="tas"), one_version_only=True)
+
+    assert [entry.id_project_specific for entry in found] == ["single_ps"]
+    (each,) = found.ambiguous
+    assert each.dataset_id == dataset_id
+    assert [entry.version for entry in each.versions] == ["20210316", "20191112"]
+
+
+def test_a_cmip5_date_version_beats_a_short_one(engine, store):
+    store(
+        "cmip5",
+        variable="tas",
+        versions=(
+            ("4", False, False, None),
+            ("20120727", False, False, None),
+            ("1", False, False, None),
+        ),
+    )
+
+    (entry,) = DatabaseCatalogue(engine).find(Query(variable="tas"))
+
+    assert entry.version == "20120727"
+
+
+def test_resolving_a_ref_against_the_database(engine, store):
+    dataset_id = store("pic", variable="tas", model="ACCESS-ESM1-5")
+    store("other", variable="pr", model="ACCESS-ESM1-5")
+    catalogue = DatabaseCatalogue(engine)
+
+    assert catalogue.resolve(DatasetRef(id=dataset_id)) == dataset_id
+    assert catalogue.resolve(DatasetRef(variable="tas")) == dataset_id
+    with pytest.raises(DatasetRefNotFoundError, match="2 datasets"):
+        catalogue.resolve(DatasetRef(model="ACCESS-ESM1-5"))
+    with pytest.raises(DatasetRefMismatchError, match="variable is 'tas'"):
+        catalogue.resolve(DatasetRef(id=dataset_id, variable="pr"))

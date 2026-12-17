@@ -61,7 +61,7 @@ from esmporium.db.enrichment_to_database import _combine
 from esmporium.db.results_to_database import flushed_id
 from esmporium.headers import ReadBudget
 from esmporium.query import QueryCMIP6
-from esmporium.requirements import EnrichmentInput, MissingTimeFact, VersionFilter
+from esmporium.requirements import EnrichmentInput, MissingTimeFact
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -354,7 +354,7 @@ class TestFilenames:
             by_any = enrich_by_query(
                 session,
                 query,
-                versions=VersionFilter.ANY,
+                allow_retracted=True,
                 sources={InformationSource.FILENAME},
                 client=_refusing(),
             )

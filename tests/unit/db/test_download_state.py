@@ -45,7 +45,6 @@ from esmporium.downloads import (
 )
 from esmporium.downloads.errors import DataNodeTimeoutError, RouteMissingError
 from esmporium.query import QueryCMIP6
-from esmporium.requirements import VersionFilter
 
 ID_PS = "CMIP6.CMIP.MOHC.UKESM1-0-LL.historical.r1i1p1f2.Amon.tas.gn"
 
@@ -674,7 +673,7 @@ def test_a_retracted_newer_version_is_not_planned(engine, stored, tmp_path):
 
         plan = plan_downloads_by_query(session, QUERY, tmp_path)
         everything = plan_downloads_by_query(
-            session, QUERY, tmp_path, versions=VersionFilter.ANY
+            session, QUERY, tmp_path, allow_retracted=True
         )
 
     assert {item.request.dest.parent.name for item in plan} == {"v20200623"}
@@ -878,7 +877,7 @@ def test_download_by_query_passes_the_version_filter_on(engine, stored, tmp_path
     client = httpx.Client(transport=httpx.MockTransport(handler))
 
     results = download_by_query(
-        engine, QUERY, tmp_path, versions=VersionFilter.ANY, client=client
+        engine, QUERY, tmp_path, allow_retracted=True, client=client
     )
 
     assert [result.request.dest.name for result in results] == ["tas_new.nc"]
@@ -1041,3 +1040,18 @@ def test_downloading_in_parallel_records_every_file(stored_on_disk, tmp_path):
         assert all(row.started_at is not None for row in rows)
 
         assert download_summary(session).n_outstanding == 0
+
+
+def test_by_query_helpers_skip_and_report_ambiguous(engine, stored, tmp_path, caplog):
+    """With `one_version_only`, a dataset with two versions is skipped and logged"""
+    with Session(engine) as session:
+        add_newer_version(session)
+        session.commit()
+
+        with caplog.at_level("WARNING"):
+            plan = plan_downloads_by_query(
+                session, QUERY, tmp_path, one_version_only=True
+            )
+
+    assert plan == ()
+    assert any("several versions left" in each.message for each in caplog.records)

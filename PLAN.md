@@ -118,7 +118,7 @@ interpreted.
 | 15 | `Sibling` | 3 | 14 | done · [#92](https://github.com/esmporium/esmporium/pull/92) |
 | **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | done · [#96](https://github.com/esmporium/esmporium/pull/96) |
 | **15c** | `SpansFromBranchPoint`: N years from where the run branched | 3 | 15b | done · [#97](https://github.com/esmporium/esmporium/pull/97) |
-| 16 | Version pinning | 3 | — | ready |
+| 16 | Version pinning | 3 | — | done · [#99](https://github.com/esmporium/esmporium/pull/99) |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
 | 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | blocked by 18 |
@@ -189,6 +189,7 @@ the constraint at once.
 | [#96](https://github.com/esmporium/esmporium/pull/96) | `Spans`: one dataset at least so long, optionally inside a half-open window of two `TimePoint`s, with an `ideal_at_least`; on a leaf with or without a lineage, refused as a scope's own constraint; the fixed-fields build check and `described_range` moved into `recorded_ranges.py`; use cases 01, 02 and 09; `erf_demo.py --transient` enriches and checks the control | 15b | done |
 | [#97](https://github.com/esmporium/esmporium/pull/97) | `SpansFromBranchPoint`: the run's data starts exactly at its own `branch_time_in_child` (on its dated axis once bounds are read) and is long enough from there; read from the run's own header (`CatalogueEntry.own_branch`, `OwnBranch`), so no parent need be found; CMIP5 assumes its first bound; `enrich_by_id(parent_fixes=)`; `branch_time_in_child` fixes for CMCC-CM2-HR4 and KIOST-ESM; use cases 01 and 02 | 15c | done |
 | [#98](https://github.com/esmporium/esmporium/pull/98) | sticky retraction: a version is retracted if any document said so, a node disagreeing is logged; `SearchRunVersion.retracted` folds the same way | 16 | done |
+| [#99](https://github.com/esmporium/esmporium/pull/99) | version pinning: `DatasetRef` and `VersionPin` on the requirement, applied in `find` (never sent to the search, never to parents); `VersionFilter` replaced by `allow_retracted`; `one_version_only`; `FoundDatasets`; `SolveResult.version_pins()` and `notes`; `newest_first` ordering, also for parent versions | 16 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
@@ -1917,6 +1918,12 @@ Tests (names to settle in the PR): `test_pinned_version_found_when_not_latest`,
 `test_pinned_parent_version_mismatch_is_unsatisfied`,
 `test_pinned_version_reaches_search_plan_without_v`,
 `test_pinned_version_set_chooses_newest_pinned`.
+
+**Done in [#99](https://github.com/esmporium/esmporium/pull/99)**, as planned in
+[16-version-pinning.md](docs/further-background/plan-15b-to-18/16-version-pinning.md)
+(V1 to V13): pins per dataset by `DatasetRef` (our database ID, filters, or both),
+`allow_retracted` replacing `VersionFilter`, `one_version_only`, and dates ranked above
+CMIP5's short versions. 16b adds `ParentVersionFix`.
 
 ## 17. Rework `prefer`
 

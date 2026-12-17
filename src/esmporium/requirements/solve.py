@@ -35,11 +35,14 @@ from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint
 from esmporium.formatting import readable_list
 from esmporium.query import QueryCanonical, QueryProtocol, project_specific_facet_names
 from esmporium.requirements.catalogue import (
+    AmbiguousVersions,
     Catalogue,
     CatalogueEntry,
+    FoundDatasets,
     ParentStatus,
-    VersionFilter,
+    UnhonouredPin,
     asked_facets,
+    dataset_key,
     matches,
     set_facets,
 )
@@ -55,6 +58,7 @@ from esmporium.requirements.constraints import (
     Pass,
     reads_time_info,
 )
+from esmporium.requirements.dataset_ref import DatasetRef, VersionPin
 from esmporium.requirements.relations import (
     Ancestors,
     Lineage,
@@ -694,6 +698,15 @@ class SolveResult:
     ambiguous: Mapping[GroupKey, UnsolvedGroup] = field(default_factory=dict)
     """Groups where a role had several candidates and nothing to choose between them"""
 
+    notes: tuple[str, ...] = ()
+    """
+    What the solve as a whole has to say, rather than any one group
+
+    About the requirement's version pins: a pin which matched no dataset, a pin whose
+    version could not be used, and a pinned dataset also reached as a parent, at its
+    link's version rather than the pinned one.
+    """
+
     couldnt_answer: Mapping[GroupKey, UnsolvedGroup] = field(default_factory=dict)
     """
     Groups we did not answer for, each carrying which status applied and why
@@ -810,6 +823,54 @@ class SolveResult:
 
         return tuple(found)
 
+    def version_pins(self) -> tuple[VersionPin, ...]:
+        """
+        Get a pin for every version the satisfied groups chose
+
+        Every dataset a leaf or a sibling filled, never a parent (whose version is its
+        link's) or an aux dataset. Each pin names its dataset by our database ID and
+        by its columns, so it reads and is double-checked when it is resolved.
+
+        Returns
+        -------
+        :
+            The pins, one per dataset, in a stable order
+
+        Examples
+        --------
+        Freeze an analysis, so that solving again gives the same versions however
+        much is republished:
+
+        ```python
+        result = solve(req, catalogue)
+        locked = req.with_version_pins(result.version_pins())
+        ```
+        """
+        parents = {
+            member.id
+            for solution in self.satisfied.values()
+            for lineage in solution.lineages
+            if lineage.kind == "ancestors"
+            for member in lineage.members[1:]
+        }
+        chosen: dict[int, CatalogueEntry] = {}
+        for solution in self.satisfied.values():
+            for entries in solution.roles.values():
+                for entry in entries:
+                    if entry.id not in parents and entry.dataset_id is not None:
+                        chosen.setdefault(entry.dataset_id, entry)
+
+        return tuple(
+            VersionPin(
+                DatasetRef(
+                    id=dataset_id,
+                    **{name: getattr(entry, name) for name in DATASET_FACET_COLUMNS},
+                ),
+                entry.version,
+            )
+            for dataset_id, entry in sorted(chosen.items())
+        )
+
     def explain(self) -> str:
         """
         Explain every group
@@ -833,9 +894,10 @@ class SolveResult:
             *self.ambiguous.values(),
             *self.couldnt_answer.values(),
         ]
+        notes = [f"note: {note}" for note in self.notes]
         if not groups:
             # `_no_groups` names the requirement itself, so it needs no title.
-            return self._no_groups()
+            return "\n\n".join([self._no_groups(), *notes])
 
         title = (
             f"Requirement {self.requirement.name!r}, grouped by "
@@ -849,6 +911,7 @@ class SolveResult:
                     group.explanation.render()
                     for group in sorted(groups, key=lambda group: _sortable(group.key))
                 ),
+                *notes,
             ]
         )
 
@@ -881,7 +944,7 @@ class _Context:
     before it: which dataset's parent to ask for is only known once the leaf has
     chosen, so unlike a leaf's candidates these lookups cannot be done up front.
     """
-    found: Mapping[LookupKey, tuple[CatalogueEntry, ...]]
+    found: Mapping[LookupKey, FoundDatasets]
     """
     What a leaf asks the catalogue -> its answer, before grouping
 
@@ -1359,11 +1422,11 @@ def _no_parent_message(
 
     if status is ParentStatus.NO_USABLE_VERSION:
         return (
-            f"the release of {subject}'s parent which the parent link records is not "
-            "one the requirement's `versions` accepts, so the chain back to "
-            f"{target} stops here. Solve with different `versions`, or record a "
-            "different release by running `esmporium.db.find_parents_by_id` with a "
-            "`version_chooser`."
+            f"the release of {subject}'s parent which the parent link records is "
+            "retracted, and the requirement does not allow retracted data, so the "
+            f"chain back to {target} stops here. Solve with `allow_retracted=True`, "
+            "or record a different release by running "
+            "`esmporium.db.find_parents_by_id` with a `version_chooser`."
         )
 
     msg = f"{status!r} is not a reason a parent was not found"
@@ -1439,7 +1502,7 @@ def _ancestor_lineage(
     for _ in range(ancestors.max_hops):
         lookup = ctx.catalogue.parent_of(
             current,
-            versions=ctx.requirement.versions,
+            allow_retracted=ctx.requirement.allow_retracted,
             needs_facets=ctx.needs_facets,
             needs_time_info=ctx.needs_time_info,
         )
@@ -1547,7 +1610,7 @@ def _sibling_lineage(
     candidates = [
         candidate
         for candidate in ctx.found[
-            _query_lookup_key(looked_for, ctx.requirement.versions)
+            _query_lookup_key(looked_for, ctx.requirement.allow_retracted)
         ]
         if candidate.id != entry.id
     ]
@@ -2042,11 +2105,23 @@ def _eval_leaf(leaf: Leaf, ctx: _Context, role_prefix: str) -> NodeResult:
 
     # The candidates were found once, before any group was evaluated; a group is a
     # filter applied to them here rather than part of the question asked for them.
-    candidates = [
-        entry
-        for entry in ctx.found[_lookup_key(leaf, ctx.requirement)]
-        if _in_group(entry, ctx)
+    found = ctx.found[_lookup_key(leaf, ctx.requirement)]
+    candidates = [entry for entry in found if _in_group(entry, ctx)]
+    unsettled = [
+        each
+        for each in found.ambiguous
+        if any(_in_group(version, ctx) for version in each.versions)
     ]
+    if unsettled:
+        return NodeResultNotOk(
+            ExplanationStatusNotOk.AMBIGUOUS,
+            Explanation(
+                path,
+                ExplanationStatusNotOk.AMBIGUOUS,
+                _ambiguous_versions_message(unsettled),
+            ),
+        )
+
     if not candidates:
         return NodeResultNotOk(
             ExplanationStatusNotOk.UNSATISFIED,
@@ -2649,11 +2724,14 @@ def facets_read(
 LookupKey = tuple[
     tuple[tuple[str, tuple[str, ...]], ...],
     tuple[tuple[str, tuple[str, ...]], ...],
-    VersionFilter,
+    bool,
 ]
 """
 What decides a lookup's answer: the modelled facets asked, the literal ones, and
-`versions`
+`allow_retracted`
+
+The version pins and `one_version_only` decide it too, and are left out because they
+are the same for every lookup of one solve.
 
 The two groups of facets are kept apart rather than flattened because a facet we model
 and the same name in `other_terms` are different questions -- see the note above
@@ -2706,11 +2784,11 @@ def _lookup_key(leaf: Leaf, requirement: Requirement) -> LookupKey:
         The leaf's effective query sets the same facet in more than one place
     """
     return _query_lookup_key(
-        effective_query(leaf, requirement.where), requirement.versions
+        effective_query(leaf, requirement.where), requirement.allow_retracted
     )
 
 
-def _query_lookup_key(query: QueryCanonical, versions: VersionFilter) -> LookupKey:
+def _query_lookup_key(query: QueryCanonical, allow_retracted: bool) -> LookupKey:
     """
     Get what decides the answer to a lookup of one query
 
@@ -2719,8 +2797,8 @@ def _query_lookup_key(query: QueryCanonical, versions: VersionFilter) -> LookupK
     query
         The query asked
 
-    versions
-        The versions which count
+    allow_retracted
+        Whether retracted versions count
 
     Returns
     -------
@@ -2737,7 +2815,7 @@ def _query_lookup_key(query: QueryCanonical, versions: VersionFilter) -> LookupK
     return (
         tuple(sorted(asked.modelled.items())),
         tuple(sorted(asked.literal.items())),
-        versions,
+        allow_retracted,
     )
 
 
@@ -2745,7 +2823,8 @@ def _candidates_by_lookup(
     requirement: Requirement,
     catalogue: Catalogue,
     sibling_matchers: Mapping[str, SiblingMatcher] = SIBLING_MATCHERS_BY_PROJECT,
-) -> dict[LookupKey, tuple[CatalogueEntry, ...]]:
+    version_pins: Mapping[int, str] | None = None,
+) -> dict[LookupKey, FoundDatasets]:
     """
     Ask the catalogue once per distinct question
 
@@ -2764,6 +2843,9 @@ def _candidates_by_lookup(
 
     sibling_matchers
         The rules which will choose any sibling, so that their facets are loaded
+
+    version_pins
+        Dataset ID -> its pinned version, as resolved from the requirement's pins
 
     Returns
     -------
@@ -2793,13 +2875,15 @@ def _candidates_by_lookup(
         if isinstance(each_leaf.lineage, Sibling):
             questions.append(sibling_query(query, each_leaf.lineage))
 
-    answers: dict[LookupKey, tuple[CatalogueEntry, ...]] = {}
+    answers: dict[LookupKey, FoundDatasets] = {}
     for query in questions:
-        key = _query_lookup_key(query, requirement.versions)
+        key = _query_lookup_key(query, requirement.allow_retracted)
         if key not in answers:
             answers[key] = catalogue.find(
                 query,
-                versions=requirement.versions,
+                allow_retracted=requirement.allow_retracted,
+                version_pins=version_pins,
+                one_version_only=requirement.one_version_only,
                 needs_facets=needs,
                 needs_time_info=needs_time_info,
             )
@@ -2883,7 +2967,7 @@ def _check_project_facets_are_shared(
 # `group_by=("project", "product")` is the way through,
 # and costs nothing because `project` is a column.
 def _group_values(
-    requirement: Requirement, found: Mapping[LookupKey, tuple[CatalogueEntry, ...]]
+    requirement: Requirement, found: Mapping[LookupKey, FoundDatasets]
 ) -> list[tuple[str | None, ...]]:
     """
     Discover the groups, as the group facets' values every leaf's candidates take
@@ -2924,7 +3008,11 @@ def _group_values(
     # counts of, so collapsing them here would change what those say.
     candidates: list[CatalogueEntry] = []
     for _, leaf in walk_leaves(requirement.tree):
-        candidates.extend(found[_lookup_key(leaf, requirement)])
+        answer = found[_lookup_key(leaf, requirement)]
+        candidates.extend(answer)
+        # A dataset whose versions were not settled still makes its group, where it
+        # is reported as ambiguous rather than vanishing.
+        candidates.extend(each.versions[0] for each in answer.ambiguous)
 
     if not candidates:
         return []
@@ -2946,6 +3034,167 @@ def _group_values(
     # every time.
     return sorted(
         values, key=lambda group: tuple("" if v is None else v for v in group)
+    )
+
+
+class TwoPinsForOneDatasetError(ValueError):
+    """
+    Raised when two of a requirement's version pins resolve to one dataset
+    """
+
+    def __init__(self, dataset_id: int, pins: Sequence[VersionPin]) -> None:
+        """
+        Initialise the error
+
+        Parameters
+        ----------
+        dataset_id
+            The dataset
+
+        pins
+            The pins naming it
+        """
+        self.dataset_id = dataset_id
+        self.pins = tuple(pins)
+        named = readable_list(
+            [f"{pin.dataset.describe()} at {pin.version}" for pin in self.pins],
+            quote=False,
+        )
+        super().__init__(
+            f"Dataset #{dataset_id} is pinned more than once ({named}); a dataset has "
+            "one pinned version."
+        )
+
+
+def _resolved_pins(requirement: Requirement, catalogue: Catalogue) -> dict[int, str]:
+    """
+    Resolve a requirement's version pins to dataset IDs, before anything is found
+
+    Parameters
+    ----------
+    requirement
+        Requirement being solved
+
+    catalogue
+        The catalogue the refs are resolved against
+
+    Returns
+    -------
+    :
+        Dataset ID -> its pinned version
+
+    Raises
+    ------
+    DatasetRefNotFoundError
+        A pin names no dataset, or several
+
+    DatasetRefMismatchError
+        A pin's ID names a dataset its filters do not
+
+    TwoPinsForOneDatasetError
+        Two pins resolve to one dataset
+    """
+    by_dataset: dict[int, list[VersionPin]] = {}
+    for pin in requirement.version_pins:
+        by_dataset.setdefault(catalogue.resolve(pin.dataset), []).append(pin)
+
+    for dataset_id, pins in by_dataset.items():
+        if len(pins) > 1:
+            raise TwoPinsForOneDatasetError(dataset_id, pins)
+
+    return {dataset_id: pins[0].version for dataset_id, pins in by_dataset.items()}
+
+
+def _pin_notes(
+    pins: Mapping[int, str],
+    found: Mapping[LookupKey, FoundDatasets],
+    satisfied: Mapping[GroupKey, Solution],
+) -> tuple[str, ...]:
+    """
+    Say what became of the version pins, where it is worth saying
+
+    Parameters
+    ----------
+    pins
+        Dataset ID -> its pinned version
+
+    found
+        What every lookup found
+
+    satisfied
+        The satisfied groups, whose lineages may reach a pinned dataset as a parent
+
+    Returns
+    -------
+    :
+        One note per pin which matched nothing, per pin whose version could not be
+        used, and per pinned dataset reached as a parent at another version
+    """
+    if not pins:
+        return ()
+
+    notes: list[str] = []
+    unhonoured: dict[int, UnhonouredPin] = {}
+    seen: set[int] = set()
+    for answer in found.values():
+        seen.update(dataset_key(entry) for entry in answer)
+        seen.update(each.dataset_id for each in answer.ambiguous)
+        for pin in answer.unhonoured_pins:
+            unhonoured.setdefault(pin.dataset_id, pin)
+
+    for dataset_id, pin in sorted(unhonoured.items()):
+        notes.append(
+            f"dataset #{dataset_id} is pinned to {pin.version}, which {pin.reason}, "
+            "so it was not used. An index which keeps old versions (ESGF1 Solr) may "
+            "hold it where one which keeps only the latest (STAC, for CMIP6) does not."
+        )
+
+    unused = sorted(set(pins) - seen - set(unhonoured))
+    if unused:
+        notes.append(
+            "the version pins on "
+            + readable_list([f"#{each}" for each in unused], quote=False)
+            + " matched no dataset any leaf or sibling looked for, so they did nothing"
+        )
+
+    for solution in satisfied.values():
+        for lineage in solution.lineages:
+            if lineage.kind != "ancestors":
+                continue
+            for parent in lineage.members[1:]:
+                pinned = pins.get(dataset_key(parent))
+                if pinned is not None and pinned != parent.version:
+                    notes.append(
+                        f"dataset #{dataset_key(parent)} is pinned to {pinned}, and is "
+                        f"also the parent of #{lineage.members[0].id}, where it is "
+                        f"{parent.version}, the version its parent link records: "
+                        "pins never reach parents"
+                    )
+
+    return tuple(dict.fromkeys(notes))
+
+
+def _ambiguous_versions_message(unsettled: Sequence[AmbiguousVersions]) -> str:
+    """
+    Say which datasets have several versions left, and nothing to choose between them
+
+    Parameters
+    ----------
+    unsettled
+        The datasets
+
+    Returns
+    -------
+    :
+        One clause per dataset, naming its versions
+    """
+    return "; ".join(
+        f"dataset #{each.dataset_id} has "
+        + readable_list([entry.version for entry in each.versions])
+        + " left, and the requirement asks for one version only "
+        "(`one_version_only`), so nothing chooses between them. Pin one with "
+        "`version_pins`"
+        for each in unsettled
     )
 
 
@@ -3018,6 +3267,15 @@ def solve(
     UnrankableFacetError
         `prefer` names a facet no tied candidate can answer for.
 
+    DatasetRefNotFoundError
+        A version pin names no dataset, or several. Raised before anything is looked
+        up.
+
+    DatasetRefMismatchError
+        A version pin's dataset ID names a dataset its filters do not
+
+    TwoPinsForOneDatasetError
+        Two version pins resolve to the same dataset
     """
     satisfied: dict[GroupKey, Solution] = {}
     # Keyed by every status there is, discovered from the enum rather than listed, so
@@ -3026,8 +3284,9 @@ def solve(
         status: {} for status in ExplanationStatusNotOk
     }
 
+    pins = _resolved_pins(requirement, catalogue)
     needs = facets_read(requirement, sibling_matchers)
-    found = _candidates_by_lookup(requirement, catalogue, sibling_matchers)
+    found = _candidates_by_lookup(requirement, catalogue, sibling_matchers, pins)
 
     facets = group_facets(requirement)
     for group_values in _group_values(requirement, found):
@@ -3081,6 +3340,7 @@ def solve(
 
     return SolveResult(
         requirement=requirement,
+        notes=_pin_notes(pins, found, satisfied),
         satisfied=satisfied,
         unsatisfied=unsolved[ExplanationStatusNotOk.UNSATISFIED],
         ambiguous=unsolved[ExplanationStatusNotOk.AMBIGUOUS],

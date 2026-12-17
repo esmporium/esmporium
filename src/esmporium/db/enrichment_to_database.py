@@ -43,7 +43,11 @@ from esmporium.datasets import (
     has_no_time_axis,
     widen_to_whole_steps,
 )
-from esmporium.db.database_catalogue import UnknownDatasetVersionError, find_datasets
+from esmporium.db.database_catalogue import (
+    UnknownDatasetVersionError,
+    find_datasets,
+    report_unsettled,
+)
 from esmporium.db.file_headers_to_database import (
     FileCandidate,
     FirstHeaderReads,
@@ -101,7 +105,7 @@ from esmporium.headers import (
     HEADER_READ_BUDGET,
     TIME_BOUNDS_READ_BUDGET,
 )
-from esmporium.requirements import EnrichmentInput, MissingTimeFact, VersionFilter
+from esmporium.requirements import EnrichmentInput, MissingTimeFact
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
@@ -597,7 +601,9 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
     session: Session,
     query: QueryProtocol,
     *,
-    versions: VersionFilter = VersionFilter.NOT_RETRACTED,
+    allow_retracted: bool = False,
+    version_pins: Mapping[int, str] | None = None,
+    one_version_only: bool = False,
     sources: Collection[InformationSource] | None = None,
     prefer_local: bool = True,
     client: httpx.Client | None = None,
@@ -619,6 +625,10 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
     [find_datasets][esmporium.db.find_datasets] chooses the versions, and
     [enrich_by_id][(m).enrich_by_id] enriches them.
 
+    Why there is no version argument for the search itself: see
+    [to_search_plan][esmporium.search.to_search_plan]. Every version is saved, and
+    [find_datasets][esmporium.db.find_datasets] chooses.
+
     Parameters
     ----------
     session
@@ -627,10 +637,19 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
     query
         Which datasets to enrich. The same query object a search takes.
 
-    versions
-        Which of a dataset's versions count. Passed to
+    allow_retracted
+        Whether retracted versions count. Passed to
         [find_datasets][esmporium.db.find_datasets], which chooses one version per
-        dataset, and that version is the one enriched.
+        dataset.
+
+    version_pins
+        Dataset ID -> the only version of it which counts. Passed to
+        [find_datasets][esmporium.db.find_datasets].
+
+    one_version_only
+        Whether a dataset with several versions left is skipped rather than taken at
+        its newest. Skipped datasets, and pins which could not be honoured, are
+        logged as warnings by [report_unsettled][esmporium.db.report_unsettled].
 
     sources
         See [enrich_by_id][(m).enrich_by_id].
@@ -673,7 +692,16 @@ def enrich_by_query(  # noqa: PLR0913 - one argument per injection seam
     :
         What was done, what could not be, and where the sources disagree
     """
-    entries = find_datasets(session, query, versions=versions)
+    entries = report_unsettled(
+        find_datasets(
+            session,
+            query,
+            allow_retracted=allow_retracted,
+            version_pins=version_pins,
+            one_version_only=one_version_only,
+        ),
+        logger,
+    )
 
     return enrich_by_id(
         session,
