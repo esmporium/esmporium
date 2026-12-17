@@ -15,7 +15,7 @@ See https://oprypin.github.io/mkdocs-literate-nav/
     - [Enrichment, part three: storing it, the enrich step, and the plan from here](further-background/enrichment-storage.md)
     - [Plan for steps 15b to 18](further-background/plan-15b-to-18/index.md)
         - [15b: Spans](further-background/plan-15b-to-18/15b-spans.md)
-        - [15c: SpansFromBranch](further-background/plan-15b-to-18/15c-spans-from-branch.md)
+        - [15c: SpansFromBranchPoint](further-background/plan-15b-to-18/15c-spans-from-branch-point.md)
         - [16: Version pinning](further-background/plan-15b-to-18/16-version-pinning.md)
         - [17: Rank](further-background/plan-15b-to-18/17-rank.md)
         - [18: Aux](further-background/plan-15b-to-18/18-aux.md)

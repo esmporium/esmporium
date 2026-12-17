@@ -12,7 +12,7 @@ before the work starts, so each PR can run straight through.
 | Doc | Step | One line |
 |---|---|---|
 | [15b-spans.md](15b-spans.md) | 15b | A check on **one** dataset's own length: "the control is at least 30 years long" |
-| [15c-spans-from-branch.md](15c-spans-from-branch.md) | 15c | "At least 150 years **from where the run branched**" |
+| [15c-spans-from-branch-point.md](15c-spans-from-branch-point.md) | 15c | "At least 150 years **from where the run branched**" |
 | [16-version-pinning.md](16-version-pinning.md) | 16 | "Use **this** version of this dataset", as a filter |
 | [17-rank.md](17-rank.md) | 17 | `prefer` becomes `rank`: ordered, pluggable, and able to rank versions |
 | [18-aux.md](18-aux.md) | 18 | Cell areas and land/sea fractions, linked by an injectable linker and recorded as links |
@@ -69,7 +69,7 @@ four separate PRs.
        │          │
        │          ▼
        │     constraints: Covers, SameTimeRange, Spans,       ◄── 15b
-       │                  SpansFromBranch                     ◄── 15c
+       │                  SpansFromBranchPoint                     ◄── 15c
        │          │
        ▼          ▼
    SolveResult: satisfied / unsatisfied / ambiguous / couldnt_answer
@@ -93,10 +93,10 @@ Read top to bottom, a dataset's journey is:
 | PR | Step | What it does | Size |
 |---|---|---|---|
 | 15b | 15b | `Spans` constraint; use cases 09, ECS and TCR gain it | small |
-| 15c | 15c | `SpansFromBranch`; ECS and TCR move to it | small |
+| 15c | 15c | `SpansFromBranchPoint`; ECS and TCR move to it | small |
 | (small) | | sticky retraction in ingestion (timing free) | small |
 | 16 | 16 | `DatasetRef`, version pins (filter), `allow_retracted` replaces `VersionFilter`, `one_version_only`, version ordering fixed | medium |
-| (small) | | `ParentVersionFix`, if wanted (V13) | small |
+| 16b | 16 | `ParentVersionFix`: the only way to change a parent's version (V13) | small |
 | 17 | 17 | `prefer` → `rank`: an ordered tuple of rankers, pluggable, version ranking in `find`; ties reported, never broken silently | medium |
 | 18a | 18 | aux links in the database: table, `SameRun` / `SameModelGrid` linkers, `find_aux_by_id` | large |
 | 18b | 18 | `Aux` in requirements: roles, required/optional, lineage, `NEEDS_FIND_AUX`, `missing_aux` | medium |
@@ -185,8 +185,8 @@ moves with them.
 
 ## Order of the steps
 
-The order is 15b → 15c → 16 → 17 → 18a → 18b → 18c, with the two small PRs
-(sticky retraction, `ParentVersionFix`) wherever they fit. The PLAN's own order was
+The order is 15b → 15c → 16 → 16b → 17 → 18a → 18b → 18c, with the small sticky-retraction
+PR wherever it fits. The PLAN's own order was
 15b → 16 → 17 → 18. Nothing forces 18 to wait for 16 and
 17: aux candidates come from `find` like everything else, and only *pinning* an aux
 dataset's version needs 16. But step 19 (monthly downloads at scale) waits for 18,
@@ -206,10 +206,4 @@ Answered on the `-zn` branch, 2026-12-17.
 
 ## Questions still open, across all docs
 
-| | Doc | One line |
-|---|---|---|
-| S10 | [15b](15b-spans.md#questions) | `within` as `datetime.date`, half-open, first of a month |
-| C1-C3 | [15c](15c-spans-from-branch.md#questions) | name; how exact "starts at the branch" is; order |
-| V12 | [16](16-version-pinning.md#questions) | `one_version_only`: `ambiguous` in a solve, an exception only from `find_datasets` |
-| V13 | [16](16-version-pinning.md#questions) | `ParentVersionFix`: own small PR after 16, or in 16 |
-| A17-A20 | [18](18-aux.md#questions) | ties; fixed vs monthly aux; `cell_measures` note; one linking policy per database |
+None. Every question in this plan has been answered.

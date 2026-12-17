@@ -129,8 +129,8 @@ candidate each dataset has:
 model alone and is **not usable**: it is regridded ocean data with aux only on the
 native grid. So for ocean data the real "none" is the last two columns together.)
 
-In the new design the first column is what `SameRun()` links; the first five columns
-are what `SameModelGrid()` links, closest first.
+In the new design the first column is what `SameRun()` accepts; the first five
+columns are what `SameModelGrid()` accepts.
 
 **3. `sftof` is much rarer than `areacello`**: 48 models publish it, against 78 for
 `areacello`. Counting "other grid only" as none, requiring `sftof` leaves 31% of
@@ -227,52 +227,57 @@ Stored and passed exactly like step 17's rankers: a pydantic model, by import pa
 so a user's own linker is a class in their own package. ("Code changed, hash did not"
 applies, as for rankers.)
 
-Two are built in. Each **accepts** some candidates and then **ranks** what it accepted,
-with step 17's `Ranker` protocol, so ties are settled the same way everywhere:
+Two are built in. Each **accepts** some candidates, and **by default chooses nothing
+itself**: one accepted candidate is linked; two or more are recorded as `AMBIGUOUS`,
+naming them ([A17, A18](#decisions)). The user decides how ties are broken, by handing
+the linker a ranking (step 17's `Ranker` protocol):
 
 ```text
   SameRun()
     accepts:  same model, grid, experiment, variant
               (CMIP5: same model, experiment, physics index; fx is r0i0pN)
-    ranks:    newest version
 
-  SameModelGrid()                                          ← the default
+  SameModelGrid()                                          ← the default linker
     accepts:  same model and grid label; anything else may differ
               (variant, physics, institution, experiment, frequency)
               (CMIP5 has no grid label: same model)
-    ranks, by default, closest first:
-              1. same experiment and variant
-              2. same experiment
-              3. same variant
-              4. same physics index
-              5. fixed field before time-varying (A18)
-              6. lowest realisation, initialisation, forcing numbers
-              7. experiment name, then newest version     (a total order: never ties)
+
+  both:  rank=()  by default  → 1 accepted: linked   2+ accepted: AMBIGUOUS
+         rank=(...)           → ranked, linked if one is best, AMBIGUOUS if still tied
+```
+
+Ready-made rankings are offered, never applied unless passed:
+
+```text
+  CLOSEST_FIRST     same experiment and variant, then same experiment, then same
+                    variant, then same physics index (the old ladder, as a ranking)
+  NEWEST_VERSION    newest of one aux dataset's versions
+  FIXED_FIRST       fx before time-varying (when a run publishes both)
 ```
 
 ```python
-find_aux_by_id(engine, inputs)                                   # SameModelGrid()
-find_aux_by_id(engine, inputs, linker=SameRun())
-find_aux_by_id(engine, inputs, linker=SameModelGrid(rank=(       # own tie-breaking
+find_aux_by_id(engine, inputs)                                   # SameModelGrid(), no ranking
+find_aux_by_id(engine, inputs, linker=SameRun(rank=NEWEST_VERSION))
+find_aux_by_id(engine, inputs, linker=SameModelGrid(rank=(
     NotPaleo(),                                                  # a user's Ranker
-    *SameModelGrid.DEFAULT_RANK,
+    *CLOSEST_FIRST, *NEWEST_VERSION,
 )))
 find_aux_by_id(engine, inputs, linker=MyLinker(...))             # fully your own
 ```
 
-The old ladder's levels survive only as the default ranking, which is where the
-measurements say they matter (prefer the run's own aux when there is one). They are
-not settings anybody has to choose between.
-
-**Ties.** Built-in default rankings end in a total order, so they never tie. A user's
-ranking that leaves two candidates tied records the link as `AMBIGUOUS`, naming them,
-and the solve reports `ambiguous` for that data version: never a quiet pick, as in
-step 17 ([A17](#questions)).
+**What "the linker doesn't choose" costs, measured** (finding 5): with no ranking,
+every data version whose accepted candidates are copies is `AMBIGUOUS`. For `tas` →
+`areacella` under `SameModelGrid()` that is roughly a quarter of datasets, and under
+`SameRun()` every aux dataset with two non-retracted versions (e.g. NorCPM1's two
+`latest` versions). That is the intended outcome: the solve reports them as
+`ambiguous`, listed, and the user re-links with the ranking they want. The demo
+script and the use cases pass `CLOSEST_FIRST` and `NEWEST_VERSION` explicitly.
 
 **One link per data version and aux variable** (unique in the table). A database
-holds one linking policy at a time: re-running `find_aux_by_id` with another linker
-skips versions already linked, unless `relink=True`, which replaces them
-([A20](#questions)).
+holds one linking policy at a time ([A20](#decisions)): re-running `find_aux_by_id`
+with another linker skips versions already linked, unless `relink=True`, which
+replaces them. `AMBIGUOUS` and `NONE_FOUND` links are replaced by any later run, since
+they are what a user re-links to fix.
 
 ## In a requirement
 
@@ -303,7 +308,7 @@ requirement(
 | `for_lineage` | whether each lineage member needs its own | `True` |
 
 Nothing on `Aux` says where the aux may come from: that is the linker's job, at link
-time ([A16](#decisions)).
+time.
 
 ### Roles
 
@@ -329,7 +334,7 @@ by version.
 | `FOUND` | role filled; explanation names where it came from when not the same run ("from piControl r1i1p1f1") | the same |
 | `FOUND`, but that aux version is retracted (`allow_retracted=False`) | unsatisfied, naming the version and saying to re-link | satisfied, in `missing_aux` |
 | `NONE_FOUND` | unsatisfied: "no sftlf linked for UKESM1-0-LL 1pctCO2 r1i1p1f1 gn", naming the linker that looked | satisfied, in `missing_aux`: the mode-3 case |
-| `AMBIGUOUS` | `ambiguous`, naming the tied candidates | the same |
+| `AMBIGUOUS` | `ambiguous`, naming the tied candidates and suggesting a ranking to re-link with | the same |
 
 Step 16's version pins and step 17's `version_rank` do **not** apply to aux: the link
 names the version ([A8](#decisions)). `allow_retracted` is applied as a check on the
@@ -355,7 +360,8 @@ The data half, with no requirement change, as step 10 was for ancestry.
 - `NONE_FOUND` is recorded too, so "looked, nothing" is not confused with "never
   looked", as `ParentStatus` does for parents.
 - `requirements/aux_linking.py` (new, beside `sibling_matching.py`): `AuxLinker`
-  protocol, `AuxLinkDecision`, `SameRun`, `SameModelGrid` and its `DEFAULT_RANK`,
+  protocol, `AuxLinkDecision`, `SameRun`, `SameModelGrid`, and the rankings
+  `CLOSEST_FIRST`, `NEWEST_VERSION`, `FIXED_FIRST`,
   reusing the physics-index readers from `sibling_matching.py` and step 17's
   `Ranker`.
 - `db/aux_to_database.py` (new): `find_aux_by_id(engine, inputs, *, selector,
@@ -388,10 +394,9 @@ The data half, with no requirement change, as step 10 was for ancestry.
   not matter for the demos ([A12](#decisions)); it stays `required=False` until the
   OMIP papers are checked.
 
-### 18c: fixes and the `cell_measures` check
+### 18c: aux fixes
 
-**Aux fixes.** As for parents, a correction lives in the database's path, not in a
-requirement:
+As for parents, a correction lives in the database's path, not in a requirement:
 
 ```python
 AuxFix(
@@ -408,22 +413,6 @@ AuxFix(
 `AuxFix`'s `data` may match many datasets (a whole model), since fixes are usually
 "every run of this model". Its `aux` must match exactly one.
 
-**The `cell_measures` check.** An `Aux` names an area variable; the data's own files
-say which one they use, for files whose headers have been read
-(`FileMetadataDoc.variable_attributes`, `"cell_measures": "area: areacella"`).
-
-```text
-  Aux("areacella") on fgco2, fgco2's header says "area: areacello"
-     → a note: "fgco2's files name areacello as their cell area, but the requirement
-       links areacella"
-```
-
-It only reads headers already read: it never asks for enrichment, so a requirement is
-never held up by it. A mismatch is a note, not a failure, because some analyses
-deliberately use another measure (an ocean variable regridded to the atmosphere grid).
-Fractions (`sftlf`, `sftof`) are not checked: `cell_methods` says "where land" without
-naming a variable. See [A19](#questions).
-
 ## What changes where
 
 | File | 18a | 18b | 18c |
@@ -435,19 +424,20 @@ naming a variable. See [A19](#questions).
 | `requirements/relations.py` | | `Aux` | |
 | `requirements/tree.py` | | `Leaf.aux`, `with_aux`, roles | |
 | `requirements/catalogue.py` | | `aux_of`, `AuxLookup` | |
-| `db/database_catalogue.py` | | `aux_of` | header read for `cell_measures` |
-| `requirements/solve.py` | | `_eval_aux`, `NEEDS_FIND_AUX`, inputs, `missing_aux` | the note |
+| `db/database_catalogue.py` | | `aux_of` | |
+| `requirements/solve.py` | | `_eval_aux`, `NEEDS_FIND_AUX`, inputs, `missing_aux` | |
 | `tests/unit/requirements/use_cases.py` | | helpers, 04 06 07 08 13 16 19 | |
 | `scripts/` | `find_aux_demo.py` | a use-case demo end to end | |
 
 ## Tests
 
 18a: `test_same_run_links_its_own_run`, `test_same_run_none_found_for_another_run`,
-`test_same_model_grid_prefers_its_own_run`, `test_same_model_grid_falls_back_to_another_experiment`,
+`test_same_model_grid_falls_back_to_another_experiment`,
 `test_same_model_grid_never_crosses_grid`, `test_same_model_grid_crosses_physics_when_it_must`,
 `test_linkers_ignore_institution`, `test_cmip5_fx_r0i0p_links`,
-`test_default_rank_never_ties`, `test_user_rank_tie_recorded_ambiguous`,
-`test_injected_linker_round_trips`, `test_fixed_field_preferred_to_monthly`,
+`test_no_rank_two_candidates_recorded_ambiguous`, `test_rank_tie_recorded_ambiguous`,
+`test_closest_first_prefers_its_own_run`, `test_relink_replaces_ambiguous`,
+`test_injected_linker_round_trips`, `test_fixed_first_prefers_fx`,
 `test_none_found_is_recorded`, `test_already_linked_inputs_are_skipped`,
 `test_relink_replaces`, `test_one_link_per_version_and_variable`,
 `test_one_search_per_model_grid_variable`, `test_search_sends_no_frequency`, and a
@@ -465,8 +455,7 @@ live test (`SearchESGF` mark) for UKESM1-0-LL.
 `test_aux_in_download_inputs_not_enrich_inputs`.
 
 18c: `test_aux_fix_applied_before_linker`, `test_aux_fix_recorded_with_why`,
-`test_aux_fix_aux_ref_must_match_one`, `test_cell_measures_mismatch_is_a_note`,
-`test_cell_measures_unread_header_says_nothing`.
+`test_aux_fix_aux_ref_must_match_one`.
 
 The PLAN's `test_fx_not_matched_by_default`, `test_fx_matched_with_opt_in_fallback`
 and `test_aux_needs_at_least_one_match_level` go, with `via="match"` and
@@ -480,6 +469,9 @@ and `test_aux_needs_at_least_one_match_level` go, with `via="match"` and
 - Inferring which aux a variable needs (from `cell_measures`, or CMIP7's `area_label`).
   The user names it; helpers can come later.
 - Version pins and `version_rank` on aux.
+- Checking the named aux against the data's `cell_measures` attribute: dropped
+  ([A19](#decisions)). It assumes more about what files publish than we can
+  guarantee.
 
 ## Decisions
 
@@ -492,7 +484,7 @@ Answered on the `-zn` branch, 2026-12-17.
 | A3 | `required` has no default | Yes |
 | A4 | Aux not in the requirement's search | Yes, for now |
 | A5 | Default `widest` | Gone: no `widest`. Linking is decided by an injectable linker in `find_aux_by_id`; built-ins `SameRun` and `SameModelGrid` |
-| A6 | Ties | Settled by rankers inside the linker; built-in defaults never tie, a user's ranking that ties is recorded `AMBIGUOUS` |
+| A6 | Ties | Settled only by a ranking the user hands the linker; otherwise recorded `AMBIGUOUS` (A17) |
 | A7 | Paleo geography | Nothing special; a user's linker or ranker decides |
 | A8 | Link to the dataset or its version? | The **version**, as for parents; pins and `version_rank` do not apply to aux |
 | A9 | Structured list of what lacks aux | Yes, `SolveResult.missing_aux` |
@@ -502,30 +494,11 @@ Answered on the `-zn` branch, 2026-12-17.
 | A13 | Physics index required? | Not by `SameModelGrid` (preferred by its ranking); injectable |
 | A14 | CMIP5 ladder | Covered by the two built-in linkers |
 | A15 | Retire `via`, `match`, `MatchLevels` | Yes |
-| A16 | Can a requirement insist on same-run aux? | No. Where an aux may come from is decided only at link time, by the linker injected into `find_aux_by_id` (`SameRun()` for mode 1). `Aux` has no such field |
+| A17 | A tie left after ranking | `AMBIGUOUS`: the linker doesn't choose, the user does |
+| A18 | Fixed field or time-varying, and ties in general | Built-in linkers choose nothing by default (`rank=()`): any tie is `AMBIGUOUS`. `FIXED_FIRST`, `CLOSEST_FIRST` and `NEWEST_VERSION` are offered, never applied unless passed |
+| A19 | The `cell_measures` check | Dropped: too many assumptions about the data |
+| A20 | One linking policy per database | Yes |
 
 ## Questions
 
-**A17. A tie left by a user's ranking.** Recorded as `AMBIGUOUS` at link time and
-reported `ambiguous` at solve time, naming the candidates, rather than the linker
-quietly choosing. That is the same rule as step 17. Agreed?
-
-**A18. Fixed field or time-varying, when a run has both.** If a run publishes both an
-`fx` and a monthly `areacello`, `SameModelGrid`'s default ranking prefers the fixed
-field (smaller, and what every other model's data is used with). Not measured:
-whether the 23 CMIP7 models with monthly `areacello` also publish an `fx` one. If they
-do not, there is no choice to make; 18a measures it first. Prefer fixed, or prefer the
-one matching the data's frequency?
-
-**A19. The `cell_measures` check.** A note only, only from headers already read, never
-asking for enrichment, only for area variables. Agreed, or should a mismatch fail a
-`required` aux?
-
-**A20. One linking policy per database.** A data version has one link per aux
-variable, so the database holds one answer to "per run or per model?" at a time, and
-every requirement solved against it gets that answer. Switching is
-`find_aux_by_id(..., linker=SameRun(), relink=True)`, which replaces the links. I'd
-accept this: it is the same as parents (one parent link per version, changed by a
-fix), and it keeps "where aux comes from" in one place. The alternative, links
-recorded per linker with the requirement naming which linker's links to read, puts
-the choice back into the requirement. Agreed?
+None open for step 18.

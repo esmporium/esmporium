@@ -205,3 +205,32 @@ where the variable is a mean over land or sea.
 
 The variable is named; the dataset never is. Read from local copies with
 `ncdump -h`.
+
+## Branch point vs first time bound
+
+For [C2](15c-spans-from-branch-point.md#decisions). Measured 2026-12-17.
+
+**Method.** ESGF Solr (`esg-dn1.nsc.liu.se`, distributed), `type=File`, CMIP6, Amon
+`tas`, `experiment_id` abrupt-4xCO2 and 1pctCO2, `latest=true`, `retracted=false`.
+Per model and experiment: the lowest member (r1i1p1f1 where published), its earliest
+file by name, every replica tried over HTTPS. Read with
+`esmporium.headers.read_file_header(..., time_bounds=True)` through `RangeSource`:
+global `branch_time_in_child`, `branch_time_in_parent`, `parent_time_units`, the time
+variable's `units` and `calendar`, and the first time bound. Compared
+`first_bound - branch_time_in_child` in days (all 122 files were `days since ...`).
+
+**Result.** 135 model/experiment pairs; 122 read; 13 failed on data nodes (LLNL
+timing out, DIAS 404s, `esg.lasg.ac.cn` not resolving).
+
+| Difference (first bound - `branch_time_in_child`) | Runs | Models |
+|---|---|---|
+| 0, exactly | 111 | |
+| +1 day | 2 | KIOST-ESM (bounds `[1, 32]` days since 1850-01-01) |
+| +182,500 days | 1 | CESM2 abrupt-4xCO2 (`btic` = -182500; CESM2 1pctCO2 is exact) |
+| +22,995 days | 2 | CMCC-CM2-HR4 (`btic` = 0 and `btip` = 0; files 191301-206312) |
+| +672,580.5 days | 2 | FGOALS-f3-L (`btic` = 2310; files from 185001) |
+| -1,532,999.5 days | 2 | MCM-UA-1-0 (`btic` = 1533000, `btip` = 0) |
+| -91,251 days | 2 | NorCPM1 (`btic` = 91251, `btip` = 0) |
+
+No run had data genuinely starting after its branch: every large difference is a run
+whose files cover its full standard length from the first file.

@@ -46,8 +46,11 @@ chose, so if `find` chooses v20191112, enrich and download follow with nothing n
 decide for them: after retracted versions are dropped and pins applied, a dataset
 with more than one version left is reported rather than settled. In a solve that is
 the role's `ambiguous` status, naming the versions, so one solve over 40 models lists
-every such dataset at once; `find_datasets` called directly raises
-`SeveralVersionsError`, naming them. See [V12](#questions). In step 17 this flag
+every such dataset at once and carries on with the rest. Nothing stops the process
+([V12](#decisions)): `find_datasets` called directly does the same, returning the
+datasets it could settle and, beside them, the list of those it could not
+(`FoundDatasets(entries, ambiguous)`), and the by-query helpers skip and report the
+ambiguous ones. In step 17 this flag
 becomes `version_rank=()` (no ranking, so nothing breaks a tie).
 
 **Requirement only, or a raw query too?** Both, because the pin is a parameter of
@@ -223,7 +226,7 @@ pin would pretend to work for CMIP5 when it cannot.
 | pinned version retracted, `allow_retracted=True` | the entry is the pinned version |
 | a `DatasetRef` matching 0 or several datasets, or an ID failing its filters | error when the solve resolves the pins, naming what matched |
 | two pins for one dataset | error when resolved |
-| more than one version left, no pin, `one_version_only=True` | `ambiguous` in a solve, `SeveralVersionsError` from `find_datasets` |
+| more than one version left, no pin, `one_version_only=True` | listed as ambiguous (in the solve result, or in `find_datasets`' `ambiguous`), never an error |
 | a parent (through `Ancestors`) | the version its link records, whatever is pinned; see *Pins and parents* |
 | pin given in the requirement whose dataset no `find` returned | a note on the result, listing unused pins (V4) |
 | pinned dataset found, but its pinned version unusable, another dataset fills the role | satisfied with the other, a note naming the unhonoured pin (V5) |
@@ -275,7 +278,7 @@ parent information takes:
 
   database:  DatasetParentLink.parent_dataset_version_id
                chosen by choose_parent_version  ◄── a parent-version fix,
-                                                    if one applies (V13)
+                                                    if one applies (16b)
   solve:     parent_of reads the link's version, as since R3
 ```
 
@@ -348,7 +351,7 @@ ordering strings can do; step 17's `version_rank` lets a user order otherwise.
 | `requirements/tree.py` | `Requirement.versions` → `allow_retracted: bool`; new `version_pins: tuple[VersionPin, ...]`, versions normalised (no `v`); `one_version_only: bool`; `requirement()` gains all three; `Requirement.with_version_pins` |
 | `requirements/solve.py` | resolves pins first (errors before any find); lookup keys carry `allow_retracted`; explanation for a pinned dataset not found; unused-pins note; pinned-leaf-also-a-parent note; `ambiguous` for several versions under `one_version_only`; `SolveResult.version_pins()` |
 | `db/database_catalogue.py` | `version_clause` → a retracted clause; pins applied in `_newest_per_dataset` (rename: `_version_per_dataset`); version ordering fixed; `resolve` as a query on `Dataset` |
-| `db/*` by-query helpers | `versions=` → `allow_retracted=`, plus `version_pins=` and `one_version_only=` |
+| `db/*` by-query helpers | `versions=` → `allow_retracted=`, plus `version_pins=` and `one_version_only=`; `find_datasets` returns `FoundDatasets(entries, ambiguous)`; the helpers skip and report the ambiguous |
 | `search/search/planning.py` and the by-query helpers | docstrings: "why there is no version argument" (V3) |
 | tests | every `versions=` use (56 across `src`, `tests` and `scripts`), renamed; `test_search_to_solve_recorded.py`'s two retraction tests re-read, as `catalogue.py` asks |
 
@@ -368,7 +371,8 @@ one.
 `test_dataset_ref_id_failing_its_filters_raises`,
 `test_two_pins_for_one_dataset_raise`,
 `test_one_version_only_reports_ambiguous`,
-`test_one_version_only_raises_from_find_datasets`,
+`test_one_version_only_lists_ambiguous_from_find_datasets`,
+`test_by_query_helpers_skip_and_report_ambiguous`,
 `test_pin_accepts_leading_v`, `test_unused_pin_is_noted`,
 `test_version_pins_round_trip_from_a_solve`,
 `test_cmip5_date_version_beats_short_version`,
@@ -379,7 +383,7 @@ and the requirement hash test showing pins are part of identity.
 - Ranking versions, and "prefer the latest" as a ranking: step 17.
 - Sending pins to a search: never (V3).
 - A cut-off date: never (V8).
-- Pinning a parent: never in a requirement; a parent-version fix instead (V11, V13).
+- Pinning a parent: never in a requirement; `ParentVersionFix` instead, in 16b (V11, V13).
 - Pinning by a facet pattern ("every ACCESS model at v2019*").
 
 ## Decisions
@@ -399,19 +403,9 @@ Answered on the `-zn` branch, 2026-12-17.
 | V9 | Fix version ordering here | Yes |
 | V10 | CMIP5 key | Gone: datasets are named by `DatasetRef` ([X1](index.md#decisions)) |
 | V11 | Pins and parents | Pins never reach parents; a parent's version changes only through a fix in the database |
+| V12 | `one_version_only` | Compile a list of ambiguous datasets, never an error that stops the process (in a solve and from `find_datasets`) |
+| V13 | When the parent-version fix is built | 16b, a small PR straight after 16: `ParentVersionFix` (child version, parent version, why), consulted by `choose_parent_version` when `find_parents_by_id` records a link. Kept out of 16 so 16 stays about pins |
 
 ## Questions
 
-**V12. `one_version_only`: ambiguous, or an error, inside a solve?** You asked for "an
-error if there is more than one entry". I'd make it `ambiguous` in a solve (each
-dataset concerned named, the rest of the solve still answered) and an exception only
-from `find_datasets`, which has no result to report into. An exception inside a solve
-would stop at the first dataset, so fixing a 40-model requirement would take 40
-runs. Agreed?
-
-**V13. When does the parent-version fix get built?** Today's `ParentFix`
-(`fixes/parents.py`) corrects *which run* the parent is (`ParentInfo`); nothing can
-yet say "use this version of the parent". I'd add a `ParentVersionFix` (child version,
-parent version, and why, as `ParentFix` insists) that `choose_parent_version` consults
-when `find_parents_by_id` records a link, as **its own small PR after 16**, since no
-use case needs it yet. Or in 16, since 16 removes the requirement-side way to do it?
+None open for step 16.
