@@ -44,7 +44,7 @@ class TestTheShippedFixes:
 
     def test_each_fix_corrects_the_thing_its_reason_names(self):
         """
-        All three are the same shape: a parent variant the header does not give
+        Every fix restates the parent, whatever it corrects
         """
         for fix in PARENT_FIXES.values():
             assert fix.info.parent_variant_label is not None
@@ -77,3 +77,19 @@ class TestLookingOneUp:
 
     def test_correcting_nothing_is_a_valid_choice(self):
         assert no_parent_fixes(INMCM4) is None
+
+
+def test_branch_time_in_child_fixes_name_their_parent():
+    # A fix stating only a branch time would read as "no parent"; these restate it.
+    cmcc = ParentSimulation(
+        project="CMIP6",
+        model="CMCC-CM2-HR4",
+        experiment="abrupt-4xCO2",
+        variant_label="r1i1p1f1",
+    )
+
+    fix = PARENT_FIXES[cmcc]
+
+    assert fix.info.declares_a_parent
+    assert fix.info.branch_time_in_child == 22995.0
+    assert fix.info.branch_time_in_parent is None

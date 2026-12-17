@@ -14,6 +14,7 @@ from .catalogues import (
     branched_at,
     catalogue_with_time_info,
     recorded_range,
+    starts_at_its_branch,
 )
 
 
@@ -203,6 +204,11 @@ def satisfying_catalogue(make_entry):
                 child: branched_at(1200)
                 for child, parent in parents.items()
                 if parent is not None
+            },
+            own_branches={
+                entry.id: starts_at_its_branch()
+                for entry in entries.values()
+                if parents.get(entry.id, 0) is not None
             },
         )
 

@@ -252,7 +252,7 @@ class Spans(BaseModel):
             raise SpansLengthError(msg)
 
         if self.ideal_at_least is not None:
-            _check_ideal(self.at_least, self.ideal_at_least)
+            check_ideal(self.at_least, self.ideal_at_least)
 
         if self.within is not None:
             start, end = self.within
@@ -636,7 +636,7 @@ def refuse_unknown_member(
         raise SpansNotInLineageError(check, role, name)
 
 
-def _check_ideal(at_least: TimeDelta, ideal_at_least: TimeDelta) -> None:
+def check_ideal(at_least: TimeDelta, ideal_at_least: TimeDelta) -> None:
     """
     Refuse an ideal shorter than what is required
 

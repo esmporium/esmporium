@@ -13,7 +13,12 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Protocol
 
-from esmporium.datasets import DATASET_FACET_COLUMNS, BranchPoint, TimeRangeRecord
+from esmporium.datasets import (
+    DATASET_FACET_COLUMNS,
+    BranchPoint,
+    TimeAxis,
+    TimeRangeRecord,
+)
 from esmporium.query import (
     CANONICAL_FACETS,
     ClashingFacetsError,
@@ -211,6 +216,63 @@ class UnknownReferenceError(ValueError):
         )
 
 
+class ParentDeclaration(str, Enum):
+    """
+    What a version's own metadata says about having a parent
+    """
+
+    NOT_READ = "not_read"
+    """Nothing which says has been recorded: its header has not been read"""
+
+    NO_PARENT = "no_parent"
+    """It says it has no parent, so it did not branch from anything"""
+
+    PARENT = "parent"
+    """It names a parent, whether or not that parent has been found"""
+
+
+@dataclass(frozen=True)
+class OwnBranch:
+    """
+    Where a version says it branched, on its own axis, from its own metadata alone
+
+    What [SpansFromBranchPoint][esmporium.requirements.SpansFromBranchPoint] reads.
+    Nothing here needs the parent found or its data read: `branch_time_in_child` is
+    published by the child, on the child's own time axis. Where the two runs' branch
+    point is wanted on both runs' axes, see
+    [Lineage.branch_points][esmporium.requirements.Lineage].
+    """
+
+    declaration: ParentDeclaration
+    """Whether it says it has a parent"""
+
+    header_read: bool = False
+    """
+    Whether its global attributes (or a fix) have been recorded
+
+    Tells "not published" from "not read yet" when `branch_time_in_child` is `None`.
+    """
+
+    branch_time_in_child: float | None = None
+    """
+    Where it branched, as published on its own time axis, or set by a fix
+
+    `None` where nothing says, which is every CMIP5 file.
+    """
+
+    axis: TimeAxis | None = None
+    """
+    Its own time axis, as its time variable's `units` and `calendar` say
+
+    What `branch_time_in_child` is a number on. `None` until its variable attributes
+    are read.
+    """
+
+
+NOT_READ = OwnBranch(ParentDeclaration.NOT_READ)
+"""What is known about a version's branch before anything is read"""
+
+
 @dataclass(frozen=True)
 class CatalogueEntry:
     """
@@ -373,6 +435,15 @@ class CatalogueEntry:
     than reading as "nothing recorded". An empty tuple is "nothing recorded".
     """
 
+    own_branch: OwnBranch | None = None
+    """
+    What this version says about where it branched, from its own metadata
+
+    `None` means this was not loaded, as for [time_ranges][(c).time_ranges], with which
+    it is loaded; read it through
+    [recorded_own_branch][(c).recorded_own_branch].
+    """
+
     def recorded_time_ranges(self) -> tuple[TimeRangeRecord, ...]:
         """
         Get everything recorded about what this version's data spans
@@ -391,6 +462,25 @@ class CatalogueEntry:
             raise UnloadedTimeInfoError(self.id)
 
         return self.time_ranges
+
+    def recorded_own_branch(self) -> OwnBranch:
+        """
+        Get what this version says about where it branched
+
+        Returns
+        -------
+        :
+            What is recorded, which is [NOT_READ][(m).NOT_READ] where nothing is
+
+        Raises
+        ------
+        UnloadedTimeInfoError
+            This entry was built without reading it
+        """
+        if self.own_branch is None:
+            raise UnloadedTimeInfoError(self.id)
+
+        return self.own_branch
 
     def _check_facet_was_loaded(self, name: str) -> None:
         """
@@ -1328,6 +1418,13 @@ class InMemoryCatalogue:
     Absent, or empty, when nothing has recorded it.
     """
 
+    own_branches: Mapping[int, OwnBranch] = field(default_factory=dict)
+    """
+    Entry ID -> what it says about where it branched, from its own metadata
+
+    Absent is [NOT_READ][esmporium.requirements.catalogue.NOT_READ]: nothing read.
+    """
+
     def __post_init__(self) -> None:
         """
         Check that no two entries share an ID and that every relation resolves
@@ -1362,7 +1459,7 @@ class InMemoryCatalogue:
         if unknown:
             raise UnknownReferenceError("parents", unknown)
 
-        for field_name in ("time_ranges", "branch_points"):
+        for field_name in ("time_ranges", "branch_points", "own_branches"):
             unknown = set(getattr(self, field_name)) - known
             if unknown:
                 raise UnknownReferenceError(field_name, unknown)
@@ -1379,9 +1476,14 @@ class InMemoryCatalogue:
         Returns
         -------
         :
-            A copy carrying what [time_ranges][(c).time_ranges] records for it
+            A copy carrying what [time_ranges][(c).time_ranges] and
+            [own_branches][(c).own_branches] record for it
         """
-        return replace(entry, time_ranges=tuple(self.time_ranges.get(entry.id, ())))
+        return replace(
+            entry,
+            time_ranges=tuple(self.time_ranges.get(entry.id, ())),
+            own_branch=self.own_branches.get(entry.id, NOT_READ),
+        )
 
     def find(
         self,

@@ -364,13 +364,15 @@ CATALOGUE_ENTRY_EXCEPTIONS = {"id": (int, int | None)}
 # `time_ranges` opens a third kind: facts recorded about the version the entry is, by
 # enriching it. It is every `DatasetVersionTimeRange` row of that version, which hangs
 # off the version rather than being one of its columns, so it has no column to mirror
-# either. Where a version branched is not here at all: it belongs to the link between
-# two versions, and travels on `ParentLookup` and `Lineage`.
+# either. `own_branch` is the same kind: what the version's own header says about where
+# it branched, on its own axis. Where it branched on *both* runs' axes belongs to the
+# link between two versions, and travels on `ParentLookup` and `Lineage`.
 CATALOGUE_ENTRY_ONLY_FIELDS = {
     "project_facets",
     "other_terms",
     "facets_loaded",
     "time_ranges",
+    "own_branch",
 }
 
 # The columns an entry leaves out, and why. `DatasetVersion.dataset_id` because nothing
