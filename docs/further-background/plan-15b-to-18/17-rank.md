@@ -140,7 +140,7 @@ never tie. Instead, as you suggested, a tie left after every ranker is reported:
 So both stages end the same way: anything still tied is `ambiguous`, never a quiet
 pick. `version_rank=()` is exactly step 16's `one_version_only=True`, so that flag is
 deleted here and `version_rank=()` replaces it. (`find_datasets` called directly
-raises `SeveralVersionsError`, as in 16.)
+lists them in `ambiguous`, as in 16.)
 
 ### Writing your own
 

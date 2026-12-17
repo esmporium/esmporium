@@ -50,7 +50,7 @@ reduces to containment.
 (d) is different in kind: where an experiment "starts" is the branch point, which
 only a lineage has. It is closer to `Covers` than to this. **Decided: (d) is wanted,
 as its own constraint, in its own PR straight after this one**:
-[15c-spans-from-branch.md](15c-spans-from-branch.md). Keeping it separate keeps 15b
+[15c-spans-from-branch-point.md](15c-spans-from-branch-point.md). Keeping it separate keeps 15b
 free of branch points, so 15b needs no parents found and no headers read.
 
 ## The shape
@@ -60,7 +60,7 @@ Spans(
     role="self",                              # or "control", "end", "chain.0"
     at_least=TimeDelta(30, TimeStep.YEARS),   # required
     ideal_at_least=None,                      # optional: shorter than this → Degraded
-    within=None,                              # optional: (date(1995, 1, 1), date(2015, 1, 1))
+    within=None,                              # optional: (TimePoint, TimePoint)
 )
 ```
 
@@ -74,19 +74,26 @@ Spans(
 - **`ideal_at_least`**: shorter than this but at least `at_least` → `Degraded`, the
   same pairing `Covers` has with `ideal_pad` and `ideal_min_overlap`. Must be at least
   `at_least`.
-- **`within`**: a window as two `datetime.date`s, start and end, **half-open** (the
-  end is the first day *not* wanted), the same convention as every `TimeRange` in the
-  package. When given, only the part of the range inside the window counts. In this
-  PR both dates must be the first of a month, which is the finest a natural (monthly
-  or yearly) axis can place, and is refused otherwise when the check is built. Why
-  dates and not strings or `cftime`: see [S10](#questions).
+- **`within`**: a window as two `TimePoint`s, start and end, **half-open** (the end
+  is the first point *not* wanted), the same convention as every `TimeRange` in the
+  package. When given, only the part of the range inside the window counts. A
+  `TimePoint` carries its own `TimeAxis`, so the window says how precise it is: on a
+  yearly or monthly natural axis it is whole years or months, and on a dated axis
+  (`days since ...`, with a calendar) it can be as fine as the data. Nothing here
+  assumes a precision, which is why `TimePoint` was chosen over `datetime`
+  ([S10](#decisions)). Both points must be on the same axis, start before end, checked
+  when the check is built.
 
   ```text
-  within=(date(1995, 1, 1), date(2015, 1, 1))
+  MONTHS = TimeAxis(TimeUnits(TimeStep.MONTHS))
+  within=(
+      TimePoint.from_year_and_month(MONTHS, year=1995, month=1),
+      TimePoint.from_year_and_month(MONTHS, year=2015, month=1),
+  )
 
-           1995-01-01                       2015-01-01
+            1995-01                          2015-01
                [================================)
-               first day wanted                 first day NOT wanted
+               first month wanted               first month NOT wanted
                = 1995-01 to 2014-12, 20 years
   ```
 
@@ -108,7 +115,10 @@ Spans(role="end", at_least=TimeDelta(500, TimeStep.YEARS))
 Spans(
     role="self",
     at_least=TimeDelta(20, TimeStep.YEARS),
-    within=(date(1995, 1, 1), date(2015, 1, 1)),
+    within=(
+        TimePoint.from_year_and_month(MONTHS, year=1995, month=1),
+        TimePoint.from_year_and_month(MONTHS, year=2015, month=1),
+    ),
 )
 
 # at least 30 years, ideally 50
@@ -176,7 +186,7 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
 | `fx` | `Fail` (when solved), refused when built if the leaf can only select `fx` | as `Covers` |
 | climatology (`monC`, e.g. GFDL-CM4 piClim-control) | `Fail` | "a climatology describes a typical period" |
 | nothing recorded | `NeedsEnrichment` | the same fact `Covers` asks for |
-| a month-precise window on a yearly axis | `MissingFeature` | the window and the axis |
+| no recorded range on an axis comparable with the window's (`TimeAxis.is_comparable_with`) | `MissingFeature` | the window's axis and the range's |
 | dated axis only, and the length cannot be placed on it | `MissingFeature` | |
 
 ## What it shares, and what it doesn't
@@ -191,9 +201,14 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
   special case for `Covers`. `Spans` passes it without trying, because it shares
   `recorded_ranges.py` rather than `covers.py`, so the test costs nothing here; it
   can be deleted whenever it gets in the way, and nothing in this plan relies on it.
-- **Placing the window on an axis** uses `TimePoint.from_year_and_month`, which
-  already exists. On a dated axis (`days since ...`) the `date` is placed with the
-  axis's calendar, which needs the `calendars` extra (`cftime`), as `Covers` does.
+- **The window needs no new parsing.** It is built with `TimePoint` (and
+  `TimePoint.from_year_and_month`), which already exist. When judging, the range
+  chosen is one on an axis comparable with the window's; clipping is then plain
+  comparison of `TimePoint`s, which already refuses incomparable axes. Converting a
+  window from one axis to another (months to days in a calendar) is not built: a
+  window on an axis no recorded range is on is `MissingFeature`, until real data
+  needs more. `TimePoint` is stored in the requirement as a pydantic field, the way
+  `Covers` stores `TimeDelta`; the PR checks it round-trips and hashes.
 
 ## Where it can go
 
@@ -256,15 +271,16 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 `test_spans_on_an_ancestor_end`, `test_spans_fails_on_a_gap`,
 `test_spans_fails_on_a_climatology`, `test_spans_refused_on_an_fx_only_leaf`,
 `test_spans_window_contains`, `test_spans_window_outside_the_range_fails`,
-`test_spans_window_not_on_a_month_start_refused`,
-`test_spans_window_on_a_dated_axis`, `test_spans_failing_on_optional_abrupt2x_drops_it`,
+`test_spans_window_points_on_different_axes_refused`,
+`test_spans_window_on_an_incomparable_axis_is_missing_feature`,
+`test_spans_window_on_a_dated_axis`, `test_spans_window_round_trips`, `test_spans_failing_on_optional_abrupt2x_drops_it`,
 `test_spans_360_months_is_30_years`, `test_spans_dated_axis_anchors_at_start`,
 `test_spans_refused_as_a_scope_constraint`, and 09 through `test_use_case`.
 
 ## Not in this PR
 
 - "From the start" (d): step 15c,
-  [15c-spans-from-branch.md](15c-spans-from-branch.md).
+  [15c-spans-from-branch-point.md](15c-spans-from-branch-point.md).
 - `at_most` (see [S3](#decisions)).
 - A relative length (`at_least_as_long_as="self"`, see [S2](#decisions)).
 - A string shorthand for lengths (`at_least="30 years"`): the TODO in `covers.py`
@@ -285,25 +301,14 @@ Answered on the `-zn` branch, 2026-12-17.
 | S7 | As a scope's or requirement's own constraint? | Refused: one spelling for now; a second can be added later if it makes life much easier |
 | S8 | Which use cases? | 09, and ECS and TCR too: a Gregory regression cannot be done on 20 years |
 | S9 | Name? | `Spans` |
+| S10 | What `within` takes | Two `TimePoint`s, half-open: already built, and assumes no precision (a `datetime` would rule out daily windows) |
 
 ECS and TCR's lengths, proposed: **ECS** `at_least=150 years` on each abrupt
 experiment (the standard Gregory window), and **TCR** `at_least=80 years`, since TCR
 is the mean of years 61 to 80 of 1pctCO2. Both are really "from the start" questions,
-so 15c switches them to `SpansFromBranch`; until then `Spans` stops the 20-year case.
+so 15c switches them to `SpansFromBranchPoint`; until then `Spans` stops the 20-year case.
 Correct the numbers if your analyses use other windows.
 
 ## Questions
 
-**S10. What `within` takes.** The options:
-
-| | Example | For | Against |
-|---|---|---|---|
-| strings (the first draft) | `("1995-01", "2014-12")` | short | ad hoc format; inclusive ends, unlike everything else; typos found late |
-| **`datetime.date`** (recommended) | `(date(1995, 1, 1), date(2015, 1, 1))` | standard library, checked when built, stored as ISO text by pydantic with no custom code | cannot write a 360-day calendar's 30 February (never needed for a month-aligned window) |
-| `cftime.datetime` | `cftime.datetime(1995, 1, 1, calendar="noleap")` | calendar-aware | needs the `calendars` extra just to *write* a requirement; pydantic cannot store it without a custom serialiser; the window is a label, not an instant, so its calendar adds nothing |
-| `datetime.datetime` | | | a time of day means nothing for a window |
-
-I'd take `date`, half-open, first of a month only for now. A window is a calendar
-*label* ("1995 to 2014"), and every calendar CMIP uses has a 1 January, so the
-calendar only matters when the label is placed on a dated axis, which the check does
-with the data's own calendar. Agreed?
+None open for step 15b.
