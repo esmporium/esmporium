@@ -503,9 +503,9 @@ def _upsert_run_version(  # noqa: PLR0913 - retracted, is_latest and the nodes
     One run can be told about a version more than once, because a version can be
     described by several documents. Three things are recorded -- `retracted`,
     `is_latest` and the set of data nodes -- and they are not folded in the same way:
-    the first two take the last document's word, the set of nodes takes the union of
-    every document's. The difference is deliberate, and
-    [SearchRunVersion][esmporium.db.schema.SearchRunVersion] says why.
+    `retracted` is sticky (any document saying so makes it so, as on the version row),
+    `is_latest` takes the last document's word, and the set of nodes takes the union
+    of every document's.
     """
     row = get_or_create(
         session,
@@ -524,9 +524,9 @@ def _upsert_run_version(  # noqa: PLR0913 - retracted, is_latest and the nodes
         ),
     )
 
-    # Last-write-wins: every document asserts both of these, so there is no "first" to
-    # prefer. This matches how the version row itself is refreshed.
-    row.retracted = retracted
+    # Sticky, as on the version row: ESGF does not un-retract, so a node saying "not
+    # retracted" is lagging rather than correcting. `is_latest` is last-write-wins.
+    row.retracted = row.retracted or retracted
     row.is_latest = is_latest
     # Unioned: a document reports only the nodes it knows about, so the last to arrive
     # is not the most complete and overwriting would throw nodes away.

@@ -412,9 +412,11 @@ class DatasetVersion(EsmporiumBase, table=True):
 
     retracted: bool
     """
-    Whether this version was retracted when we searched
+    Whether any document we saved has said this version is retracted
 
-    Also a snapshot; a retraction can happen after we recorded the row.
+    Sticky: a later document saying "not retracted" never clears it, because ESGF
+    does not un-retract and index nodes lag on retraction. A retraction can happen
+    after we recorded the row, which the next search picks up.
     """
 
 
@@ -1174,9 +1176,8 @@ class SearchRunVersion(EsmporiumBase, table=True):
 
     See [DatasetVersion.retracted][esmporium.db.schema.DatasetVersion.retracted]. One
     run can be told twice, by two documents, and they can disagree: replicas lag on
-    retraction. This is **last-write-wins** within a run, matching how the version row
-    itself is refreshed, because every document asserts a value and there is no "first"
-    to prefer.
+    retraction. **Sticky** within a run, as on the version row: any document saying
+    "retracted" makes it so.
     """
 
     is_latest: bool
@@ -1184,7 +1185,8 @@ class SearchRunVersion(EsmporiumBase, table=True):
     Whether this run was told the version is the latest
 
     See [DatasetVersion.is_latest][esmporium.db.schema.DatasetVersion.is_latest].
-    Last-write-wins within a run, for the same reason as `retracted`.
+    Last-write-wins within a run: every document asserts a value, so there is no
+    "first" to prefer.
     """
 
     data_nodes_json: str

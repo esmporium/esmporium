@@ -343,13 +343,15 @@ def test_comparing_does_not_write(tracked, engine):
 # -- what one run was told, folded together -----------------------------------------
 
 
-def test_two_documents_disagreeing_about_retraction_take_the_last_word(tracked, engine):
-    # Replicas lag on retraction, so two documents in one run can disagree. Every
-    # document asserts a value, so there is no "first" to prefer: last write wins, the
-    # same way the version row itself is refreshed.
+@pytest.mark.parametrize("order", [(False, True), (True, False)])
+def test_two_documents_disagreeing_about_retraction_say_retracted(
+    tracked, engine, order
+):
+    # Replicas lag on retraction, so two documents in one run can disagree. ESGF does
+    # not un-retract, so either order gives "retracted", as on the version row.
     run = tracked.new_run()
-    tracked.saw(run, "a", retracted=False)
-    tracked.saw(run, "a", retracted=True)
+    for retracted in order:
+        tracked.saw(run, "a", retracted=retracted)
 
     with Session(engine) as session:
         (row,) = session.exec(

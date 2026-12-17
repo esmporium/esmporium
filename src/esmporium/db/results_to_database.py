@@ -1595,24 +1595,20 @@ def _upsert_version(
     session: Session, dataset_id: int, parsed: ParsedDocument
 ) -> DatasetVersion:
     """
-    Insert this dataset's version, or refresh its snapshot flags if seen before
+    Insert this dataset's version, or fold another document's flags into it
 
-    The flags are refreshed from *every* document, so for a version described by
-    several documents this is **last-write-wins** -- the opposite convention to the
-    first-wins facet merge in [esmporium.db.database_catalogue][]. There is no
-    "first" to prefer for a boolean snapshot: unlike a facet, where an absent value
-    means the document is silent, every document asserts an `is_latest` and a
-    `retracted`.
+    The two flags are folded differently:
 
-    It matters more than the facet merge does. Replicas lag on retraction, so two
-    nodes disagreeing here is likely rather than exotic, and the consequence is that
-    the dataset appears or vanishes under
-    [VersionFilter.NOT_RETRACTED][esmporium.requirements.VersionFilter] rather than
-    reading oddly -- which, because groups are discovered, shows up as a group that
-    is missing rather than one that is unsatisfied. Which answer we store depends on
-    ingest order. If you hit it, please raise an issue at
-    https://github.com/esmporium/esmporium/issues: the disagreement is ESGF's to
-    fix, and we cannot ask upstream without cases.
+    - **`retracted` is sticky.** A version is retracted if *any* document has said
+      so, and a later "not retracted" never clears it, because ESGF does not
+      un-retract. Index nodes disagree about retraction (measured on 2026-12-17: 146
+      of 1,667 CMIP6 `tas` datasets had a version two nodes answered differently), and
+      without this the stored answer would be whichever node was saved last. Which
+      node is right cannot be known, so a document saying "not retracted" about a
+      version we hold as retracted is logged as a warning, naming the version and the
+      document's data nodes, and nothing more.
+    - **`is_latest` is last-write-wins**: every document asserts one, so there is no
+      "first" to prefer, and a version stops being the latest as a matter of course.
     """
     version = get_or_create(
         session,
@@ -1629,12 +1625,25 @@ def _upsert_version(
             retracted=parsed.retracted,
         ),
     )
-    # Refresh the snapshot flags in case this row was seen on an earlier ingest,
-    # so a re-ingest keeps `is_latest`/`retracted` current.
     # The row is already in the session,
     # so the next flush (at the latest, on commit) writes any change.
     version.is_latest = parsed.is_latest
-    version.retracted = parsed.retracted
+    if version.retracted and not parsed.retracted:
+        nodes = sorted({node.data_node for node in parsed.nodes})
+        logger.warning(
+            "%s version %s is held as retracted, and a document (data nodes %s) says "
+            "it is not; kept as retracted, since ESGF does not un-retract",
+            parsed.id_project_specific,
+            parsed.version,
+            ", ".join(nodes) or "none named",
+            extra={
+                "id_project_specific": parsed.id_project_specific,
+                "version": parsed.version,
+                "esgf_doc_id": parsed.esgf_doc_id,
+                "data_nodes": nodes,
+            },
+        )
+    version.retracted = version.retracted or parsed.retracted
     return version
 
 
