@@ -115,8 +115,8 @@ interpreted.
 | 13 | `any_of`, `optional` | 3 | — | done · [#90](https://github.com/esmporium/esmporium/pull/90) |
 | 14 | `scope` and `SameTimeRange` | 3 | 12c PR R2 | done · [#91](https://github.com/esmporium/esmporium/pull/91) |
 | **14a** | CF calendar aliases are one calendar | 3 | 14 | done · [#93](https://github.com/esmporium/esmporium/pull/93) |
-| 15 | `Sibling` | 3 | 14 | blocked by 14 |
-| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | blocked by 15 |
+| 15 | `Sibling` | 3 | 14 | done · [#92](https://github.com/esmporium/esmporium/pull/92) |
+| **15b** | `Spans`: a minimum length for one dataset | 3 | 15 | ready |
 | 16 | Version pinning | 3 | — | ready |
 | 17 | Rework `prefer` | 3 | 16 | blocked by 16 |
 | 18 | `Aux` | 3 | — | ready |
@@ -183,6 +183,7 @@ the constraint at once.
 | [#88](https://github.com/esmporium/esmporium/pull/88) | **PR E** — downloading by id: `download_by_id` and `plan_downloads_by_id`, with `download` and `plan_downloads` renamed `download_by_query` and `plan_downloads_by_query`; `enrich_datasets` renamed `enrich_by_id` (its `inputs` now `dataset_versions`), beside a new `enrich_by_query`; `download_planned_files`, the fetch half of both downloads, public so a plan can be looked at first; `find_parents` renamed `find_parents_by_id` with its ids required, the catch-up walk now passing `get_ids_of_versions_with_parent_info`; `SolveResult.download_by_id_inputs`, the versions a solve chose, parents included, with `enrichment_inputs` and `find_parents_inputs` renamed `enrich_by_id_inputs` and `find_parents_by_id_inputs` | 7, 23, 12c | done — **this finished 12c** |
 | [#90](https://github.com/esmporium/esmporium/pull/90) | `any_of` and `optional`: `AnyOf`, `OptionalNode`, the `ABSENT` status; alternatives named in explanations; candidates looked up by `LookupKey` rather than role path; use cases 06, 07, 08, 12 and 18; scenes 7 and 8 of `scripts/requirements_solve_demo.py` | 13 | done |
 | [#91](https://github.com/esmporium/esmporium/pull/91) | `scope` and `SameTimeRange`: `Scope` and `scope()`, which prefix every role below them; `SameTimeRange` (pass, degraded naming the shared period, fail); `ChecksItsRoles`; `walk_constraints`; what `Covers` and `SameTimeRange` share moved into `recorded_ranges.py`; use cases 02 and 16; scene 7 of `scripts/requirements_solve_demo.py` on `scope`, and scene 9; `scripts/ecs_demo.py`, ECS against live ESGF | 14 | done |
+| [#92](https://github.com/esmporium/esmporium/pull/92) | `Sibling`: `Sibling` and `sibling_query`, the control found by facets (same model and physics index, preferably the same variant then institution, the variable reported the same way), ties left ambiguous; per-project `SiblingMatcher`s, overridable through `solve`'s `sibling_matchers`; sibling fixes (`SiblingFix`, `SiblingFixKey`, `sibling_fixes_from_mapping`) through `solve`'s `sibling_fixes`, re-exported from `esmporium.fixes`; `SameTimeRange` allowed on a leaf with a lineage; sibling queries in the search plan; parent `fixes_from_mapping` and `fixes=` renamed `parent_fixes_from_mapping` and `parent_fixes=`; use cases 09 and 10; scene 10 of `scripts/requirements_solve_demo.py`; `scripts/erf_demo.py`, ERF against live ESGF | 15 | done |
 | [#93](https://github.com/esmporium/esmporium/pull/93) | CF calendar aliases are one calendar: `canonical_calendar` and `CALENDAR_ALIASES`, applied where a `TimeAxis` or `TimeDelta` is built; `FileTimeRange.calendar_raw` keeps the name as published | 14a | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
@@ -1725,6 +1726,8 @@ compared.
 
 ## 15. `Sibling`
 
+DONE: See PR #92.
+
 *Step 18 until 2026-12-15; was R10.* Lands right after step 14, whose
 `SameTimeRange` is what the ERF use cases check between a run and its sibling.
 
@@ -1747,6 +1750,11 @@ would never match. And "the same period" compares year labels, so it relies on a
 labelling a run and its sibling control alike; a centre counting the control from
 year 1 and the experiment from 1850 would fail a pair which is fine. Open one real
 ERF pair's ranges first and decide from those.
+
+*Checked on 2026-12-16 (CMIP6 Amon `rlut`, every piClim experiment).* Timeslice: 185
+of 215 pairs had identical ranges, 21 overlapped (degraded) and none were disjoint, so
+models do label a run and its control alike and `SameTimeRange` fits. Transient: 0 of
+76 had the same range, so 09 has no time check, and the length check is step 15b.
 
 **Sibling fixes, added in the same PR (2026-12-16).** The rule leaves some choices
 ambiguous (MIROC6 published piClim-control as r1i1p1f1 and r11i1p1f1), and a user who
