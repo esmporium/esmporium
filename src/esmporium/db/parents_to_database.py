@@ -104,40 +104,16 @@ class ParentFactsProvider(Protocol):
 
 class NoParentFactsProviderError(RuntimeError):
     """
-    Raised when a dataset's parent facts could not be obtained
+    Raised when a dataset has no parent facts and no provider was given to obtain them
     """
 
-    def __init__(
-        self, missing: Mapping[str, int], *, provider_was_given: bool = False
-    ) -> None:
+    def __init__(self, missing: Mapping[str, int]) -> None:
         self.missing = dict(missing)
         """How many versions had no parent facts, per project"""
-
-        self.provider_was_given = provider_was_given
-        """
-        Whether a [ParentFactsProvider][(m).ParentFactsProvider] was passed and ran
-
-        `True` means one was tried and could not deliver, which is a different problem
-        from not having one -- so saying "no provider was given" in that case would
-        send someone to fix something that is not broken.
-        """
 
         counts = ", ".join(
             f"{count} {project}" for project, count in sorted(self.missing.items())
         )
-
-        if provider_was_given:
-            super().__init__(
-                f"No parent facts could be obtained for some datasets ({counts}). "
-                "A facts provider was given and ran, so this is not a missing seam: "
-                "it could not read a header for them. Check the logs for which data "
-                "nodes were tried, and esmporium.db.HeaderReadCallRecord for what "
-                "they answered. Common causes are a simulation whose files publish "
-                "no HTTPS route at all, and every data node holding it being down."
-            )
-
-            return
-
         super().__init__(
             f"No parent facts are recorded for some datasets ({counts}), and no "
             "facts provider was given to obtain them. Only CMIP7 publishes parent "
@@ -666,6 +642,15 @@ class ParentWalkResult:
 
     One entry per request, so `len(searched)` against the number of children walked is
     how much the deduplication saved.
+    """
+
+    without_facts: list[int] = field(default_factory=list)
+    """
+    The [DatasetVersion][esmporium.db.schema.DatasetVersion] ids whose parent facts the
+    facts provider could not obtain, e.g. because no data node served a header
+
+    Not climbed from, and not a failure of the walk: everything else is still walked
+    and recorded. A solve reports these versions as waiting for a parent.
     """
 
     hops: int = 0
@@ -1392,7 +1377,9 @@ def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to 
         `None`, the default, obtains nothing, which is right for CMIP7 -- its facts
         arrive with the search -- and raises
         [NoParentFactsProviderError][(m).NoParentFactsProviderError] for any dataset
-        that needs facts and has none. See
+        that needs facts and has none. A version the provider cannot obtain facts for
+        is not climbed from, and is returned in
+        [ParentWalkResult.without_facts][(m).ParentWalkResult.without_facts]. See
         [ParentFactsProvider][(m).ParentFactsProvider].
 
     matchers
@@ -1413,8 +1400,9 @@ def find_parents_by_id(  # noqa: PLR0913 - one argument per thing a walk has to 
     -------
     :
         What was linked, where each chain stopped, which parent releases were picked by
-        us, anything neither matching step could choose, which searches were fired and
-        how many times the walk climbed.
+        us, anything neither matching step could choose, which versions no parent facts
+        could be obtained for, which searches were fired and how many times the walk
+        climbed.
 
     Raises
     ------
@@ -1579,9 +1567,9 @@ def ensure_parent_facts(
     session: Session,
     dataset_version_ids: Collection[int],
     facts_provider: ParentFactsProvider | None,
-) -> None:
+) -> tuple[int, ...]:
     """
-    See that every one of these versions has parent facts, or refuse to carry on
+    See that every one of these versions has parent facts, as far as can be done
 
     The per-hop step. Run on the versions a hop has just brought in, so that an
     ancestor is treated exactly as the datasets the walk started from were.
@@ -1597,31 +1585,39 @@ def ensure_parent_facts(
     facts_provider
         How to obtain facts for a version which has none, or `None` to obtain nothing
 
+    Returns
+    -------
+    :
+        The ids of the versions which still have no facts once the provider has run,
+        sorted
+
     Raises
     ------
     NoParentFactsProviderError
-        A version still has no facts once the provider has run, or had none and no
-        provider was given. Counted per project, because which project a dataset belongs
-        to is what decides where its facts should have come from.
+        A version has no facts and no provider was given. Counted per project, because
+        which project a dataset belongs to is what decides where its facts should have
+        come from.
     """
     if not dataset_version_ids:
-        return
+        return ()
 
-    if facts_provider is not None:
-        facts_provider(session, dataset_version_ids)
-        session.flush()
+    if facts_provider is None:
+        without = _versions_without_facts(session, dataset_version_ids)
+        if without:
+            raise NoParentFactsProviderError(_count_by_project(session, without))
 
-    missing = _projects_of_versions_without_facts(session, dataset_version_ids)
-    if missing:
-        raise NoParentFactsProviderError(
-            missing, provider_was_given=facts_provider is not None
-        )
+        return ()
+
+    facts_provider(session, dataset_version_ids)
+    session.flush()
+
+    return _versions_without_facts(session, dataset_version_ids)
 
 
-def _projects_of_versions_without_facts(
+def _versions_without_facts(
     session: Session, dataset_version_ids: Collection[int]
-) -> dict[str, int]:
-    """Count the versions here which carry no parent assertion, by project."""
+) -> tuple[int, ...]:
+    """Get the versions here which carry no parent assertion, sorted."""
     with_facts = set(
         session.exec(
             select(DatasetVersionParentInfo.dataset_version_id).where(
@@ -1631,14 +1627,18 @@ def _projects_of_versions_without_facts(
             )
         ).all()
     )
-    without = tuple(set(dataset_version_ids) - with_facts)
-    if not without:
-        return {}
 
+    return tuple(sorted(set(dataset_version_ids) - with_facts))
+
+
+def _count_by_project(
+    session: Session, dataset_version_ids: Collection[int]
+) -> dict[str, int]:
+    """Count these versions by the project their dataset belongs to."""
     rows = session.exec(
         select(Dataset.project)
         .join(DatasetVersion, col(DatasetVersion.dataset_id) == col(Dataset.id))
-        .where(col(DatasetVersion.id).in_(without))
+        .where(col(DatasetVersion.id).in_(tuple(dataset_version_ids)))
     ).all()
 
     counts: dict[str, int] = {}
@@ -1685,7 +1685,8 @@ def _classify_frontier(
             continue
 
         preferred = preferred_parent_info(held.get(version_id, []))
-        if preferred is None:  # pragma: no cover - ensure_parent_facts refused first
+        if preferred is None:
+            # No facts could be obtained for it, which the walk has already noted.
             continue
 
         parent_info = preferred
@@ -1970,10 +1971,12 @@ def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_pare
         # target is never climbed, so reading its parent is work nobody asked for. This
         # is the one step applied identically at every hop, which is what makes an
         # ancestor an ordinary dataset rather than a special case.
-        ensure_parent_facts(
-            session,
-            _frontier_needing_facts(session, frontier, until_experiment),
-            facts_provider,
+        result.without_facts.extend(
+            ensure_parent_facts(
+                session,
+                _frontier_needing_facts(session, frontier, until_experiment),
+                facts_provider,
+            )
         )
         # Free before expensive: everything the database can already answer is linked
         # before a single request. On a second analysis over data a first one fetched,

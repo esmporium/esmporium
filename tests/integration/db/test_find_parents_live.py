@@ -334,17 +334,15 @@ def test_cmip6_still_publishes_no_parent_facts_in_either_index(migrated_engine):
         assert set(caught.value.missing) == {"CMIP6"}
         assert caught.value.missing["CMIP6"] == len(version_ids)
         # The message sends someone to the seam rather than to a dead end.
-        assert not caught.value.provider_was_given
         assert "build_header_facts_provider" in str(caught.value)
 
 
-def test_a_walk_given_a_provider_that_delivers_nothing_says_so(migrated_engine):
+def test_a_walk_given_a_provider_that_delivers_nothing_returns_those_versions(
+    migrated_engine,
+):
     """
-    The other half of that error: a provider was given and still delivered nothing
-
-    A node down, or a simulation with no HTTPS route. Reported as its own situation
-    rather than as "no facts provider was given", which would send someone to fix
-    something that is not broken.
+    A provider was given and still delivered nothing: a node down, or a simulation
+    with no HTTPS route. The walk carries on and says which versions it could not read.
 
     No network beyond the search: the provider here is one that deliberately does
     nothing, which is exactly what a totally unreachable archive looks like.
@@ -365,15 +363,13 @@ def test_a_walk_given_a_provider_that_delivers_nothing_says_so(migrated_engine):
         def delivers_nothing(session, dataset_version_ids):
             """Stand in for an archive where no node served a single header."""
 
-        with pytest.raises(NoParentFactsProviderError) as caught:
-            find_parents_by_id(
-                session,
-                version_ids,
-                until_experiment=("piControl",),
-                check_until_exists=False,
-                facts_provider=delivers_nothing,
-            )
+        result = find_parents_by_id(
+            session,
+            version_ids,
+            until_experiment=("piControl",),
+            check_until_exists=False,
+            facts_provider=delivers_nothing,
+        )
 
-        assert caught.value.provider_was_given
-        assert "could not read a header" in str(caught.value)
-        assert "HeaderReadCallRecord" in str(caught.value)
+        assert result.without_facts == sorted(version_ids)
+        assert result.linked == []

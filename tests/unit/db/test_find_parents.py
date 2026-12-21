@@ -830,6 +830,28 @@ def test_cmip6_walks_a_whole_chain_once_facts_are_provided(engine, a_dataset_ver
         assert sources == {InformationSource.GLOBAL_ATTRIBUTES}
 
 
+def test_a_version_the_provider_could_not_read_is_returned_and_the_rest_walked(
+    engine, a_dataset_version
+):
+    with Session(engine) as session:
+        unread = a_cmip6_dataset(session, a_dataset_version, "abrupt-4xCO2")
+        read = a_cmip6_dataset(session, a_dataset_version, "1pctCO2")
+        a_cmip6_dataset(session, a_dataset_version, "piControl")
+        session.commit()
+
+        result = find_parents_by_id(
+            session,
+            [unread, read],
+            until_experiment=PICONTROL,
+            check_until_exists=False,
+            searcher=no_search,
+            facts_provider=build_facts_provider({"1pctCO2": "piControl"}),
+        )
+
+        assert result.without_facts == [unread]
+        assert [link.child_dataset_version_id for link in result.linked] == [read]
+
+
 def test_a_dataset_at_the_target_needs_no_facts(engine, a_dataset_version):
     """
     Reaching where you were asked to reach is not a failure
