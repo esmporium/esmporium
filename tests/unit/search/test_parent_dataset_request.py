@@ -10,7 +10,11 @@ from __future__ import annotations
 import pytest
 
 from esmporium.query import FacetNotExpressibleError, QueryCanonical
-from esmporium.search import INBUILT_SEARCH_API_FACADE_STORE
+from esmporium.search import build_default_retrying
+from esmporium.search.search_api_facade.store import (
+    build_facade,
+    get_default_facade_definition,
+)
 
 SOLR_HOST = "esgf.nci.org.au"
 BRIDGE_HOST = "esgf-node.ornl.gov"
@@ -19,9 +23,14 @@ NG_WEST = "search.west.esgf.io"
 
 
 def facade(project: str, host: str):
-    """Get the real facade for one pairing."""
-    return INBUILT_SEARCH_API_FACADE_STORE.get_api_facade_for_project_from_host(
-        project, host
+    """
+    Get the real facade for one pairing
+
+    Built from its definition, not taken from the default store, so that a pairing
+    the store does not offer by default (CMIP7 on Solr) is still covered.
+    """
+    return build_facade(
+        get_default_facade_definition(project, host), build_default_retrying
     )
 
 

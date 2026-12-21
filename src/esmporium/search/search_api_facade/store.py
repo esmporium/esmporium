@@ -431,13 +431,15 @@ class SearchAPIFacadeStore:
                         "search.west.esgf.io",
                     )
                 ),
+                # CMIP7 is published to ESGF-NG only. The ESGF-1 indexes answer a
+                # CMIP7 query quickly and almost always with nothing (2 datasets, one
+                # simulation, as of 2026-12), so offering them lets a selector which
+                # ranks by speed take their empty answer as the index's answer.
                 *(
                     ("CMIP7", host)
                     for host in (
                         "search.east.esgf.io",
                         "search.west.esgf.io",
-                        "esgf.nci.org.au",
-                        "esgf-data.dkrz.de",
                     )
                 ),
             )
