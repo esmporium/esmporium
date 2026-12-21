@@ -7,6 +7,7 @@ search API health information to rank hosts for future requests.
 
 from __future__ import annotations
 
+import datetime
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -95,7 +96,10 @@ class HostHealth:
 
 
 def aggregate_host_health(
-    engine: Engine, hosts: Iterable[str] | None = None
+    engine: Engine,
+    hosts: Iterable[str] | None = None,
+    *,
+    since: datetime.datetime | None = None,
 ) -> dict[str, HostHealth]:
     """
     Combine each call record into one [HostHealth][(m).] per host
@@ -109,6 +113,11 @@ def aggregate_host_health(
         Only aggregate these hosts (the pool the caller cares about).
 
         If not provided, we return information for all hosts in the database.
+
+    since
+        Only aggregate calls recorded at or after this time.
+
+        If not provided, every recorded call is aggregated.
 
     Returns
     -------
@@ -127,6 +136,9 @@ def aggregate_host_health(
 
         # Restrict search to just what we want
         statement = statement.where(col(SearchAPICallRecord.host).in_(wanted))
+
+    if since is not None:
+        statement = statement.where(col(SearchAPICallRecord.created_at) >= since)
 
     with Session(engine) as session:
         rows = session.exec(statement).all()
@@ -230,12 +242,64 @@ def _rank_pool(
     return ranked + no_data
 
 
-def build_health_selector(
+def get_failing_hosts(
+    engine: Engine,
+    hosts: Iterable[str],
+    *,
+    min_failures: int,
+    within: datetime.timedelta,
+) -> set[str]:
+    """
+    Get the hosts which have failed every recent call, and enough of them to judge
+
+    Parameters
+    ----------
+    engine
+        The database to read health from.
+
+    hosts
+        The hosts to judge.
+
+    min_failures
+        How many calls a host must have failed, with none succeeding, to be failing.
+
+    within
+        How far back to look. Calls recorded before this are ignored, so a host which
+        was down a while ago is judged on how it answers now.
+
+    Returns
+    -------
+    :
+        The hosts with at least `min_failures` calls within `within` and no successful
+        call in that time
+    """
+    since = datetime.datetime.now(datetime.timezone.utc) - within
+    recent = aggregate_host_health(engine, hosts, since=since)
+
+    return {
+        host
+        for host, health in recent.items()
+        if health.n_success == 0 and health.n_calls >= min_failures
+    }
+
+
+SKIP_AFTER_FAILURES = 3
+"""
+How many failed calls, with none succeeding, make the health selector skip a host
+"""
+
+SKIP_WITHIN = datetime.timedelta(days=1)
+"""How far back the health selector looks when deciding whether to skip a host"""
+
+
+def build_health_selector(  # noqa: PLR0913 - the keyword-only extras are deliberate injection seams
     engine: Engine,
     candidates: Mapping[str, Sequence[SearchAPIFacade]] | None = None,
     *,
     ranker: HostRanker = get_median_response_time_for_ranking,
     fallback: SearchAPIFacadeSelector = DEFAULT_SEARCH_API_SELECTOR,
+    skip_after_failures: int | None = SKIP_AFTER_FAILURES,
+    skip_within: datetime.timedelta = SKIP_WITHIN,
 ) -> SearchAPIFacadeSelector:
     """
     Build a selector that orders each project's search APIs by their health
@@ -258,6 +322,16 @@ def build_health_selector(
     fallback
         The selector to defer to for a query with no relevant health information.
 
+    skip_after_failures
+        Skip a host which has failed at least this many calls within `skip_within`
+        and has succeeded on none, so a run does not keep waiting on an index which
+        never answers. `None` skips no host.
+
+        A host is still offered if every host in the project's pool would be skipped.
+
+    skip_within
+        How far back to look when deciding whether to skip a host.
+
     Returns
     -------
     :
@@ -270,14 +344,32 @@ def build_health_selector(
     # Aggregate only the hosts we could actually pick, once, up front.
     all_hosts = {api.search_api.host for pool in pools.values() for api in pool}
     health = aggregate_host_health(engine, all_hosts)
+    failing = (
+        get_failing_hosts(
+            engine,
+            all_hosts,
+            min_failures=skip_after_failures,
+            within=skip_within,
+        )
+        if skip_after_failures is not None
+        else set()
+    )
 
     def select(canonical: QueryCanonical, attempt: int) -> SearchAPIFacade | None:
         project = _single_project(canonical)
         pool = pools[project]
+        answering = [api for api in pool if api.search_api.host not in failing] or list(
+            pool
+        )
 
-        ranked = _rank_pool(pool, health, ranker)
+        ranked = _rank_pool(answering, health, ranker)
         if ranked is None:
-            return fallback(canonical, attempt)
+            if len(answering) == len(pool):
+                return fallback(canonical, attempt)
+
+            # Hosts were skipped, so the fallback, which knows nothing of that, would
+            # offer them again. The rest are offered in their pool order instead.
+            ranked = answering
 
         return ranked[attempt] if attempt < len(ranked) else None
 

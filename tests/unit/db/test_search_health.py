@@ -4,6 +4,8 @@ Unit tests related to search API health information
 
 from __future__ import annotations
 
+import datetime
+
 import httpx
 import pytest
 from sqlmodel import Session, col, select
@@ -330,3 +332,86 @@ def test_selector_needs_exactly_one_project(engine):
         selector(QueryCanonical(project=()), 0)
     with pytest.raises(ValueError, match="exactly one project"):
         selector(QueryCanonical(project=("CMIP5", "CMIP6")), 0)
+
+
+def failed(host: str) -> SearchAPICall:
+    """A call to `host` which got no answer"""
+    return make_call(
+        host=host,
+        response_code=None,
+        success=False,
+        error=httpx.ConnectTimeout("timed out"),
+        num_results=None,
+    )
+
+
+def test_selector_skips_a_host_which_has_only_failed_recently(engine):
+    seed(
+        engine,
+        *(failed("dead") for _ in range(3)),
+        make_call(host="slow", response_time_seconds=0.9),
+    )
+    candidates = {
+        "CMIP6": [cmip6_solr_api_facade("dead"), cmip6_solr_api_facade("slow")]
+    }
+
+    selector = build_health_selector(engine, candidates)
+
+    assert hosts_offered(selector) == ["slow"]
+
+
+def test_selector_does_not_skip_a_host_which_has_also_answered(engine):
+    seed(engine, *(failed("flaky") for _ in range(3)), make_call(host="flaky"))
+    candidates = {"CMIP6": [cmip6_solr_api_facade("flaky")]}
+
+    assert hosts_offered(build_health_selector(engine, candidates)) == ["flaky"]
+
+
+def test_selector_judges_a_host_on_recent_calls_only(engine):
+    long_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+    with Session(engine) as session:
+        for _ in range(3):
+            row = SearchAPICallRecord.from_call(failed("recovered"))
+            row.created_at = long_ago
+            session.add(row)
+        session.commit()
+    candidates = {
+        "CMIP6": [cmip6_solr_api_facade("other"), cmip6_solr_api_facade("recovered")]
+    }
+
+    selector = build_health_selector(engine, candidates)
+
+    assert "recovered" in hosts_offered(selector)
+
+
+def test_selector_does_not_offer_skipped_hosts_through_the_fallback(engine):
+    seed(engine, *(failed("dead") for _ in range(3)))
+    candidates = {
+        "CMIP6": [cmip6_solr_api_facade("dead"), cmip6_solr_api_facade("untried")]
+    }
+
+    selector = build_health_selector(engine, candidates)
+
+    assert hosts_offered(selector) == ["untried"]
+
+
+def test_selector_offers_every_host_if_all_would_be_skipped(engine):
+    seed(engine, *(failed("a") for _ in range(3)), *(failed("b") for _ in range(3)))
+    candidates = {"CMIP6": [cmip6_solr_api_facade("a"), cmip6_solr_api_facade("b")]}
+
+    assert hosts_offered(build_health_selector(engine, candidates)) == ["a", "b"]
+
+
+def test_selector_skips_nothing_when_asked_not_to(engine):
+    seed(
+        engine,
+        *(failed("dead") for _ in range(3)),
+        make_call(host="slow", response_time_seconds=0.9),
+    )
+    candidates = {
+        "CMIP6": [cmip6_solr_api_facade("dead"), cmip6_solr_api_facade("slow")]
+    }
+
+    selector = build_health_selector(engine, candidates, skip_after_failures=None)
+
+    assert hosts_offered(selector) == ["slow", "dead"]

@@ -251,6 +251,7 @@ from esmporium.db.search_health import (
     HostRanker,
     aggregate_host_health,
     build_health_selector,
+    get_failing_hosts,
     get_median_response_time_for_ranking,
     record_search_api_calls,
 )
@@ -481,6 +482,7 @@ __all__ = [
     "find_requirement",
     "flushed_id",
     "get_changes",
+    "get_failing_hosts",
     "get_ids_of_versions_with_parent_info",
     "get_median_response_time_for_ranking",
     "get_or_create_data_node",
