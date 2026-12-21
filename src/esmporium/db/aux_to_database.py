@@ -153,7 +153,9 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
     Parameters
     ----------
     session
-        The session to write with. Does not commit.
+        The session to write with. Committed before each search, so links recorded
+        for earlier groups are committed then; the last group's links are left for
+        the caller to commit.
 
     inputs
         Data version and aux variable, as
@@ -253,6 +255,10 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
                 "grid_label": group.grid_label,
             },
         )
+        # Ended before the request: on a SQLite engine every transaction holds the
+        # write lock, and an observer which records each request through its own
+        # session would wait on it until it timed out.
+        session.commit()
         search(session, group.query())
         session.flush()
         candidates = _candidates(session, group)

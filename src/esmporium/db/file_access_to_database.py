@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         ParsedDocument,
         ParsedFileDocument,
         ResultProcessor,
+        SearchAPICall,
         SearchAPICallObserver,
         SearchAPIFacade,
     )
@@ -508,26 +509,43 @@ def build_result_processor_with_file_access(  # noqa: PLR0913 - one parameter pe
         [ResultProcessor][esmporium.search.result_parsing.ResultProcessor]
 
         Commits per page, as the plain processor does, so a search killed part way
-        keeps the pages it had already stored -- files and all.
+        keeps the pages it had already stored -- files and all. A page whose file
+        requests fail is rolled back, datasets and all, before the error is raised.
+
+        `api_call_observer` is told about the file requests only once the page has
+        been committed or rolled back. The file requests are made while the page's
+        transaction is open, and an observer which writes to the same database
+        through its own session (as
+        [record_search_api_calls][esmporium.db.record_search_api_calls] does) would
+        otherwise wait for that transaction's lock until it timed out.
     """
 
     def processor(
         facade: SearchAPIFacade, parsed_documents: tuple[ParsedDocument, ...]
     ) -> None:
-        ingested = ingest_parsed_documents(session, parsed_documents)
+        held: list[SearchAPICall] = []
+        try:
+            ingested = ingest_parsed_documents(session, parsed_documents)
 
-        if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG:
-            record_solr_file_access(
-                session,
-                facade,
-                ingested,
-                client=client,
-                batch_size=batch_size,
-                limit=limit,
-                max_results=max_results,
-                api_call_observer=api_call_observer,
-            )
+            if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG:
+                record_solr_file_access(
+                    session,
+                    facade,
+                    ingested,
+                    client=client,
+                    batch_size=batch_size,
+                    limit=limit,
+                    max_results=max_results,
+                    api_call_observer=held.append,
+                )
 
-        session.commit()
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            if api_call_observer is not None:
+                for call in held:
+                    api_call_observer(call)
 
     return processor
