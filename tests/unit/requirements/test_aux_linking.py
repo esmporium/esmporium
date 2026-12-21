@@ -126,11 +126,20 @@ def test_cmip5_fx_r0i0p_links(make_entry):
 
 
 def test_no_rank_two_candidates_recorded_ambiguous(entry, nbp):
-    decision = SameModelGrid().link(nbp, [entry(10, "1pctCO2"), entry(11, "piControl")])
+    decision = SameModelGrid(rank=()).link(
+        nbp, [entry(10, "1pctCO2"), entry(11, "piControl")]
+    )
 
     assert decision.chosen is None
     assert [each.id for each in decision.tied] == [10, 11]
     assert "ranking by nothing" in decision.basis
+
+
+def test_same_model_grid_prefers_the_datas_own_run_by_default(entry, nbp):
+    own_run = entry(10, nbp.experiment)
+    decision = SameModelGrid().link(nbp, [own_run, entry(11, "piControl")])
+
+    assert decision.chosen is own_run
 
 
 def test_closest_first_prefers_its_own_run(entry, nbp):
