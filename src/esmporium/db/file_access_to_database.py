@@ -7,6 +7,12 @@ per-file URLs**: `type` is a document-type discriminator inside one index, and o
 request, which is the whole asymmetry with ESGF-NG, where a STAC item's `assets` are
 its files and [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] has
 already recorded its routes by the time this could be called.
+
+The work is split so that no request is made while the database is being written:
+[fetch_solr_file_access][(m).fetch_solr_file_access] plans and sends every request
+with no session at all, and [record_solr_file_access][(m).record_solr_file_access]
+writes what came back. On SQLite every write transaction holds the database's one
+write lock, so a fetch inside one would make every other writer wait for the network.
 """
 
 from __future__ import annotations
@@ -34,11 +40,9 @@ if TYPE_CHECKING:
 
     from esmporium.search import (
         DatasetFacets,
-        FileResultProcessor,
         ParsedDocument,
         ParsedFileDocument,
         ResultProcessor,
-        SearchAPICall,
         SearchAPICallObserver,
         SearchAPIFacade,
     )
@@ -58,9 +62,27 @@ within one batch's answer is a separate thing, and automatic.
 DEFAULT_LIMIT = 10_000
 """Page size for a `type=File` request, i.e. the most files to take per page"""
 
+AttributionKey = tuple[tuple[str, str], ...]
+"""
+The value of each of a facade's attribution facets, paired with its name
+
+See [attribution_key][(m).attribution_key].
+"""
+
+FileSlot = tuple[AttributionKey, str]
+"""
+Where a file document belongs: an attribution key and an ESGF dataset id
+
+The ESGF id is the `<instance_id>|<data_node>` string ESGF assigns to one copy of a
+dataset version, i.e. a dataset document's `id` and a file document's `dataset_id`.
+Together with the attribution key it names exactly one of our dataset version rows,
+which is what [AmbiguousFileAttributionError][(m).AmbiguousFileAttributionError]
+checks.
+"""
+
 
 class AmbiguousFileAttributionError(ValueError):
-    """Raised when a batch cannot say which version a file would belong to"""
+    """Raised when a file request cannot say which version a file would belong to"""
 
     def __init__(
         self,
@@ -72,7 +94,7 @@ class AmbiguousFileAttributionError(ValueError):
         """The dataset id which two versions share"""
 
         self.facet_values = dict(facet_values)
-        """The facet values the batch would have narrowed by"""
+        """The facet values the request would have narrowed by"""
 
         self.version_ids = version_ids
         """The two version rows it could not choose between"""
@@ -99,34 +121,70 @@ class AmbiguousFileAttributionError(ValueError):
 class SolrFileBatch:
     """One `type=File` request's worth of work: which datasets, and how narrowed"""
 
-    facet_values: Mapping[str, tuple[str, ...]]
+    key: AttributionKey
     """
-    The facets to narrow this request by, named canonically
+    The attribution key every dataset in this batch shares
 
-    Empty when the datasets in this batch need no narrowing, which is a project whose
-    documents are one dataset row each (CMIP6, CMIP7). For CMIP5 this is the batch's
-    variable, which is what makes a CMIP5 answer attributable at all. Which facets
-    these are is the facade's answer, not ours; see
+    Empty when the datasets need no narrowing, which is a project whose documents are
+    one dataset row each (CMIP6, CMIP7). For CMIP5 this is the batch's variable, which
+    is what makes a CMIP5 answer attributable at all. Which facets these are is the
+    facade's answer, not ours; see
     [file_attribution_facets][esmporium.search.SearchAPIFacade.file_attribution_facets].
     """
 
-    dataset_version_id_by_dataset_id: Mapping[str, int]
+    dataset_ids: tuple[str, ...]
     """
-    Which dataset version each node-specific `dataset_id` in this batch belongs to
+    The ESGF ids of the datasets to ask about
 
-    Built without a database lookup: a Solr File document names its dataset as
-    `dataset_id`, which is exactly the `<instance_id>|<data_node>` the dataset
-    document published as its `id`, and so exactly
-    [ParsedDocument.esgf_doc_id][esmporium.search.ParsedDocument.esgf_doc_id].
-
-    This is the half of the work that cannot leave `db`: they are surrogate keys, and
-    `search` has no business holding one.
+    Each is a
+    [ParsedDocument.esgf_doc_id][esmporium.search.ParsedDocument.esgf_doc_id], which
+    is also what a file document names as its `dataset_id`, so an answer can be placed
+    without a database lookup.
     """
+
+    @property
+    def facet_values(self) -> dict[str, tuple[str, ...]]:
+        """The facets to narrow this request by, named canonically"""
+        return {facet: (value,) for facet, value in self.key}
+
+
+@dataclass(frozen=True)
+class FetchedSolrFile:
+    """One file document, and the batch key it was asked for under"""
+
+    key: AttributionKey
+    """The attribution key of the batch which asked for it"""
+
+    document: ParsedFileDocument
+    """The file document as parsed"""
+
+    @property
+    def slot(self) -> FileSlot:
+        """Where this file belongs, before anything is known about database rows"""
+        return (self.key, self.document.dataset_id)
+
+
+@dataclass(frozen=True)
+class FetchedSolrFiles:
+    """Every file document fetched for some dataset documents, not yet written"""
+
+    attribution_facets: tuple[str, ...]
+    """
+    The facets the requests were narrowed by
+
+    The facade's
+    [file_attribution_facets][esmporium.search.SearchAPIFacade.file_attribution_facets],
+    carried so that the write side keys the stored versions exactly as the requests
+    were keyed.
+    """
+
+    files: tuple[FetchedSolrFile, ...]
+    """Every file document, across every batch and page"""
 
 
 def attribution_key(
     facets: DatasetFacets, attribution_facets: Sequence[str]
-) -> tuple[tuple[str, str], ...]:
+) -> AttributionKey:
     """
     Build the key which groups datasets into one `type=File` request
 
@@ -151,61 +209,29 @@ def attribution_key(
     return tuple((facet, getattr(facets, facet)) for facet in attribution_facets)
 
 
-def check_attribution_is_unambiguous(
-    dataset_version_id_by_dataset_id: Mapping[str, int],
-    dataset_id: str,
-    dataset_version_id: int,
-    facet_values: Mapping[str, tuple[str, ...]],
-) -> None:
-    """
-    Check a batch would not be asking about two versions it could not tell apart
-
-    Parameters
-    ----------
-    dataset_version_id_by_dataset_id
-        What the batch has placed so far
-
-    dataset_id
-        The dataset id being placed
-
-    dataset_version_id
-        The version it is being placed against
-
-    facet_values
-        The facet values this batch narrows by, for the error message
-
-    Raises
-    ------
-    AmbiguousFileAttributionError
-        `dataset_id` is already in this batch, against a different version
-    """
-    already = dataset_version_id_by_dataset_id.get(dataset_id)
-    if already is not None and already != dataset_version_id:
-        raise AmbiguousFileAttributionError(
-            dataset_id, facet_values, (already, dataset_version_id)
-        )
-
-
 def plan_solr_file_batches(
-    ingested: Iterable[IngestedDocument],
+    parsed_documents: Iterable[ParsedDocument],
     attribution_facets: Sequence[str] = (),
     *,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> tuple[SolrFileBatch, ...]:
     """
-    Work out the `type=File` requests needed for some ingested Solr documents
+    Work out the `type=File` requests needed for some Solr dataset documents
+
+    Reads only the documents, so it can be planned before anything is written.
 
     Parameters
     ----------
-    ingested
-        The documents already written, as
-        [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] returned them
+    parsed_documents
+        The dataset documents to ask about files for
+
+        A document repeated (e.g. on two pages of one answer) is asked about once.
 
     attribution_facets
         The facets a request must narrow by for its answers to be placeable
 
-        Read from the facade. Empty means a `dataset_id` already names one of our
-        dataset rows.
+        Read from the facade. Empty means an ESGF id already names one of our dataset
+        rows.
 
     batch_size
         The most datasets to ask about in one request
@@ -216,174 +242,53 @@ def plan_solr_file_batches(
     -------
     :
         The batches to ask for
-
-    Raises
-    ------
-    AmbiguousFileAttributionError
-        `attribution_facets` does not tell two versions of one dataset apart
     """
-    by_key: dict[tuple[tuple[str, str], ...], dict[str, int]] = defaultdict(dict)
-    for document in ingested:
-        # `versions[i]` is the version of `parsed.datasets[i]`: the guarantee
-        # `IngestedDocument.versions` documents, and what lets us group these by
-        # facet value without going back to the database.
-        for facets, version in zip(
-            document.parsed.datasets, document.versions, strict=True
-        ):
-            key = attribution_key(facets, attribution_facets)
-            check_attribution_is_unambiguous(
-                by_key[key],
-                document.parsed.esgf_doc_id,
-                flushed_id(version),
-                _facet_values(key),
-            )
-            by_key[key][document.parsed.esgf_doc_id] = flushed_id(version)
+    # A dict rather than a set, so the order requests go out in follows the documents.
+    by_key: dict[AttributionKey, dict[str, None]] = defaultdict(dict)
+    for document in parsed_documents:
+        for facets in document.datasets:
+            by_key[attribution_key(facets, attribution_facets)][
+                document.esgf_doc_id
+            ] = None
 
     batches = []
-    for key, version_by_dataset_id in by_key.items():
-        dataset_ids = list(version_by_dataset_id)
-        for start in range(0, len(dataset_ids), batch_size):
-            chunk = dataset_ids[start : start + batch_size]
+    for key, dataset_ids in by_key.items():
+        ordered = list(dataset_ids)
+        for start in range(0, len(ordered), batch_size):
             batches.append(
                 SolrFileBatch(
-                    facet_values=_facet_values(key),
-                    dataset_version_id_by_dataset_id={
-                        dataset_id: version_by_dataset_id[dataset_id]
-                        for dataset_id in chunk
-                    },
+                    key=key, dataset_ids=tuple(ordered[start : start + batch_size])
                 )
             )
 
     return tuple(batches)
 
 
-def _facet_values(
-    key: tuple[tuple[str, str], ...],
-) -> dict[str, tuple[str, ...]]:
-    """Turn a grouping key back into facet values a request can be narrowed by"""
-    return {facet: (value,) for facet, value in key}
-
-
-def build_file_result_processor(
-    session: Session, batch: SolrFileBatch, written: list[DataAccess]
-) -> FileResultProcessor:
-    """
-    Build a processor that writes one batch's file documents into `session`
-
-    The returned callback is what
-    [collect_all_file_pages][esmporium.search.collect_all_file_pages] hands each page
-    of file documents to as it arrives, so a batch which fails part way through has
-    still written the pages it did get. The file-level mirror of
-    [build_result_processor][esmporium.db.build_result_processor], with one
-    difference: this does **not** commit. A file-level request is one step of a larger
-    piece of work whose transaction boundary the caller owns, the same way
-    [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] leaves that to its
-    caller.
-
-    Parameters
-    ----------
-    session
-        The session the processor writes into
-
-    batch
-        The batch being answered, which says which version each answer belongs to
-
-    written
-        Appended to with the rows each page writes
-
-        A list the caller owns rather than something the processor hands back,
-        because a processor returns nothing -- that is the shape `search` calls it
-        through -- and the rows are what
-        [record_solr_file_access][(m).record_solr_file_access] answers with.
-
-    Returns
-    -------
-    :
-        A callback of the shape
-        [FileResultProcessor][esmporium.search.FileResultProcessor]
-    """
-
-    def processor(
-        facade: SearchAPIFacade, parsed_documents: tuple[ParsedFileDocument, ...]
-    ) -> None:
-        # `facade` is part of the FileResultProcessor callback contract but is not
-        # needed here: everything project-specific happened on the way out, when the
-        # request was built.
-        for document in parsed_documents:
-            written.extend(record_file_document(session, batch, document))
-
-    return processor
-
-
-def record_file_document(
-    session: Session, batch: SolrFileBatch, document: ParsedFileDocument
-) -> Sequence[DataAccess]:
-    """
-    Record one file document against the stored version it belongs to
-
-    Parameters
-    ----------
-    session
-        The session to write into
-
-    batch
-        The batch this document is an answer to
-
-    document
-        The document to record
-
-    Returns
-    -------
-    :
-        The route rows written or reused, or nothing if this document could not be
-        placed
-    """
-    dataset_version_id = batch.dataset_version_id_by_dataset_id.get(document.dataset_id)
-    if dataset_version_id is None:
-        # A federated search can be generous: `distrib=true` means a node may answer
-        # about datasets we did not ask about. Nothing is wrong, there is just
-        # nowhere for this to go, so it is noted and skipped rather than guessed at.
-        logger.debug(
-            "skipping a file document for %r, which this batch did not ask about",
-            document.dataset_id,
-            extra={"dataset_id": document.dataset_id},
-        )
-        return ()
-
-    saved = save_data_access_payload(session, dataset_version_id, document.payload)
-
-    return saved.accesses
-
-
-def record_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
-    session: Session,
+def fetch_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
     facade: SearchAPIFacade,
-    ingested: Iterable[IngestedDocument],
+    parsed_documents: Iterable[ParsedDocument],
     *,
     client: httpx.Client | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     limit: int = DEFAULT_LIMIT,
     max_results: int | None = None,
     api_call_observer: SearchAPICallObserver | None = None,
-) -> tuple[DataAccess, ...]:
+) -> FetchedSolrFiles:
     """
-    Fill in per-file information for Solr results, as a second request
+    Fetch the file documents for some Solr dataset documents, writing nothing
 
     A separate, explicit step rather than part of parsing, because it is a separate
     request: there is nothing about files on a Solr dataset document for a parser to
-    read.
+    read. Write the answer with
+    [record_solr_file_access][(m).record_solr_file_access].
 
     Parameters
     ----------
-    session
-        Session to write with
-
     facade
         The facade the documents came from, which must be a Solr-shaped one
 
-    ingested
-        The documents already written, as
-        [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] returned them
+    parsed_documents
+        The dataset documents to fetch file documents for
 
     client
         The HTTP client to send with. If `None`, one is made and closed here.
@@ -406,17 +311,16 @@ def record_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
     Returns
     -------
     :
-        The route rows written or reused, across every batch
+        Every file document, across every batch and page
 
     Raises
     ------
     CouldNotSearchError
-        A batch's request failed, or its answer could not be read
+        A request failed, or its answer could not be read
 
-        Raised rather than returned, because this function's answer is the rows it
-        wrote and there is nowhere on that to hang a failure. Whatever earlier pages
-        and batches did write is still in `session`, so a caller which commits
-        anyway keeps them.
+        Whatever earlier pages and batches did fetch is dropped: a dataset with part
+        of its file list would look complete to everything downstream, which is worse
+        than one whose files are not known yet.
 
     NotASolrFacadeError
         `facade` is not Solr-shaped, so it has no `type=File` request to make
@@ -429,22 +333,21 @@ def record_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
     # answer this is refused loudly and immediately.
     facade.file_search_api()
 
+    attribution_facets = tuple(facade.file_attribution_facets)
     batches = plan_solr_file_batches(
-        ingested, facade.file_attribution_facets, batch_size=batch_size
+        parsed_documents, attribution_facets, batch_size=batch_size
     )
 
     owns_client = client is None
     client = client if client is not None else httpx.Client(follow_redirects=True)
     try:
-        written: list[DataAccess] = []
+        files: list[FetchedSolrFile] = []
         for batch in batches:
             pages = collect_all_file_pages(
                 client,
                 facade,
                 facade.build_file_search_request(
-                    list(batch.dataset_version_id_by_dataset_id),
-                    limit,
-                    batch.facet_values,
+                    list(batch.dataset_ids), limit, batch.facet_values
                 ),
                 limit=limit,
                 max_results=max_results,
@@ -454,13 +357,122 @@ def record_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
                 # nothing for them to do about a warning here.
                 warn_on_pagination=False,
                 api_call_observer=api_call_observer,
-                processor=build_file_result_processor(session, batch, written),
+                processor=None,
             )
             if pages.failure is not None:
                 raise pages.failure
+
+            files.extend(
+                FetchedSolrFile(key=batch.key, document=document)
+                for document in pages.collected
+            )
     finally:
         if owns_client:
             client.close()
+
+    return FetchedSolrFiles(attribution_facets=attribution_facets, files=tuple(files))
+
+
+def version_ids_by_slot(
+    ingested: Iterable[IngestedDocument], attribution_facets: Sequence[str]
+) -> dict[FileSlot, int]:
+    """
+    Get the stored version each file slot belongs to
+
+    Parameters
+    ----------
+    ingested
+        The dataset documents as written, as
+        [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] returned them
+
+    attribution_facets
+        The facets the file requests were narrowed by
+
+    Returns
+    -------
+    :
+        The [DatasetVersion][esmporium.db.schema.DatasetVersion] id for each slot
+
+    Raises
+    ------
+    AmbiguousFileAttributionError
+        `attribution_facets` does not tell two stored versions of one ESGF id apart
+    """
+    by_slot: dict[FileSlot, int] = {}
+    for document in ingested:
+        # `versions[i]` is the version of `parsed.datasets[i]`: the guarantee
+        # `IngestedDocument.versions` documents.
+        for facets, version in zip(
+            document.parsed.datasets, document.versions, strict=True
+        ):
+            key = attribution_key(facets, attribution_facets)
+            slot = (key, document.parsed.esgf_doc_id)
+            version_id = flushed_id(version)
+            already = by_slot.setdefault(slot, version_id)
+            if already != version_id:
+                raise AmbiguousFileAttributionError(
+                    document.parsed.esgf_doc_id,
+                    {facet: (value,) for facet, value in key},
+                    (already, version_id),
+                )
+
+    return by_slot
+
+
+def record_solr_file_access(
+    session: Session,
+    ingested: Iterable[IngestedDocument],
+    fetched: FetchedSolrFiles,
+) -> tuple[DataAccess, ...]:
+    """
+    Write fetched file documents against the versions they belong to
+
+    Makes no request, so it can run inside a short transaction. Does not commit: the
+    transaction is the caller's, the same way
+    [ingest_parsed_documents][esmporium.db.ingest_parsed_documents] leaves it.
+
+    Parameters
+    ----------
+    session
+        Session to write with
+
+    ingested
+        The dataset documents the files were fetched for, as written by
+        [ingest_parsed_documents][esmporium.db.ingest_parsed_documents]
+
+    fetched
+        What [fetch_solr_file_access][(m).fetch_solr_file_access] returned for them
+
+    Returns
+    -------
+    :
+        The route rows written or reused
+
+    Raises
+    ------
+    AmbiguousFileAttributionError
+        The facets the requests were narrowed by do not tell two stored versions of
+        one ESGF id apart, so a file could not be placed without guessing
+    """
+    by_slot = version_ids_by_slot(ingested, fetched.attribution_facets)
+
+    written: list[DataAccess] = []
+    for each in fetched.files:
+        version_id = by_slot.get(each.slot)
+        if version_id is None:
+            # A federated search can be generous: `distrib=true` means a node may
+            # answer about datasets we did not ask about. Nothing is wrong, there is
+            # just nowhere for this to go, so it is noted and skipped rather than
+            # guessed at.
+            logger.debug(
+                "skipping a file document for %r, which was not asked about",
+                each.document.dataset_id,
+                extra={"dataset_id": each.document.dataset_id},
+            )
+            continue
+
+        saved = save_data_access_payload(session, version_id, each.document.payload)
+        written.extend(saved.accesses)
 
     return tuple(written)
 
@@ -508,44 +520,36 @@ def build_result_processor_with_file_access(  # noqa: PLR0913 - one parameter pe
         A processor of the shape
         [ResultProcessor][esmporium.search.result_parsing.ResultProcessor]
 
-        Commits per page, as the plain processor does, so a search killed part way
-        keeps the pages it had already stored -- files and all. A page whose file
-        requests fail is rolled back, datasets and all, before the error is raised.
-
-        `api_call_observer` is told about the file requests only once the page has
-        been committed or rolled back. The file requests are made while the page's
-        transaction is open, and an observer which writes to the same database
-        through its own session (as
-        [record_search_api_calls][esmporium.db.record_search_api_calls] does) would
-        otherwise wait for that transaction's lock until it timed out.
+        Each page's file requests are all made before anything of the page is written,
+        and the page is then written and committed in one transaction. So the write
+        lock is held for the writing only, never across a request, and a page whose
+        file requests fail writes nothing at all, datasets included, before the error
+        is raised. A search killed part way keeps the pages it had already committed.
     """
 
     def processor(
         facade: SearchAPIFacade, parsed_documents: tuple[ParsedDocument, ...]
     ) -> None:
-        held: list[SearchAPICall] = []
+        fetched = None
+        if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG:
+            fetched = fetch_solr_file_access(
+                facade,
+                parsed_documents,
+                client=client,
+                batch_size=batch_size,
+                limit=limit,
+                max_results=max_results,
+                api_call_observer=api_call_observer,
+            )
+
         try:
             ingested = ingest_parsed_documents(session, parsed_documents)
-
-            if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG:
-                record_solr_file_access(
-                    session,
-                    facade,
-                    ingested,
-                    client=client,
-                    batch_size=batch_size,
-                    limit=limit,
-                    max_results=max_results,
-                    api_call_observer=held.append,
-                )
+            if fetched is not None:
+                record_solr_file_access(session, ingested, fetched)
 
             session.commit()
         except BaseException:
             session.rollback()
             raise
-        finally:
-            if api_call_observer is not None:
-                for call in held:
-                    api_call_observer(call)
 
     return processor

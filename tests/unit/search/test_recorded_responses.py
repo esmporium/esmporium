@@ -723,9 +723,9 @@ def test_a_recorded_file_documents_dataset_id_is_a_recorded_dataset_documents_id
     """
     The join the whole Solr file step rests on, pinned against real answers
 
-    `record_solr_file_access` places each answer by looking its `dataset_id` up in
-    the batch it asked for, which only works because a File document's `dataset_id`
-    is character-for-character the `id` the dataset document published --
+    `record_solr_file_access` places each answer by looking its `dataset_id` up
+    among the ESGF ids it asked about, which only works because a File document's
+    `dataset_id` is character-for-character the `id` the dataset document published --
     `<instance_id>|<data_node>`, node suffix and all. If ESGF ever changed either
     spelling, every file would land nowhere and this is where it would be caught.
     """

@@ -272,7 +272,7 @@ class DataAccessPayload:
     Both empty is the honest answer for a document that says nothing about files,
     which is every Solr *dataset* document: neither classic ESGF-1 nor the 1.5 bridge
     publishes per-file URLs at dataset level, so those are filled in by a separate
-    `type=File` request (see [esmporium.db.record_solr_file_access][]). ESGF-NG STAC
+    `type=File` request (see [esmporium.db.fetch_solr_file_access][]). ESGF-NG STAC
     carries its files in the item's `assets`, so its parser fills these in with no
     extra request.
     """
@@ -332,7 +332,7 @@ class ParsedDocument:
 
     Empty for every Solr dataset document, because Solr publishes no per-file
     information at dataset level; those arrive through
-    [esmporium.db.record_solr_file_access][] instead. ESGF-NG STAC carries them in
+    [esmporium.db.fetch_solr_file_access][] instead. ESGF-NG STAC carries them in
     the item's `assets`, so its parser fills these in for free.
 
     **These describe the single dataset version this document is about.** A parser
@@ -431,8 +431,7 @@ class FileResultProcessor(Protocol):
 
     The file-level mirror of [ResultProcessor][(m).ResultProcessor], with the same
     shape and the same division of labour: `search` fetches, pages and parses, and
-    the database layer supplies the callback that writes
-    (see [esmporium.db.build_file_result_processor][]).
+    the callback decides what to do with each page as it arrives.
     """
 
     def __call__(
