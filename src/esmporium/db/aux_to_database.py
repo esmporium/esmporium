@@ -40,10 +40,10 @@ from esmporium.db.database_catalogue import (
     resolve_dataset_ref,
     to_catalogue_entry,
 )
-from esmporium.db.results_to_database import (
-    build_result_processor,
-    check_engine_is_configured,
+from esmporium.db.file_access_to_database import (
+    build_result_processor_with_file_access,
 )
+from esmporium.db.results_to_database import check_engine_is_configured
 from esmporium.db.schema import (
     AuxLinkSource,
     AuxLinkStatus,
@@ -179,7 +179,8 @@ def find_aux_by_id(  # noqa: PLR0913 - one argument per thing a walk has to be t
         Told about each search call
 
     searcher
-        Searches and saves, in place of a real search
+        Searches and saves, in place of a real search. `None`, the default, really
+        searches and saves the aux datasets' files as well.
 
     fixes
         [AuxFix][esmporium.fixes.AuxFix]es: an input a fix covers is linked to the
@@ -300,7 +301,12 @@ def _real_searcher(
     client: httpx.Client | None,
     api_call_observer: SearchAPICallObserver | None,
 ) -> AuxSearcher:
-    """Get the searcher which really asks ESGF, saving what comes back"""
+    """
+    Get the searcher which really asks ESGF, saving what comes back with its files
+
+    The files are saved too, so that a linked aux version can be downloaded without
+    searching for it again.
+    """
 
     def search(session: Session, query: Query) -> None:
         search_single_project(
@@ -308,7 +314,9 @@ def _real_searcher(
             selector,
             client=client,
             api_call_observer=api_call_observer,
-            processor=build_result_processor(session),
+            processor=build_result_processor_with_file_access(
+                session, client=client, api_call_observer=api_call_observer
+            ),
             warn_on_pagination=False,
         )
 
