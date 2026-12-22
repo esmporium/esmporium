@@ -518,14 +518,53 @@ def _load_ranker(value: object) -> Ranker:
     raise NotARankerError(value)
 
 
-def _validate_rankers(value: object) -> tuple[Ranker, ...]:
+def validate_rankers(value: object) -> tuple[Any, ...]:
+    """
+    Get a tuple of rankers from rankers or their stored forms
+
+    Duck-typed: anything with `rank` and `describe` is accepted, so aux rankers, whose
+    `rank` takes the data version as well, are stored the same way.
+
+    Parameters
+    ----------
+    value
+        A sequence of rankers, or of their stored forms
+
+    Returns
+    -------
+    :
+        The rankers
+
+    Raises
+    ------
+    NotARankerError
+        `value` is not a sequence, or one of its entries is not a ranker
+    """
     if not isinstance(value, (list, tuple)):
         raise NotARankerError(value)
 
     return tuple(_load_ranker(each) for each in value)
 
 
-def _serialise_rankers(value: tuple[Ranker, ...]) -> list[dict[str, Any]]:
+def serialise_rankers(value: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """
+    Write rankers down, each with the class to rebuild it as
+
+    Parameters
+    ----------
+    value
+        The rankers
+
+    Returns
+    -------
+    :
+        One mapping per ranker: its fields, plus [RANKER_TYPE_KEY][(m).RANKER_TYPE_KEY]
+
+    Raises
+    ------
+    NotSerialisableRankerError
+        One of them is not a pydantic model
+    """
     written = []
     for ranker in value:
         if not isinstance(ranker, BaseModel):
@@ -544,8 +583,8 @@ def _serialise_rankers(value: tuple[Ranker, ...]) -> list[dict[str, Any]]:
 
 Rankers = Annotated[
     tuple[Ranker, ...],
-    PlainValidator(_validate_rankers),
-    PlainSerializer(_serialise_rankers),
+    PlainValidator(validate_rankers),
+    PlainSerializer(serialise_rankers),
 ]
 """
 Field type for holding rankers on a pydantic model

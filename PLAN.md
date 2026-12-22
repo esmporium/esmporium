@@ -192,6 +192,7 @@ the constraint at once.
 | [#99](https://github.com/esmporium/esmporium/pull/99) | version pinning: `DatasetRef` and `VersionPin` on the requirement, applied in `find` (never sent to the search, never to parents); `VersionFilter` replaced by `allow_retracted`; `one_version_only`; `FoundDatasets`; `SolveResult.version_pins()` and `notes`; `newest_first` ordering, also for parent versions | 16 | done |
 | [#100](https://github.com/esmporium/esmporium/pull/100) | `ParentVersionFix` and `PARENT_VERSION_FIXES`: which release of the parent a child's link uses, applied by `find_parents_by_id(parent_version_fixes=)` and recorded as `ParentVersionChoice.FIXED` | 16 | done |
 | [#101](https://github.com/esmporium/esmporium/pull/101) | `prefer` → `rank`: an ordered tuple of rankers stored by import path (`FacetRank`, your own), `version_rank` in `find` (`NewestVersion`, `LatestFirst`), ties reported never broken silently, `one_version_only` → `version_rank=()`, `facet_checks.py` | 17 | done |
+| [#102](https://github.com/esmporium/esmporium/pull/102) | **18a** — aux links in the database: `DatasetVersionAuxLink` (one per data version and aux variable, `FOUND` / `NONE_FOUND` / `AMBIGUOUS`), injectable `AuxLinker`s (`SameRun`, `SameModelGrid`) with `AuxRanker`s offered, `find_aux_by_id` with one narrow search per model, grid and variable; `scripts/find_aux_demo.py` | 18 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned

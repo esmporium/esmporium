@@ -2223,6 +2223,102 @@ class DatasetParentLink(EsmporiumBase, table=True):
     """
 
 
+class AuxLinkStatus(str, Enum):
+    """
+    What looking for a data version's aux dataset found
+    """
+
+    FOUND = "found"
+    """One aux version is linked"""
+
+    NONE_FOUND = "none_found"
+    """
+    The linker looked and accepted nothing
+
+    Recorded, so that "looked, nothing" is not confused with "never looked", as
+    [ParentResolution][esmporium.db.schema.ParentResolution] does for parents.
+    """
+
+    AMBIGUOUS = "ambiguous"
+    """
+    The linker accepted several and nothing it was given chose between them
+
+    The linker does not choose by itself: the user re-links with a ranking.
+    """
+
+
+class AuxLinkSource(str, Enum):
+    """
+    What decided an aux link
+    """
+
+    LINKER = "linker"
+    """An [AuxLinker][esmporium.requirements.AuxLinker]'s rule"""
+
+    FIX = "fix"
+    """A fix, which a person wrote"""
+
+
+class DatasetVersionAuxLink(EsmporiumBase, table=True):
+    """
+    Which aux dataset version goes with a data version, for one aux variable
+
+    A data version's cell areas or land fraction, e.g. UKESM1-0-LL 1pctCO2 `nbp`
+    v20190627's `sftlf` is UKESM1-0-LL piControl `sftlf` v20190705. File headers name
+    the aux *variable* (`cell_measures = "area: areacella"`) and never the dataset, so a
+    link is a linker's answer, recorded once by
+    [find_aux_by_id][esmporium.db.find_aux_by_id], as a parent link is the parent
+    matchers' answer. A solve only reads it.
+
+    One link per data version and aux variable: the unique key is what makes "two aux
+    versions for one variable" impossible.
+    """
+
+    __table_args__ = (UniqueConstraint("dataset_version_id", "aux_variable"),)
+
+    # See the note on `Dataset.model_config`.
+    model_config = {"validate_assignment": True}
+
+    id: int | None = Field(default=None, primary_key=True)
+    """Surrogate key; assigned by the database"""
+
+    dataset_version_id: int = Field(foreign_key="datasetversion.id", index=True)
+    """The data version this link is for"""
+
+    aux_variable: str = Field(index=True)
+    """The aux variable looked for, e.g. `sftlf`"""
+
+    status: AuxLinkStatus = Field(sa_type=AutoString, index=True)
+    """What was found. See [AuxLinkStatus][esmporium.db.schema.AuxLinkStatus]."""
+
+    aux_dataset_version_id: int | None = Field(
+        default=None, foreign_key="datasetversion.id", index=True
+    )
+    """The linked aux version; set only when `status` is `FOUND`"""
+
+    linker: str
+    """
+    The linker which decided, as stored JSON: its import path and its fields
+
+    So a link says which policy made it, and re-linking with another can be noticed.
+    """
+
+    basis: str
+    """The linker's own words for why, for explanations"""
+
+    candidates: int
+    """How many candidates the linker accepted before choosing"""
+
+    tied_dataset_version_ids: str = "[]"
+    """The versions still tied, as a JSON list, when `status` is `AMBIGUOUS`"""
+
+    source: AuxLinkSource = Field(sa_type=AutoString)
+    """What decided. See [AuxLinkSource][esmporium.db.schema.AuxLinkSource]."""
+
+    recorded_at: datetime.datetime = Field(default_factory=_utcnow)
+    """When the link was recorded"""
+
+
 def _axis_columns(axis: TimeAxis) -> tuple[str, str | None]:
     """
     Get the `units` and `calendar` columns for an axis
