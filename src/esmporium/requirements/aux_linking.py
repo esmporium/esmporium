@@ -17,13 +17,15 @@ only reads the link.
   SameRun()        accepts: same model, grid, experiment, variant
                    (CMIP5: same model, grid, experiment, physics index; fx is r0i0pN)
   SameModelGrid()  accepts: same model and grid label     ← the default
+                   ranked by default: closest run, then fx, then newest version
   both:  rank=()  → 1 accepted: linked   2+ accepted: AMBIGUOUS
          rank=(…) → ranked, linked if one is best, AMBIGUOUS if still tied
 ```
 
-The built-in linkers choose nothing by themselves. Ready-made rankings are offered,
-never applied unless passed: [CLOSEST_FIRST][(m).CLOSEST_FIRST],
-[NEWEST_VERSION][(m).NEWEST_VERSION] and [FX_FIRST][(m).FX_FIRST].
+`SameRun` ranks nothing unless given a ranking. `SameModelGrid` ranks by
+[CLOSEST_FIRST][(m).CLOSEST_FIRST], then [FX_FIRST][(m).FX_FIRST], then
+[NEWEST_VERSION][(m).NEWEST_VERSION] unless given another; pass `rank=()` to rank
+nothing.
 
 Linkers and their rankers are pydantic models, stored by import path, so a user's own
 is a class in their own package; as for [Ranker][esmporium.requirements.Ranker], editing
@@ -37,7 +39,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, PlainSerializer, PlainValidator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, PlainValidator
 
 from esmporium.datasets import newest_first
 from esmporium.formatting import readable_list
@@ -383,15 +385,22 @@ class SameModelGrid(BaseModel):
 
     Variant, physics index, institution, experiment and frequency may all differ. The
     default linker: one aux version often serves many data versions (UKESM1-0-LL's
-    piControl `sftlf` for every experiment). Usually ambiguous without a ranking,
-    because aux is often published per experiment; pass
-    `rank=(*CLOSEST_FIRST, *NEWEST_VERSION)` to prefer the data's own run.
+    piControl `sftlf` for every experiment). Aux is often published per experiment
+    (ACCESS-CM2 publishes `areacella` for 84), so many candidates are usually
+    accepted, and the default ranking prefers the data's own run.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    rank: AuxRankers = ()
-    """How to break a tie among accepted candidates; none by default, so ties stay"""
+    rank: AuxRankers = Field(
+        default_factory=lambda: (*CLOSEST_FIRST, *FX_FIRST, *NEWEST_VERSION)
+    )
+    """
+    How to break a tie among accepted candidates
+
+    By default the closest run first, then fixed fields, then the newest version. Pass
+    `()` to rank nothing, so that every tie is reported as `AMBIGUOUS`.
+    """
 
     def link(
         self, data: CatalogueEntry, candidates: Sequence[CatalogueEntry]

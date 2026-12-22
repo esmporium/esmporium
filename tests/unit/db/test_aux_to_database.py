@@ -135,7 +135,7 @@ def test_ambiguous_is_recorded_with_its_ties(engine, data, a_dataset_version):
         a_dataset_version, [sftlf("piControl"), sftlf("historical")]
     )
     with Session(engine) as session:
-        run(session, data[:1], searcher)
+        run(session, data[:1], searcher, linker=SameModelGrid(rank=()))
         link = link_of(session, data[0])
 
     assert link.status == AuxLinkStatus.AMBIGUOUS
@@ -145,7 +145,7 @@ def test_ambiguous_is_recorded_with_its_ties(engine, data, a_dataset_version):
 def test_relink_replaces_ambiguous(engine, data, a_dataset_version):
     searcher = FakeSearcher(a_dataset_version, [sftlf("piControl"), sftlf("1pctCO2")])
     with Session(engine) as session:
-        run(session, data[:1], searcher)
+        run(session, data[:1], searcher, linker=SameModelGrid(rank=()))
         assert link_of(session, data[0]).status == AuxLinkStatus.AMBIGUOUS
 
         run(session, data[:1], searcher, linker=SameModelGrid(rank=CLOSEST_FIRST))

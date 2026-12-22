@@ -244,11 +244,15 @@ the linker a ranking (step 17's `Ranker` protocol):
               (variant, physics, institution, experiment, frequency)
               (CMIP5 has no grid label: same model)
 
-  both:  rank=()  by default  → 1 accepted: linked   2+ accepted: AMBIGUOUS
-         rank=(...)           → ranked, linked if one is best, AMBIGUOUS if still tied
+  SameRun()        rank=() by default
+  SameModelGrid()  rank=(*CLOSEST_FIRST, *FX_FIRST, *NEWEST_VERSION) by default
+
+  rank=()     → 1 accepted: linked   2+ accepted: AMBIGUOUS
+  rank=(...)  → ranked, linked if one is best, AMBIGUOUS if still tied
 ```
 
-Ready-made rankings are offered, never applied unless passed:
+Ready-made rankings (`SameModelGrid()` applies all three, in this order, unless given
+another `rank`):
 
 ```text
   CLOSEST_FIRST     same experiment and variant, then same experiment, then same
@@ -258,7 +262,8 @@ Ready-made rankings are offered, never applied unless passed:
 ```
 
 ```python
-find_aux_by_id(engine, inputs)                                   # SameModelGrid(), no ranking
+find_aux_by_id(engine, inputs)                                   # SameModelGrid(), default ranking
+find_aux_by_id(engine, inputs, linker=SameModelGrid(rank=()))    # no ranking
 find_aux_by_id(engine, inputs, linker=SameRun(rank=NEWEST_VERSION))
 find_aux_by_id(engine, inputs, linker=SameModelGrid(rank=(
     NotPaleo(),                                                  # a user's Ranker
@@ -271,9 +276,10 @@ find_aux_by_id(engine, inputs, linker=MyLinker(...))             # fully your ow
 every data version whose accepted candidates are copies is `AMBIGUOUS`. For `tas` →
 `areacella` under `SameModelGrid()` that is roughly a quarter of datasets, and under
 `SameRun()` every aux dataset with two non-retracted versions (e.g. NorCPM1's two
-`latest` versions). That is the intended outcome: the solve reports them as
-`ambiguous`, listed, and the user re-links with the ranking they want. The demo
-script and the use cases pass `CLOSEST_FIRST` and `NEWEST_VERSION` explicitly.
+`latest` versions). So `SameModelGrid()` ranks by default (closest run, then fixed
+fields, then newest version); a tie left after that is reported as `ambiguous`, and
+the user re-links with the ranking they want. `SameRun()` still ranks nothing by
+default.
 
 **One link per data version and aux variable** (unique in the table). A database
 holds one linking policy at a time ([A20](#decisions)): re-running `find_aux_by_id`
