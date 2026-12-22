@@ -14,7 +14,7 @@ import pytest
 
 from esmporium.requirements import (
     CLOSEST_FIRST,
-    FIXED_FIRST,
+    FX_FIRST,
     NEWEST_VERSION,
     SameModelGrid,
     SameRun,
@@ -165,7 +165,7 @@ def test_fixed_first_prefers_fx(entry, nbp):
     monthly = entry(10, "1pctCO2", reporting_interval="mon")
     fixed = entry(11, "1pctCO2")
 
-    assert SameRun(rank=FIXED_FIRST).link(nbp, [monthly, fixed]).chosen is fixed
+    assert SameRun(rank=FX_FIRST).link(nbp, [monthly, fixed]).chosen is fixed
 
 
 def test_injected_linker_round_trips():
