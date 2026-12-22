@@ -199,7 +199,7 @@ the constraint at once.
 | [#109](https://github.com/esmporium/esmporium/pull/109) | **19a** — no search request while the session holds a SQLite transaction: the file-access processor tells its observer after the page commits (and rolls a failed page back), `find_aux_by_id` and `find_parents_by_id` commit before each request; [the note on 19a to 19e](docs/further-background/deployment-fixes-19.md) | 19a | done |
 | [#105](https://github.com/esmporium/esmporium/pull/105) | **19b** — `find_parents_by_id` carries on past versions the facts provider could not read, listing them in `ParentWalkResult.without_facts`; `NoParentFactsProviderError` only when no provider was given | 19b | done |
 | [#106](https://github.com/esmporium/esmporium/pull/106) | **19c** — `find_aux_by_id`'s default search saves the aux datasets' files | 19c | done |
-| [#107](https://github.com/esmporium/esmporium/pull/107) | **19d** — `SameModelGrid()` ranks by `CLOSEST_FIRST`, `FIXED_FIRST`, `NEWEST_VERSION` by default | 19d | done |
+| [#107](https://github.com/esmporium/esmporium/pull/107) | **19d** — `SameModelGrid()` ranks by `CLOSEST_FIRST`, `FX_FIRST`, `NEWEST_VERSION` by default | 19d | done |
 | [#108](https://github.com/esmporium/esmporium/pull/108) | **19e** — `build_health_selector` skips a host with 3 failed calls and none successful in the last day (`skip_after_failures`, `skip_within`); `aggregate_host_health(since=)`, `get_failing_hosts` | 19e | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
