@@ -121,6 +121,7 @@ interpreted.
 | 16 | Version pinning | 3 | — | done · [#99](https://github.com/esmporium/esmporium/pull/99) |
 | 17 | Rework `prefer` | 3 | 16 | done · [#101](https://github.com/esmporium/esmporium/pull/101) |
 | 18 | `Aux` | 3 | — | done · [#102](https://github.com/esmporium/esmporium/pull/102), [#103](https://github.com/esmporium/esmporium/pull/103), [#104](https://github.com/esmporium/esmporium/pull/104) |
+| **19a–19e** | Library fixes found while deploying step 19 | 4 | 18 | done · [#109](https://github.com/esmporium/esmporium/pull/109), [#105](https://github.com/esmporium/esmporium/pull/105) to [#108](https://github.com/esmporium/esmporium/pull/108) |
 | 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | ready |
 | 20 | Data loading | 4 | — | needs a design pass first |
 | 21 | Dataset clash handling | 4 | — | ready |
@@ -195,6 +196,11 @@ the constraint at once.
 | [#102](https://github.com/esmporium/esmporium/pull/102) | **18a** — aux links in the database: `DatasetVersionAuxLink` (one per data version and aux variable, `FOUND` / `NONE_FOUND` / `AMBIGUOUS`), injectable `AuxLinker`s (`SameRun`, `SameModelGrid`) with `AuxRanker`s offered, `find_aux_by_id` with one narrow search per model, grid and variable; `scripts/find_aux_demo.py` | 18 | done |
 | [#103](https://github.com/esmporium/esmporium/pull/103) | **18b** — `Aux` in requirements: `Aux(variable, required)`, `with_aux`, aux roles below their leaf (`nbp.sftlf`, `control.nbp.sftlf`), `Catalogue.aux_of`, `NEEDS_FIND_AUX` with `find_aux_by_id_inputs`, `SolveResult.missing_aux`; `atmos`/`land`/`ocean` helpers and use cases 13 and 19; the 15b-18 plan docs moved into design notes | 18 | done |
 | [#104](https://github.com/esmporium/esmporium/pull/104) | **18c** — `AuxFix` and `AUX_FIXES`: applied by `find_aux_by_id(fixes=)` before any linker, recorded with `source=FIX` and the fix's `why` | 18 | done |
+| [#109](https://github.com/esmporium/esmporium/pull/109) | **19a** — no search request while the session holds a SQLite transaction: the file-access processor tells its observer after the page commits (and rolls a failed page back), `find_aux_by_id` and `find_parents_by_id` commit before each request; [the note on 19a to 19e](docs/further-background/deployment-fixes-19.md) | 19a | done |
+| [#105](https://github.com/esmporium/esmporium/pull/105) | **19b** — `find_parents_by_id` carries on past versions the facts provider could not read, listing them in `ParentWalkResult.without_facts`; `NoParentFactsProviderError` only when no provider was given | 19b | done |
+| [#106](https://github.com/esmporium/esmporium/pull/106) | **19c** — `find_aux_by_id`'s default search saves the aux datasets' files | 19c | done |
+| [#107](https://github.com/esmporium/esmporium/pull/107) | **19d** — `SameModelGrid()` ranks by `CLOSEST_FIRST`, `FX_FIRST`, `NEWEST_VERSION` by default | 19d | done |
+| [#108](https://github.com/esmporium/esmporium/pull/108) | **19e** — `build_health_selector` skips a host with 3 failed calls and none successful in the last day (`skip_after_failures`, `skip_within`); `aggregate_host_health(since=)`, `get_failing_hosts` | 19e | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned

@@ -1942,7 +1942,12 @@ def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_pare
                 result.version_decisions.append(decision)
 
     if check_until_exists and until_experiment:
-        for project in _projects_to_check(session, dataset_version_ids):
+        projects = _projects_to_check(session, dataset_version_ids)
+        # Ended before any request, here and before each search below: on a SQLite
+        # engine every transaction holds the write lock, and an observer which records
+        # each request through its own session would wait on it until it timed out.
+        session.commit()
+        for project in projects:
             check_until_experiments_exist(
                 until_experiment,
                 project,
@@ -2014,6 +2019,7 @@ def _walk(  # noqa: PLR0913, PLR0912, PLR0915 - every argument is one `find_pare
             for item in plan:
                 searched.add(item.parent)
                 result.searched.append(item.parent)
+                session.commit()
                 searcher(session, item)
 
             # The ancestors are stored now, so what was waiting on them can be linked.
