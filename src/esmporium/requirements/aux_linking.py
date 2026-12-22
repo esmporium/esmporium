@@ -23,7 +23,7 @@ only reads the link.
 
 The built-in linkers choose nothing by themselves. Ready-made rankings are offered,
 never applied unless passed: [CLOSEST_FIRST][(m).CLOSEST_FIRST],
-[NEWEST_VERSION][(m).NEWEST_VERSION] and [FIXED_FIRST][(m).FIXED_FIRST].
+[NEWEST_VERSION][(m).NEWEST_VERSION] and [FX_FIRST][(m).FX_FIRST].
 
 Linkers and their rankers are pydantic models, stored by import path, so a user's own
 is a class in their own package; as for [Ranker][esmporium.requirements.Ranker], editing
@@ -474,7 +474,7 @@ class AuxNewestVersion(BaseModel):
         return "newest version of each aux dataset first"
 
 
-class FixedFirst(BaseModel):
+class FxFirst(BaseModel):
     """
     Rank fixed fields (`fx`) before time-varying aux, where a run publishes both
     """
@@ -491,7 +491,7 @@ class FixedFirst(BaseModel):
 
     def describe(self) -> str:
         """Say what this ranks by"""
-        return "fixed fields first"
+        return "fx (time-invariant) fields first"
 
 
 CLOSEST_FIRST: tuple[AuxRanker, ...] = (Closeness(),)
@@ -500,7 +500,7 @@ CLOSEST_FIRST: tuple[AuxRanker, ...] = (Closeness(),)
 NEWEST_VERSION: tuple[AuxRanker, ...] = (AuxNewestVersion(),)
 """Newest of one aux dataset's versions"""
 
-FIXED_FIRST: tuple[AuxRanker, ...] = (FixedFirst(),)
+FX_FIRST: tuple[AuxRanker, ...] = (FxFirst(),)
 """Fixed fields before time-varying aux (CMIP7 publishes monthly `areacello`)"""
 
 DEFAULT_AUX_LINKER: Any = SameModelGrid()
