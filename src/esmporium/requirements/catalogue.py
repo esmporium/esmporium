@@ -1295,6 +1295,65 @@ class ParentLookup:
             raise ValueError(msg)
 
 
+class AuxStatus(str, Enum):
+    """
+    What a data version's recorded aux link says, as a requirement reads it
+    """
+
+    NOT_LOOKED_FOR = "not_looked_for"
+    """No link is recorded: [find_aux_by_id][esmporium.db.find_aux_by_id] has not run"""
+
+    FOUND = "found"
+    """One aux version is linked, and it counts"""
+
+    NONE_FOUND = "none_found"
+    """The linker looked and accepted nothing"""
+
+    AMBIGUOUS = "ambiguous"
+    """The linker accepted several and nothing chose between them"""
+
+    NO_USABLE_VERSION = "no_usable_version"
+    """The linked aux version is retracted, and the lookup does not allow that"""
+
+
+@dataclass(frozen=True)
+class AuxLookup:
+    """
+    What looking up a data version's aux found
+    """
+
+    status: AuxStatus
+    """What the link says"""
+
+    aux: CatalogueEntry | None = None
+    """The linked aux version, when `status` is `FOUND`"""
+
+    basis: str = ""
+    """The linker's words for why, from the link"""
+
+    tied: tuple[int, ...] = ()
+    """The aux version ids still tied, when `status` is `AMBIGUOUS`"""
+
+
+@dataclass(frozen=True)
+class RecordedAuxLink:
+    """
+    An aux link as [InMemoryCatalogue][(m).InMemoryCatalogue] holds one
+    """
+
+    status: AuxStatus
+    """What the linker decided. Not `NOT_LOOKED_FOR`: that is a link not held."""
+
+    aux_id: int | None = None
+    """The linked aux version's entry ID, when `status` is `FOUND`"""
+
+    basis: str = ""
+    """The linker's words for why"""
+
+    tied: tuple[int, ...] = ()
+    """The tied entry IDs, when `status` is `AMBIGUOUS`"""
+
+
 class Catalogue(Protocol):
     """
     Every dataset we have, and what is known about them
@@ -1400,6 +1459,39 @@ class Catalogue(Protocol):
 
         DatasetRefMismatchError
             Its ID names a dataset its filters do not
+        """
+        ...
+
+    def aux_of(
+        self,
+        entry: CatalogueEntry,
+        variable: str,
+        *,
+        allow_retracted: bool = False,
+        needs_facets: Collection[str] | None = None,
+    ) -> AuxLookup:
+        """
+        Get the aux version linked to a data version, for one aux variable
+
+        Parameters
+        ----------
+        entry
+            The data version
+
+        variable
+            The aux variable
+
+        allow_retracted
+            Whether a retracted linked aux version counts. The link names the
+            version, and this is a check on it rather than a choice.
+
+        needs_facets
+            The facets the caller will ask the aux about
+
+        Returns
+        -------
+        :
+            What the link says
         """
         ...
 
@@ -1542,6 +1634,13 @@ class InMemoryCatalogue:
     axes
 
     Absent, or empty, when nothing has recorded it.
+    """
+
+    aux_links: Mapping[tuple[int, str], RecordedAuxLink] = field(default_factory=dict)
+    """
+    (Data entry ID, aux variable) -> the link recorded for it
+
+    Absent is "nobody has looked", which a solve reports as `NEEDS_FIND_AUX`.
     """
 
     own_branches: Mapping[int, OwnBranch] = field(default_factory=dict)
@@ -1734,6 +1833,52 @@ class InMemoryCatalogue:
             for entry in self.entries
         }
         return resolve_against(ref, columns)
+
+    def aux_of(
+        self,
+        entry: CatalogueEntry,
+        variable: str,
+        *,
+        allow_retracted: bool = False,
+        needs_facets: Collection[str] | None = None,
+    ) -> AuxLookup:
+        """
+        Get the aux version linked to a data version, as `aux_links` records it
+
+        Parameters
+        ----------
+        entry
+            The data version. Only its `id` is read.
+
+        variable
+            The aux variable
+
+        allow_retracted
+            Whether a retracted linked aux version counts
+
+        needs_facets
+            Honoured, as for [find][(c).find]
+
+        Returns
+        -------
+        :
+            What the link says
+        """
+        recorded = self.aux_links.get((entry.id, variable))
+        if recorded is None:
+            return AuxLookup(AuxStatus.NOT_LOOKED_FOR)
+
+        if recorded.status is not AuxStatus.FOUND:
+            return AuxLookup(recorded.status, basis=recorded.basis, tied=recorded.tied)
+
+        aux = next(each for each in self.entries if each.id == recorded.aux_id)
+        if aux.retracted and not allow_retracted:
+            return AuxLookup(AuxStatus.NO_USABLE_VERSION, aux, basis=recorded.basis)
+
+        if needs_facets is not None:
+            aux = _narrowed(aux, needs_facets)
+
+        return AuxLookup(AuxStatus.FOUND, aux, basis=recorded.basis)
 
     def parent_of(
         self,

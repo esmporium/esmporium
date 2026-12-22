@@ -1,5 +1,7 @@
 # Ground truth for steps 15b to 18
 
+Kept from the plan for steps 15b to 18 as the record behind its decisions; the measurements are dated and will drift.
+
 What live ESGF looked like when this plan was written, and how it was measured, so
 any number in the other docs can be re-checked.
 
@@ -208,7 +210,7 @@ The variable is named; the dataset never is. Read from local copies with
 
 ## Branch point vs first time bound
 
-For [C2](15c-spans-from-branch-point.md#decisions). Measured 2026-12-17.
+For [C2](spans-from-branch-point.md#decisions). Measured 2026-12-17.
 
 **Method.** ESGF Solr (`esg-dn1.nsc.liu.se`, distributed), `type=File`, CMIP6, Amon
 `tas`, `experiment_id` abrupt-4xCO2 and 1pctCO2, `latest=true`, `retracted=false`.

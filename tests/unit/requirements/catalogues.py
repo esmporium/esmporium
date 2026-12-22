@@ -22,6 +22,7 @@ from esmporium.requirements import (
     InMemoryCatalogue,
     OwnBranch,
     ParentDeclaration,
+    RecordedAuxLink,
 )
 
 MONTHLY_AXIS = TimeAxis(TimeUnits(TimeStep.MONTHS))
@@ -127,12 +128,13 @@ def branched_at(
     )
 
 
-def catalogue_with_time_info(
+def catalogue_with_time_info(  # noqa: PLR0913 - one argument per thing recorded
     entries: tuple[CatalogueEntry, ...],
     parents: Mapping[int, int | None] | None = None,
     time_ranges: Mapping[int, TimeRangeRecord] | None = None,
     branch_points: Mapping[int, BranchPoint] | None = None,
     own_branches: Mapping[int, OwnBranch] | None = None,
+    aux_links: Mapping[tuple[int, str], RecordedAuxLink] | None = None,
 ) -> InMemoryCatalogue:
     """
     Get an in-memory catalogue which knows one range and one branch point per entry
@@ -159,6 +161,9 @@ def catalogue_with_time_info(
     own_branches
         Entry ID -> what it says about where it branched, from its own header
 
+    aux_links
+        (Entry ID, aux variable) -> the aux link recorded for it
+
     Returns
     -------
     :
@@ -174,6 +179,7 @@ def catalogue_with_time_info(
             entry_id: (each,) for entry_id, each in (branch_points or {}).items()
         },
         own_branches=dict(own_branches or {}),
+        aux_links=dict(aux_links or {}),
     )
 
 

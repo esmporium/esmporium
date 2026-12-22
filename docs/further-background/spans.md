@@ -1,5 +1,7 @@
 # Step 15b: `Spans`, a check on one dataset's own length
 
+**As built** in [#96](https://github.com/esmporium/esmporium/pull/96), as planned below.
+
 ## Why
 
 Transient ERF (`09-erf-transient`) compares each year of piClim-histall with the
@@ -50,7 +52,7 @@ reduces to containment.
 (d) is different in kind: where an experiment "starts" is the branch point, which
 only a lineage has. It is closer to `Covers` than to this. **Decided: (d) is wanted,
 as its own constraint, in its own PR straight after this one**:
-[15c-spans-from-branch-point.md](15c-spans-from-branch-point.md). Keeping it separate keeps 15b
+[15c-spans-from-branch-point.md](spans-from-branch-point.md). Keeping it separate keeps 15b
 free of branch points, so 15b needs no parents found and no headers read.
 
 ## The shape
@@ -230,7 +232,7 @@ in `standard`, which `TimePoint.plus` already handles by anchoring.
 ## What the real data says
 
 Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record times
-(details in [ground-truth.md](ground-truth.md#spans)):
+(details in [ground-truth.md](esgf-measurements-2026-12.md#spans)):
 
 | | datasets | with times on the record | length (years) |
 |---|---|---|---|
@@ -280,7 +282,7 @@ Measured 2026-12-17, CMIP6 Amon, latest and not retracted, from search-record ti
 ## Not in this PR
 
 - "From the start" (d): step 15c,
-  [15c-spans-from-branch-point.md](15c-spans-from-branch-point.md).
+  [15c-spans-from-branch-point.md](spans-from-branch-point.md).
 - `at_most` (see [S3](#decisions)).
 - A relative length (`at_least_as_long_as="self"`, see [S2](#decisions)).
 - A string shorthand for lengths (`at_least="30 years"`): the TODO in `covers.py`

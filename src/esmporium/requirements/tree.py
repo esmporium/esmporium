@@ -61,7 +61,13 @@ from esmporium.requirements.ranking import (
     Ranker,
     Rankers,
 )
-from esmporium.requirements.relations import Ancestors, Relation, Sibling
+from esmporium.requirements.relations import (
+    Ancestors,
+    Aux,
+    Relation,
+    Sibling,
+    check_aux_roles,
+)
 from esmporium.requirements.roles import ROLE_SEPARATOR, check_role
 
 NODE_MODEL_CONFIG = ConfigDict(frozen=True, extra="forbid")
@@ -562,6 +568,16 @@ class Leaf(BaseModel):
     ancestor, found by matching facets instead.
     """
 
+    aux: tuple[Aux, ...] = ()
+    """
+    The aux datasets this dataset needs: cell areas, land or sea fractions
+
+    Set them with [with_aux][(m).Leaf.with_aux], which can also be called on a node
+    above the leaf. Each fills a role below this leaf's, e.g. `nbp.sftlf`, and below
+    each member of its lineage too unless
+    [Aux.for_lineage][esmporium.requirements.Aux.for_lineage] says not.
+    """
+
     constraints: Constraints = ()
     """
     Judgements this dataset has to pass, beyond matching the query
@@ -585,6 +601,36 @@ class Leaf(BaseModel):
     @classmethod
     def _valid_role(cls, value: str) -> str:
         return check_role(value)
+
+    @model_validator(mode="after")
+    def _aux_roles_are_distinct(self) -> Leaf:
+        check_aux_roles(self.role, self.aux)
+        return self
+
+    def with_aux(self, *aux: Aux) -> Leaf:
+        """
+        Add aux datasets this leaf's dataset needs
+
+        Adds rather than replaces, as [with_constraints][(m).Leaf.with_constraints]
+        does.
+
+        Parameters
+        ----------
+        aux
+            The aux to add
+
+        Returns
+        -------
+        :
+            Updated leaf
+
+        Raises
+        ------
+        DuplicateAuxRoleError
+            Two aux would be filed under one role
+        """
+        added = check_aux_roles(self.role, (*self.aux, *aux))
+        return self.model_copy(update={"aux": added})
 
     @model_validator(mode="after")
     def _query_sets_a_facet(self) -> Leaf:
@@ -838,6 +884,27 @@ class AllOf(BaseModel):
         """
         return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
 
+    def with_aux(self, *aux: Aux) -> AllOf:
+        """
+        Add aux datasets every leaf below this node needs
+
+        Parameters
+        ----------
+        aux
+            The aux to add, to each leaf
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        DuplicateAuxRoleError
+            Two aux of one leaf would be filed under one role
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_aux(*aux))
+
     def with_constraints(self, *constraints: AnyConstraint) -> AllOf:
         """
         Add judgements every leaf below this node has to pass
@@ -960,6 +1027,27 @@ class AnyOf(BaseModel):
         """
         return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
 
+    def with_aux(self, *aux: Aux) -> AnyOf:
+        """
+        Add aux datasets every leaf below this node needs
+
+        Parameters
+        ----------
+        aux
+            The aux to add, to each leaf
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        DuplicateAuxRoleError
+            Two aux of one leaf would be filed under one role
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_aux(*aux))
+
     def with_constraints(self, *constraints: AnyConstraint) -> AnyOf:
         """
         Add judgements every leaf below this node, in every alternative, has to pass
@@ -1053,6 +1141,27 @@ class OptionalNode(BaseModel):
             `lineage`'s role is the role of a leaf below this node
         """
         return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
+
+    def with_aux(self, *aux: Aux) -> OptionalNode:
+        """
+        Add aux datasets every leaf below this node needs
+
+        Parameters
+        ----------
+        aux
+            The aux to add, to each leaf
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        DuplicateAuxRoleError
+            Two aux of one leaf would be filed under one role
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_aux(*aux))
 
     def with_constraints(self, *constraints: AnyConstraint) -> OptionalNode:
         """
@@ -1188,6 +1297,27 @@ class Scope(BaseModel):
             `lineage`'s role is the role of a leaf below this node
         """
         return apply_to_leaves(self, lambda each_leaf: each_leaf.with_lineage(lineage))
+
+    def with_aux(self, *aux: Aux) -> Scope:
+        """
+        Add aux datasets every leaf below this node needs
+
+        Parameters
+        ----------
+        aux
+            The aux to add, to each leaf
+
+        Returns
+        -------
+        :
+            Updated node
+
+        Raises
+        ------
+        DuplicateAuxRoleError
+            Two aux of one leaf would be filed under one role
+        """
+        return apply_to_leaves(self, lambda each_leaf: each_leaf.with_aux(*aux))
 
     def with_constraints(self, *constraints: AnyConstraint) -> Scope:
         """
@@ -1799,7 +1929,8 @@ def role_paths(node: Node) -> frozenset[str]:
 
         The paths a lineage adds come too, which is to say the one it files its last
         member under -- `control.field` for a leaf `field` with
-        `Ancestors(role="control")`.
+        `Ancestors(role="control")` -- and the paths its aux fill, `field.sftlf` and
+        `control.field.sftlf`.
 
     Raises
     ------
@@ -1810,10 +1941,17 @@ def role_paths(node: Node) -> frozenset[str]:
         `node` is not a node
     """
     if isinstance(node, Leaf):
-        if node.lineage is None:
-            return frozenset({node.role})
+        filled = {node.role: True}
+        if node.lineage is not None:
+            filled[f"{node.lineage.role}{ROLE_SEPARATOR}{node.role}"] = False
 
-        return frozenset({node.role, f"{node.lineage.role}{ROLE_SEPARATOR}{node.role}"})
+        paths = set(filled)
+        for each in node.aux:
+            for path, is_the_leaf in filled.items():
+                if is_the_leaf or each.for_lineage:
+                    paths.add(f"{path}{ROLE_SEPARATOR}{each.role_name}")
+
+        return frozenset(paths)
 
     if isinstance(node, AllOf):
         return distinct_role_paths(node.children)

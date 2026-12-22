@@ -27,10 +27,12 @@ from esmporium.datasets import (
 from esmporium.db.parents_to_database import preferred_parent_info
 from esmporium.db.results_to_database import flushed_id
 from esmporium.db.schema import (
+    AuxLinkStatus,
     Dataset,
     DatasetParentLink,
     DatasetRawDoc,
     DatasetVersion,
+    DatasetVersionAuxLink,
     DatasetVersionBranchPoint,
     DatasetVersionParentInfo,
     DatasetVersionTimeAxis,
@@ -46,6 +48,8 @@ from esmporium.query import (
 from esmporium.requirements import (
     DEFAULT_VERSION_RANK,
     AmbiguousVersions,
+    AuxLookup,
+    AuxStatus,
     CatalogueEntry,
     DatasetRef,
     FoundDatasets,
@@ -1195,6 +1199,95 @@ def own_branches(
     return answers
 
 
+def aux_of_version(  # noqa: PLR0913 - one argument per thing reading a row needs
+    session: Session,
+    entry: CatalogueEntry,
+    variable: str,
+    *,
+    allow_retracted: bool = False,
+    needs_facets: Collection[str] | None = None,
+    normalisers: Mapping[str, NormaliseFunc] = DEFAULT_NORMALISERS,
+    verbatim_normalisers: Mapping[str, NormaliseFunc] = VERBATIM_NORMALISERS,
+    project_query_map: Mapping[str, type[QueryProtocol]] = PROJECT_QUERY_MAP_DEFAULT,
+) -> AuxLookup:
+    """
+    Get the aux version a data version's recorded link names, for one aux variable
+
+    The session-level primitive behind
+    [DatabaseCatalogue.aux_of][(m).DatabaseCatalogue.aux_of].
+
+    Parameters
+    ----------
+    session
+        Session to read with
+
+    entry
+        The data version. Only its `id` is read.
+
+    variable
+        The aux variable
+
+    allow_retracted
+        Whether a retracted linked aux version counts
+
+    needs_facets
+        The facets the caller will ask the aux about
+
+    normalisers
+        How to flatten a stored raw document of each format
+
+    verbatim_normalisers
+        The same, keeping each document's own facet names
+
+    project_query_map
+        Mapping from projects to the query class which names their facets
+
+    Returns
+    -------
+    :
+        What the link says. See [AuxStatus][esmporium.requirements.AuxStatus].
+    """
+    link = session.exec(
+        select(DatasetVersionAuxLink).where(
+            col(DatasetVersionAuxLink.dataset_version_id) == entry.id,
+            col(DatasetVersionAuxLink.aux_variable) == variable,
+        )
+    ).one_or_none()
+    if link is None:
+        return AuxLookup(AuxStatus.NOT_LOOKED_FOR)
+
+    if link.status == AuxLinkStatus.NONE_FOUND:
+        return AuxLookup(AuxStatus.NONE_FOUND, basis=link.basis)
+
+    if link.status == AuxLinkStatus.AMBIGUOUS:
+        return AuxLookup(
+            AuxStatus.AMBIGUOUS,
+            basis=link.basis,
+            tied=tuple(json.loads(link.tied_dataset_version_ids)),
+        )
+
+    rows = list(
+        session.exec(
+            select(Dataset, DatasetVersion)
+            .join(DatasetVersion, col(DatasetVersion.dataset_id) == col(Dataset.id))
+            .where(col(DatasetVersion.id) == link.aux_dataset_version_id)
+        )
+    )
+    (aux,) = _entries_from_rows(
+        session,
+        rows,
+        needs_facets=needs_facets,
+        matched_on_entry=False,
+        normalisers=normalisers,
+        verbatim_normalisers=verbatim_normalisers,
+        project_query_map=project_query_map,
+    )
+    if aux.retracted and not allow_retracted:
+        return AuxLookup(AuxStatus.NO_USABLE_VERSION, aux, basis=link.basis)
+
+    return AuxLookup(AuxStatus.FOUND, aux, basis=link.basis)
+
+
 def resolve_dataset_ref(session: Session, ref: DatasetRef) -> int:
     """
     Get the ID of the one stored dataset a ref names
@@ -1375,6 +1468,50 @@ class DatabaseCatalogue:
                 version_rank=version_rank,
                 needs_facets=needs_facets,
                 needs_time_info=needs_time_info,
+                normalisers=self.normalisers,
+                verbatim_normalisers=self.verbatim_normalisers,
+                project_query_map=self.project_query_map,
+            )
+
+    def aux_of(
+        self,
+        entry: CatalogueEntry,
+        variable: str,
+        *,
+        allow_retracted: bool = False,
+        needs_facets: Collection[str] | None = None,
+    ) -> AuxLookup:
+        """
+        Get the aux version a data version's recorded link names
+
+        See [aux_of_version][(m).aux_of_version], which this calls.
+
+        Parameters
+        ----------
+        entry
+            The data version
+
+        variable
+            The aux variable
+
+        allow_retracted
+            Whether a retracted linked aux version counts
+
+        needs_facets
+            The facets the caller will ask the aux about
+
+        Returns
+        -------
+        :
+            What the link says
+        """
+        with Session(self.engine) as session:
+            return aux_of_version(
+                session,
+                entry,
+                variable,
+                allow_retracted=allow_retracted,
+                needs_facets=needs_facets,
                 normalisers=self.normalisers,
                 verbatim_normalisers=self.verbatim_normalisers,
                 project_query_map=self.project_query_map,

@@ -33,9 +33,9 @@ from esmporium.requirements.roles import ROLE_SEPARATOR
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# TODO for future: auxiliary queries (from `Aux`) join the leaf queries and
-# `ancestry_until` as the tree grows. Sibling queries did not need a field of their own:
-# a sibling is searched for like a leaf, under the role path it fills
+# Aux datasets (from `Aux`) are not searched for here: `find_aux_by_id` finds them with
+# one narrow search per model, grid and variable. Sibling queries did not need a field
+# of their own: a sibling is searched for like a leaf, under the role path it fills
 # (`control.rlut`), so everything downstream of `leaves` -- the sub-searches, and which
 # part of a requirement came back empty -- names it without knowing it is one.
 
