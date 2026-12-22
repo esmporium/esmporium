@@ -23,7 +23,7 @@ only reads the link.
 ```
 
 `SameRun` ranks nothing unless given a ranking. `SameModelGrid` ranks by
-[CLOSEST_FIRST][(m).CLOSEST_FIRST], then [FIXED_FIRST][(m).FIXED_FIRST], then
+[CLOSEST_FIRST][(m).CLOSEST_FIRST], then [FX_FIRST][(m).FX_FIRST], then
 [NEWEST_VERSION][(m).NEWEST_VERSION] unless given another; pass `rank=()` to rank
 nothing.
 
@@ -393,7 +393,7 @@ class SameModelGrid(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     rank: AuxRankers = Field(
-        default_factory=lambda: (*CLOSEST_FIRST, *FIXED_FIRST, *NEWEST_VERSION)
+        default_factory=lambda: (*CLOSEST_FIRST, *FX_FIRST, *NEWEST_VERSION)
     )
     """
     How to break a tie among accepted candidates
@@ -483,7 +483,7 @@ class AuxNewestVersion(BaseModel):
         return "newest version of each aux dataset first"
 
 
-class FixedFirst(BaseModel):
+class FxFirst(BaseModel):
     """
     Rank fixed fields (`fx`) before time-varying aux, where a run publishes both
     """
@@ -500,7 +500,7 @@ class FixedFirst(BaseModel):
 
     def describe(self) -> str:
         """Say what this ranks by"""
-        return "fixed fields first"
+        return "fx (time-invariant) fields first"
 
 
 CLOSEST_FIRST: tuple[AuxRanker, ...] = (Closeness(),)
@@ -509,7 +509,7 @@ CLOSEST_FIRST: tuple[AuxRanker, ...] = (Closeness(),)
 NEWEST_VERSION: tuple[AuxRanker, ...] = (AuxNewestVersion(),)
 """Newest of one aux dataset's versions"""
 
-FIXED_FIRST: tuple[AuxRanker, ...] = (FixedFirst(),)
+FX_FIRST: tuple[AuxRanker, ...] = (FxFirst(),)
 """Fixed fields before time-varying aux (CMIP7 publishes monthly `areacello`)"""
 
 DEFAULT_AUX_LINKER: Any = SameModelGrid()
