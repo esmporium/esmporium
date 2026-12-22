@@ -272,7 +272,7 @@ class DataAccessPayload:
     Both empty is the honest answer for a document that says nothing about files,
     which is every Solr *dataset* document: neither classic ESGF-1 nor the 1.5 bridge
     publishes per-file URLs at dataset level, so those are filled in by a separate
-    `type=File` request (see [esmporium.db.record_solr_file_access][]). ESGF-NG STAC
+    `type=File` request (see [esmporium.db.fetch_solr_file_access][]). ESGF-NG STAC
     carries its files in the item's `assets`, so its parser fills these in with no
     extra request.
     """
@@ -332,7 +332,7 @@ class ParsedDocument:
 
     Empty for every Solr dataset document, because Solr publishes no per-file
     information at dataset level; those arrive through
-    [esmporium.db.record_solr_file_access][] instead. ESGF-NG STAC carries them in
+    [esmporium.db.fetch_solr_file_access][] instead. ESGF-NG STAC carries them in
     the item's `assets`, so its parser fills these in for free.
 
     **These describe the single dataset version this document is about.** A parser
@@ -378,19 +378,20 @@ class ParsedFileDocument:
     produces one: ESGF-NG STAC carries its files inside the dataset document, so its
     files arrive as part of a [ParsedDocument][(m).ParsedDocument] instead.
 
-    Carries a `dataset_id` and not a database id, because `search` has none. Placing
-    this against a stored version is the `db` layer's job, and it can do it with no
-    lookup -- see [dataset_id][(c).dataset_id].
+    Carries ESGF's id for the file's dataset and not a database id, because `search`
+    has none. Placing this against a stored version is the `db` layer's job, and it
+    can do it with no lookup -- see [esgf_dataset_id][(c).esgf_dataset_id].
     """
 
-    dataset_id: str
+    esgf_dataset_id: str
     """
-    The node-specific id of the dataset version this document's file belongs to
+    ESGF's id for the dataset version this document's file belongs to
 
-    i.e. `<instance_id>|<data_node>`, which is exactly what the dataset document
-    published as its `id`, and so exactly
-    [ParsedDocument.esgf_doc_id][(m).ParsedDocument.esgf_doc_id]. That is what makes
-    a file placeable without going back to the database.
+    Never one of our database ids. It is the string ESGF assigns to one copy of a
+    dataset version, `<instance_id>|<data_node>`, which the File document publishes
+    as `dataset_id`. That is exactly what the dataset document published as its `id`,
+    and so exactly [ParsedDocument.esgf_doc_id][(m).ParsedDocument.esgf_doc_id]:
+    what makes a file placeable without going back to the database.
     """
 
     payload: DataAccessPayload
@@ -431,8 +432,7 @@ class FileResultProcessor(Protocol):
 
     The file-level mirror of [ResultProcessor][(m).ResultProcessor], with the same
     shape and the same division of labour: `search` fetches, pages and parses, and
-    the database layer supplies the callback that writes
-    (see [esmporium.db.build_file_result_processor][]).
+    the callback decides what to do with each page as it arrives.
     """
 
     def __call__(

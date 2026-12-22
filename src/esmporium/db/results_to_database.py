@@ -358,7 +358,7 @@ class IngestedDocument:
 
     Empty for a document that described no files, which is every Solr *dataset*
     document -- those get their files from
-    [record_solr_file_access][esmporium.db.record_solr_file_access] instead.
+    [fetch_solr_file_access][esmporium.db.fetch_solr_file_access] instead.
     """
 
     accesses: tuple[DataAccess, ...] = ()
@@ -679,7 +679,7 @@ class AmbiguousDataAccessError(ValueError):
             "A file belongs to one dataset version, and a document which bundles "
             "many variables carries nothing that says which of them a file is part "
             "of, so attributing its files to any one of them would be a guess. "
-            "Fill these in with `esmporium.db.record_solr_file_access` instead, "
+            "Fill these in with `esmporium.db.fetch_solr_file_access` instead, "
             "which asks one variable at a time and so knows the answer."
         )
 

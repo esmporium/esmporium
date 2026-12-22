@@ -90,7 +90,7 @@ class SearchAPIESGF15BridgeSolr:
 
     def build_file_search_request(
         self,
-        dataset_ids: Sequence[str],
+        esgf_dataset_ids: Sequence[str],
         limit: int,
         facet_values: Mapping[str, Sequence[str]] | None = None,
     ) -> Request:
@@ -104,8 +104,8 @@ class SearchAPIESGF15BridgeSolr:
 
         Parameters
         ----------
-        dataset_ids
-            The node-specific dataset ids to ask about, i.e.
+        esgf_dataset_ids
+            ESGF's ids for the datasets to ask about, never our database ids, i.e.
             `<instance_id>|<data_node>`
 
             These are exactly the `id` the dataset documents published, and exactly
@@ -133,7 +133,7 @@ class SearchAPIESGF15BridgeSolr:
         # This API ORs on a comma, and -- unlike rejecting it -- silently keeps only
         # one value of a repeated parameter. Joining the wrong way here would ask
         # about one of these datasets and look like an answer about all of them.
-        params["dataset_id"] = ",".join(dataset_ids)
+        params["dataset_id"] = ",".join(esgf_dataset_ids)
         for api_name, values in (facet_values or {}).items():
             params[api_name] = ",".join(values)
 

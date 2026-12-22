@@ -489,7 +489,7 @@ def stac_parsed_document(
 
     # A STAC item is one dataset version and its `assets` are that version's files,
     # so file access comes with the dataset search and needs no second request.
-    # (Solr's equivalent does: see `esmporium.db.record_solr_file_access`.)
+    # (Solr's equivalent does: see `esmporium.db.fetch_solr_file_access`.)
     found = stac_data_access(feature, api=api)
 
     return ParsedDocument(

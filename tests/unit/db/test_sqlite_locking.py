@@ -86,7 +86,15 @@ def recorded_calls(engine: Engine) -> list[SearchAPICallRecord]:
         return list(session.exec(select(SearchAPICallRecord)))
 
 
-def test_file_requests_are_recorded_after_the_page_commits(engine):
+def test_file_requests_are_made_with_no_transaction_open(engine):
+    """
+    Another writer can write while a page's file requests are out
+
+    The mock transport writes through a session of its own while it answers, as
+    another process (a download worker, a second search) would. That only succeeds
+    within the short busy timeout if the processor holds no write lock across the
+    request.
+    """
     facade = SearchAPIFacade(
         parameters=ESGF1_CMIP6_FACADE_PARAMETERS,
         search_api=SearchAPIESGF1Solr(HOST, build_transient_retrying(1)),
@@ -127,13 +135,16 @@ def test_file_requests_are_recorded_after_the_page_commits(engine):
             f"https://{HOST}/thredds/fileServer/x/tas.nc|application/netcdf|HTTPServer"
         ],
     }
-    client = httpx.Client(
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(
-                200, json={"response": {"numFound": 1, "docs": [file_doc]}}
-            )
+    another_writer = record_search_api_calls(engine)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        another_writer(a_call())
+
+        return httpx.Response(
+            200, json={"response": {"numFound": 1, "docs": [file_doc]}}
         )
-    )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
 
     with Session(engine) as session:
         processor = build_result_processor_with_file_access(
@@ -141,7 +152,8 @@ def test_file_requests_are_recorded_after_the_page_commits(engine):
         )
         processor(facade, (document,))
 
-    assert len(recorded_calls(engine)) == 1
+    # One from the other writer, one from the processor's own observer.
+    assert len(recorded_calls(engine)) == 2
     with Session(engine) as session:
         assert len(session.exec(select(File)).all()) == 1
 

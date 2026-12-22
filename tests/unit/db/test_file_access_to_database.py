@@ -2,8 +2,9 @@
 Filling in per-file access for Solr results, as its own second request
 
 Nothing here touches the network: the Solr answer is served by a mock transport, and
-the requests the code builds are inspected on the way past. The live equivalent is in
-`tests/integration/search/test_data_access_live.py`.
+the requests the code builds are inspected on the way past. Planning and fetching need
+no database, so only the tests which write take the `engine` fixture. The live
+equivalent is in `tests/integration/search/test_data_access_live.py`.
 """
 
 from __future__ import annotations
@@ -16,10 +17,15 @@ from esmporium.datasets import AccessService, ContainerFormat
 from esmporium.db import (
     AmbiguousFileAttributionError,
     DataAccess,
+    Dataset,
+    DatasetVersion,
     File,
+    build_result_processor_with_file_access,
+    fetch_solr_file_access,
     ingest_parsed_documents,
     plan_solr_file_batches,
     record_solr_file_access,
+    version_ids_by_slot,
 )
 from esmporium.search import (
     ESGF1_CMIP5_FACADE_PARAMETERS,
@@ -118,7 +124,28 @@ def _answering_client(docs, seen: list[httpx.Request] | None = None) -> httpx.Cl
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_batches_are_grouped_by_variable_when_the_facade_asks_for_that(engine):
+def _cmip6_facade() -> SearchAPIFacade:
+    return _solr_facade(ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser())
+
+
+def _cmip5_facade() -> SearchAPIFacade:
+    return _solr_facade(ESGF1_CMIP5_FACADE_PARAMETERS, SolrVariableBundleResultParser())
+
+
+def _process(engine, facade, documents, client) -> None:
+    """Run one page of `documents` through the file-access processor."""
+    with Session(engine) as session:
+        build_result_processor_with_file_access(session, client=client)(
+            facade, tuple(documents)
+        )
+
+
+def _stored(engine, table) -> list:
+    with Session(engine) as session:
+        return list(session.exec(select(table)).all())
+
+
+def test_batches_are_grouped_by_variable_when_the_facade_asks_for_that():
     """
     A CMIP5 bundle fans out into one batch per variable, which is what makes it work
 
@@ -131,27 +158,20 @@ def test_batches_are_grouped_by_variable_when_the_facade_asks_for_that(engine):
     """
     bundle = _document("a.bundle|esgf.ceda.ac.uk", "tas", "pr", "psl")
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [bundle])
-        session.commit()
+    batches = plan_solr_file_batches([bundle], ("variable",))
 
-        batches = plan_solr_file_batches(ingested, ("variable",))
-
-    assert {batch.facet_values["variable"] for batch in batches} == {
-        ("tas",),
-        ("pr",),
-        ("psl",),
+    assert {batch.key for batch in batches} == {
+        (("variable", "tas"),),
+        (("variable", "pr"),),
+        (("variable", "psl"),),
     }
-    # Each batch knows which version its answers belong to, with no lookup needed.
-    version_ids = {
-        version_id
-        for batch in batches
-        for version_id in batch.dataset_version_id_by_dataset_id.values()
+    assert {batch.esgf_dataset_ids for batch in batches} == {
+        ("a.bundle|esgf.ceda.ac.uk",)
     }
-    assert len(version_ids) == 3
+    assert batches[0].facet_values == {"variable": ("tas",)}
 
 
-def test_datasets_needing_no_narrowing_go_into_one_request(engine):
+def test_datasets_needing_no_narrowing_go_into_one_request():
     """
     A CMIP6/CMIP7 `dataset_id` names one dataset row, so one request can carry many
 
@@ -165,75 +185,162 @@ def test_datasets_needing_no_narrowing_go_into_one_request(engine):
         for i, variable in enumerate(("tas", "pr", "psl", "hurs"))
     ]
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, documents)
-        session.commit()
-
-        batches = plan_solr_file_batches(ingested, ())
+    batches = plan_solr_file_batches(documents, ())
 
     assert len(batches) == 1
     assert batches[0].facet_values == {}
-    assert len(batches[0].dataset_version_id_by_dataset_id) == 4
+    assert len(batches[0].esgf_dataset_ids) == 4
+
+
+def test_the_join_key_is_the_document_id_the_dataset_search_published():
+    """
+    A File document's `dataset_id` is the dataset document's own `id`
+
+    Which is why the requests can be planned, and their answers placed, without
+    the database: the ESGF id is on the parsed document.
+    """
+    document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
+
+    batches = plan_solr_file_batches([document], ())
+
+    assert batches[0].esgf_dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
+
+
+def test_a_repeated_document_is_asked_about_once():
+    """The same ESGF id twice on a page is one dataset, so one entry in a request"""
+    document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
+
+    batches = plan_solr_file_batches([document, document], ())
+
+    assert batches[0].esgf_dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
+
+
+def test_batches_respect_the_batch_size():
+    """A node-specific dataset id is long, so a request can only carry so many"""
+    documents = [_document(f"CMIP6.a{i}.v1|esgf.ceda.ac.uk", "tas") for i in range(5)]
+
+    batches = plan_solr_file_batches(documents, ("variable",), batch_size=2)
+
+    assert [len(batch.esgf_dataset_ids) for batch in batches] == [2, 2, 1]
+    assert {batch.key for batch in batches} == {(("variable", "tas"),)}
 
 
 def test_narrowing_which_cannot_tell_two_versions_apart_is_refused(engine):
     """
-    A bundle grouped by nothing would place every file by guessing, so it raises
+    A bundle keyed by nothing would place every file by guessing, so it raises
 
     Impossible with the parsers we have -- the bundling one names `variable` -- which
-    is exactly why it is checked rather than assumed. The facets come from the facade
-    now, so a parser which bundles rows without saying what tells them apart is a
-    mistake this catches at planning time, before a single file is misfiled.
+    is exactly why it is checked rather than assumed.
     """
     bundle = _document("a.bundle|esgf.ceda.ac.uk", "tas", "pr")
 
     with Session(engine) as session:
         ingested = ingest_parsed_documents(session, [bundle])
-        session.commit()
 
         with pytest.raises(AmbiguousFileAttributionError, match="narrowed by nothing"):
-            plan_solr_file_batches(ingested, ())
+            version_ids_by_slot(ingested, ())
 
 
-def test_the_join_key_is_the_document_id_the_dataset_search_published(engine):
+def test_a_facade_with_no_attribution_facets_on_a_cmip5_document_writes_nothing(
+    engine,
+):
     """
-    A File document's `dataset_id` is the dataset document's own `id`
+    The check through the processor: a facade naming no facets, fed a bundle
 
-    Which is why no database lookup is needed to place an answer: the version each
-    `dataset_id` belongs to is already in hand when the request is built.
+    The requests have already been made by the time the rows exist to compare, so
+    the error is raised in the write, which is rolled back: no datasets, no files.
+    """
+    bundle = _document("cmip5.a.v1|esgf.ceda.ac.uk", "tas", "pr")
+    docs = [_file_doc("cmip5.a.v1|esgf.ceda.ac.uk", "tas_Amon.nc")]
+
+    with (
+        _answering_client(docs) as client,
+        pytest.raises(AmbiguousFileAttributionError),
+    ):
+        _process(engine, _cmip6_facade(), [bundle], client)
+
+    assert _stored(engine, DatasetVersion) == []
+    assert _stored(engine, File) == []
+
+
+def test_a_cmip5_page_places_each_variables_files_on_its_own_version(engine):
+    """
+    Several variables under one ESGF id, each request narrowed to one of them
+
+    The answers carry only the ESGF id, so it is the batch each was asked for under
+    which says whether a file is `tas`'s or `pr`'s.
+    """
+    bundle = _document("cmip5.a.v1|esgf.ceda.ac.uk", "tas", "pr")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        variable = request.url.params["variable"]
+        doc = _file_doc(bundle.esgf_doc_id, f"{variable}_Amon.nc", variable)
+
+        return httpx.Response(200, json={"response": {"numFound": 1, "docs": [doc]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        _process(engine, _cmip5_facade(), [bundle], client)
+
+    with Session(engine) as session:
+        variables = dict(
+            session.exec(
+                select(File.filename, Dataset.variable)
+                .join(DatasetVersion, DatasetVersion.id == File.dataset_version_id)
+                .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+            ).all()
+        )
+
+    assert variables == {"tas_Amon.nc": "tas", "pr_Amon.nc": "pr"}
+
+
+def test_a_repeated_document_on_one_page_is_fine(engine):
+    """The same ESGF id twice is the same row, so its files are placed once"""
+    document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
+    docs = [_file_doc(document.esgf_doc_id, "tas_Amon.nc")]
+
+    with _answering_client(docs) as client:
+        _process(engine, _cmip6_facade(), [document, document], client)
+
+    assert len(_stored(engine, DatasetVersion)) == 1
+    assert [stored.filename for stored in _stored(engine, File)] == ["tas_Amon.nc"]
+
+
+def test_a_failure_on_a_later_page_writes_nothing(engine):
+    """
+    A file list is all or nothing, and so is the page it belongs to
+
+    A dataset with part of its file list would look complete to everything
+    downstream, which is worse than one whose files are not known yet: the next
+    search simply asks again.
     """
     document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
-
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [document])
-        session.commit()
-
-        batches = plan_solr_file_batches(ingested, ())
-
-    assert list(batches[0].dataset_version_id_by_dataset_id) == [
-        "CMIP6.a.v1|esgf.ceda.ac.uk"
+    answers = [
+        httpx.Response(
+            200,
+            json={
+                "response": {
+                    "numFound": 2,
+                    "docs": [_file_doc(document.esgf_doc_id, "first.nc")],
+                }
+            },
+        ),
+        httpx.Response(500),
     ]
 
+    with (
+        httpx.Client(transport=httpx.MockTransport(lambda _: answers.pop(0))) as client,
+        Session(engine) as session,
+        pytest.raises(CouldNotGetSearchResponseError),
+    ):
+        build_result_processor_with_file_access(session, client=client, limit=1)(
+            _cmip6_facade(), (document,)
+        )
 
-def test_batches_respect_the_batch_size(engine):
-    """A node-specific dataset id is long, so a request can only carry so many"""
-    documents = [_document(f"CMIP6.a{i}.v1|esgf.ceda.ac.uk", "tas") for i in range(5)]
-
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, documents)
-        session.commit()
-
-        batches = plan_solr_file_batches(ingested, ("variable",), batch_size=2)
-
-    assert [len(batch.dataset_version_id_by_dataset_id) for batch in batches] == [
-        2,
-        2,
-        1,
-    ]
-    assert {batch.facet_values["variable"] for batch in batches} == {("tas",)}
+    assert _stored(engine, DatasetVersion) == []
+    assert _stored(engine, File) == []
 
 
-def test_a_stac_facade_is_refused_loudly(engine):
+def test_a_stac_facade_is_refused_loudly():
     """
     Calling this on ESGF-NG is a mistake, not a no-op
 
@@ -249,9 +356,8 @@ def test_a_stac_facade_is_refused_loudly(engine):
         result_parser=ESGFNGResultParser(),
     )
 
-    with Session(engine) as session:
-        with pytest.raises(NotASolrFacadeError, match="per-file information"):
-            record_solr_file_access(session, stac, [])
+    with pytest.raises(NotASolrFacadeError, match="per-file information"):
+        fetch_solr_file_access(stac, [])
 
 
 def test_a_recorded_shaped_answer_becomes_files_and_routes(engine):
@@ -262,14 +368,12 @@ def test_a_recorded_shaped_answer_becomes_files_and_routes(engine):
         _file_doc("CMIP6.a.v1|esgf.ceda.ac.uk", "tas_Amon_195001-201412.nc"),
     ]
 
+    with _answering_client(docs) as client:
+        fetched = fetch_solr_file_access(_cmip6_facade(), [document], client=client)
+
     with Session(engine) as session:
         ingested = ingest_parsed_documents(session, [document])
-        facade = _solr_facade(
-            ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser()
-        )
-
-        with _answering_client(docs) as client:
-            written = record_solr_file_access(session, facade, ingested, client=client)
+        written = record_solr_file_access(session, ingested, fetched)
         session.commit()
 
         files = session.exec(select(File)).all()
@@ -292,7 +396,7 @@ def test_a_recorded_shaped_answer_becomes_files_and_routes(engine):
     }
 
 
-def test_the_request_asks_for_file_documents_and_narrows_no_further(engine):
+def test_the_request_asks_for_file_documents_and_narrows_no_further():
     """
     The request that goes out, inspected: `type=File` and the ids OR-ed
 
@@ -302,14 +406,8 @@ def test_the_request_asks_for_file_documents_and_narrows_no_further(engine):
     document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
     seen: list[httpx.Request] = []
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [document])
-        facade = _solr_facade(
-            ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser()
-        )
-
-        with _answering_client([], seen=seen) as client:
-            record_solr_file_access(session, facade, ingested, client=client)
+    with _answering_client([], seen=seen) as client:
+        fetch_solr_file_access(_cmip6_facade(), [document], client=client)
 
     assert len(seen) == 1
     params = httpx.URL(seen[0].url).params
@@ -318,7 +416,7 @@ def test_the_request_asks_for_file_documents_and_narrows_no_further(engine):
     assert "variable_id" not in params
 
 
-def test_a_cmip5_request_narrows_by_the_name_cmip5_uses(engine):
+def test_a_cmip5_request_narrows_by_the_name_cmip5_uses():
     """
     A CMIP5 request does narrow, and spells the facet the way CMIP5 spells it
 
@@ -330,14 +428,8 @@ def test_a_cmip5_request_narrows_by_the_name_cmip5_uses(engine):
     bundle = _document("cmip5.a.v1|esgf.ceda.ac.uk", "tas")
     seen: list[httpx.Request] = []
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [bundle])
-        facade = _solr_facade(
-            ESGF1_CMIP5_FACADE_PARAMETERS, SolrVariableBundleResultParser()
-        )
-
-        with _answering_client([], seen=seen) as client:
-            record_solr_file_access(session, facade, ingested, client=client)
+    with _answering_client([], seen=seen) as client:
+        fetch_solr_file_access(_cmip5_facade(), [bundle], client=client)
 
     params = httpx.URL(seen[0].url).params
     assert params["variable"] == "tas"
@@ -358,19 +450,10 @@ def test_an_answer_about_a_dataset_we_did_not_ask_about_is_skipped(engine):
         _file_doc("CMIP6.somebody.else.v1|esgf.ceda.ac.uk", "not_asked_about.nc"),
     ]
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [document])
-        facade = _solr_facade(
-            ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser()
-        )
+    with _answering_client(docs) as client:
+        _process(engine, _cmip6_facade(), [document], client)
 
-        with _answering_client(docs) as client:
-            record_solr_file_access(session, facade, ingested, client=client)
-        session.commit()
-
-        assert [stored.filename for stored in session.exec(select(File)).all()] == [
-            "asked_about.nc"
-        ]
+    assert [stored.filename for stored in _stored(engine, File)] == ["asked_about.nc"]
 
 
 def test_recording_the_same_answer_twice_writes_nothing_new(engine):
@@ -378,64 +461,11 @@ def test_recording_the_same_answer_twice_writes_nothing_new(engine):
     document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
     docs = [_file_doc("CMIP6.a.v1|esgf.ceda.ac.uk", "tas_Amon_185001-194912.nc")]
 
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [document])
-        facade = _solr_facade(
-            ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser()
-        )
+    with _answering_client(docs) as client:
+        _process(engine, _cmip6_facade(), [document], client)
+        first = len(_stored(engine, DataAccess))
 
-        with _answering_client(docs) as client:
-            record_solr_file_access(session, facade, ingested, client=client)
-            session.commit()
-            first = len(session.exec(select(DataAccess)).all())
-
-            record_solr_file_access(session, facade, ingested, client=client)
-            session.commit()
-            second = len(session.exec(select(DataAccess)).all())
+        _process(engine, _cmip6_facade(), [document], client)
+        second = len(_stored(engine, DataAccess))
 
     assert first == second == 2
-
-
-def test_a_batch_which_fails_part_way_keeps_what_it_wrote_and_still_raises(engine):
-    """
-    The failure is loud, and the pages before it are in the session either way
-
-    `record_solr_file_access` answers with the rows it wrote, so there is nowhere on
-    its answer to hang a failure -- a caller which was told nothing would believe it
-    had every file. The write side is unaffected: each page is written as it arrives,
-    so whatever got in before the failure is still there for a caller which commits.
-    """
-    document = _document("CMIP6.a.v1|esgf.ceda.ac.uk", "tas")
-    answers = [
-        httpx.Response(
-            200,
-            json={
-                "response": {
-                    "numFound": 2,
-                    "docs": [_file_doc("CMIP6.a.v1|esgf.ceda.ac.uk", "first.nc")],
-                }
-            },
-        ),
-        httpx.Response(500),
-    ]
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return answers.pop(0)
-
-    with Session(engine) as session:
-        ingested = ingest_parsed_documents(session, [document])
-        facade = _solr_facade(
-            ESGF1_CMIP6_FACADE_PARAMETERS, SolrSingleRowResultParser()
-        )
-
-        with (
-            httpx.Client(transport=httpx.MockTransport(handler)) as client,
-            pytest.raises(CouldNotGetSearchResponseError),
-        ):
-            record_solr_file_access(session, facade, ingested, client=client, limit=1)
-
-        session.commit()
-
-        assert [stored.filename for stored in session.exec(select(File)).all()] == [
-            "first.nc"
-        ]

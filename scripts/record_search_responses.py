@@ -181,7 +181,7 @@ def record_files(
     it.
 
     *All* of them are asked about in one request, both because that is what
-    `esmporium.db.record_solr_file_access` really does -- so the recording exercises
+    `esmporium.db.fetch_solr_file_access` really does -- so the recording exercises
     the id OR-ing too -- and because it is more robust: a dataset document can
     outlive the indexing of its files, so asking only about the first one can come
     back empty while a later one in the same response has files.

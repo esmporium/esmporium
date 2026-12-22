@@ -289,8 +289,9 @@ def collect_all_file_pages(  # noqa: PLR0913 - the keyword-only extras are injec
         Handed each page as it is parsed, so a failure part way still leaves the
         earlier pages saved
 
-        The database layer supplies one; see
-        [esmporium.db.build_file_result_processor][].
+        `None` to only collect the pages, as
+        [esmporium.db.fetch_solr_file_access][] does so that nothing is written
+        until every page has arrived.
 
     Returns
     -------

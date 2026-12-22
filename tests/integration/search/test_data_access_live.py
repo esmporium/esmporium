@@ -25,6 +25,7 @@ from esmporium.db import (
     DatasetVersion,
     File,
     configure_sqlite_for_concurrency,
+    fetch_solr_file_access,
     ingest_parsed_documents,
     record_solr_file_access,
 )
@@ -160,9 +161,14 @@ def _record(session, facade, query):
             "is a finding rather than an outage."
         )
 
+    fetched = (
+        fetch_solr_file_access(facade, documents, limit=100)
+        if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG
+        else None
+    )
     ingested = ingest_parsed_documents(session, documents)
-    if facade.search_api.raw_docs_format_tag == SOLR_FORMAT_TAG:
-        record_solr_file_access(session, facade, ingested, limit=100)
+    if fetched is not None:
+        record_solr_file_access(session, ingested, fetched)
 
     session.commit()
 

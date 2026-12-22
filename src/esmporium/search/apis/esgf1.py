@@ -577,7 +577,7 @@ def solr_parsed_file_documents(
     """
     return tuple(
         ParsedFileDocument(
-            dataset_id=str(extract_one_element_list(doc["dataset_id"])),
+            esgf_dataset_id=str(extract_one_element_list(doc["dataset_id"])),
             payload=solr_file_access(doc),
         )
         for doc in api.extract_result_documents(raw)
@@ -729,7 +729,7 @@ class SearchAPIESGF1Solr:
 
     def build_file_search_request(
         self,
-        dataset_ids: Sequence[str],
+        esgf_dataset_ids: Sequence[str],
         limit: int,
         facet_values: Mapping[str, Sequence[str]] | None = None,
     ) -> Request:
@@ -743,8 +743,8 @@ class SearchAPIESGF1Solr:
 
         Parameters
         ----------
-        dataset_ids
-            The node-specific dataset ids to ask about, i.e.
+        esgf_dataset_ids
+            ESGF's ids for the datasets to ask about, never our database ids, i.e.
             `<instance_id>|<data_node>`
 
             These are exactly the `id` the dataset documents published, and exactly
@@ -771,7 +771,7 @@ class SearchAPIESGF1Solr:
         params = solr_file_search_params(limit)
         params["distrib"] = solr_bool(self.distrib)
         # A list becomes a repeated parameter, which is how this API ORs.
-        params["dataset_id"] = list(dataset_ids)
+        params["dataset_id"] = list(esgf_dataset_ids)
         for api_name, values in (facet_values or {}).items():
             params[api_name] = list(values)
 

@@ -909,7 +909,7 @@ class SolrSearchAPI(SearchAPI, Protocol):
 
     def build_file_search_request(
         self,
-        dataset_ids: Sequence[str],
+        esgf_dataset_ids: Sequence[str],
         limit: int,
         facet_values: Mapping[str, Sequence[str]] | None = None,
     ) -> Request:
