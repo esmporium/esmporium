@@ -378,19 +378,20 @@ class ParsedFileDocument:
     produces one: ESGF-NG STAC carries its files inside the dataset document, so its
     files arrive as part of a [ParsedDocument][(m).ParsedDocument] instead.
 
-    Carries a `dataset_id` and not a database id, because `search` has none. Placing
-    this against a stored version is the `db` layer's job, and it can do it with no
-    lookup -- see [dataset_id][(c).dataset_id].
+    Carries ESGF's id for the file's dataset and not a database id, because `search`
+    has none. Placing this against a stored version is the `db` layer's job, and it
+    can do it with no lookup -- see [esgf_dataset_id][(c).esgf_dataset_id].
     """
 
-    dataset_id: str
+    esgf_dataset_id: str
     """
-    The node-specific id of the dataset version this document's file belongs to
+    ESGF's id for the dataset version this document's file belongs to
 
-    i.e. `<instance_id>|<data_node>`, which is exactly what the dataset document
-    published as its `id`, and so exactly
-    [ParsedDocument.esgf_doc_id][(m).ParsedDocument.esgf_doc_id]. That is what makes
-    a file placeable without going back to the database.
+    Never one of our database ids. It is the string ESGF assigns to one copy of a
+    dataset version, `<instance_id>|<data_node>`, which the File document publishes
+    as `dataset_id`. That is exactly what the dataset document published as its `id`,
+    and so exactly [ParsedDocument.esgf_doc_id][(m).ParsedDocument.esgf_doc_id]:
+    what makes a file placeable without going back to the database.
     """
 
     payload: DataAccessPayload

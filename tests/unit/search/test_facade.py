@@ -804,5 +804,5 @@ def test_a_file_answer_is_read_into_the_dataset_it_belongs_to():
     parsed = api_facade_cmip6_esgf1().parse_file_search_results(raw)
 
     assert len(parsed) == 1
-    assert parsed[0].dataset_id == "CMIP6.a.v1|node.example"
+    assert parsed[0].esgf_dataset_id == "CMIP6.a.v1|node.example"
     assert parsed[0].payload.files[0].filename == "tas_Amon_185001-194912.nc"

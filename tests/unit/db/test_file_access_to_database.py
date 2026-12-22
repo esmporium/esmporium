@@ -165,7 +165,9 @@ def test_batches_are_grouped_by_variable_when_the_facade_asks_for_that():
         (("variable", "pr"),),
         (("variable", "psl"),),
     }
-    assert {batch.dataset_ids for batch in batches} == {("a.bundle|esgf.ceda.ac.uk",)}
+    assert {batch.esgf_dataset_ids for batch in batches} == {
+        ("a.bundle|esgf.ceda.ac.uk",)
+    }
     assert batches[0].facet_values == {"variable": ("tas",)}
 
 
@@ -187,7 +189,7 @@ def test_datasets_needing_no_narrowing_go_into_one_request():
 
     assert len(batches) == 1
     assert batches[0].facet_values == {}
-    assert len(batches[0].dataset_ids) == 4
+    assert len(batches[0].esgf_dataset_ids) == 4
 
 
 def test_the_join_key_is_the_document_id_the_dataset_search_published():
@@ -201,7 +203,7 @@ def test_the_join_key_is_the_document_id_the_dataset_search_published():
 
     batches = plan_solr_file_batches([document], ())
 
-    assert batches[0].dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
+    assert batches[0].esgf_dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
 
 
 def test_a_repeated_document_is_asked_about_once():
@@ -210,7 +212,7 @@ def test_a_repeated_document_is_asked_about_once():
 
     batches = plan_solr_file_batches([document, document], ())
 
-    assert batches[0].dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
+    assert batches[0].esgf_dataset_ids == ("CMIP6.a.v1|esgf.ceda.ac.uk",)
 
 
 def test_batches_respect_the_batch_size():
@@ -219,7 +221,7 @@ def test_batches_respect_the_batch_size():
 
     batches = plan_solr_file_batches(documents, ("variable",), batch_size=2)
 
-    assert [len(batch.dataset_ids) for batch in batches] == [2, 2, 1]
+    assert [len(batch.esgf_dataset_ids) for batch in batches] == [2, 2, 1]
     assert {batch.key for batch in batches} == {(("variable", "tas"),)}
 
 

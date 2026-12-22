@@ -86,18 +86,18 @@ class AmbiguousFileAttributionError(ValueError):
 
     def __init__(
         self,
-        dataset_id: str,
+        esgf_dataset_id: str,
         facet_values: Mapping[str, tuple[str, ...]],
         version_ids: tuple[int, int],
     ) -> None:
-        self.dataset_id = dataset_id
-        """The dataset id which two versions share"""
+        self.esgf_dataset_id = esgf_dataset_id
+        """ESGF's id for the dataset, which two of our versions share"""
 
         self.facet_values = dict(facet_values)
         """The facet values the request would have narrowed by"""
 
         self.version_ids = version_ids
-        """The two version rows it could not choose between"""
+        """Our ids of the two version rows it could not choose between"""
 
         narrowed = (
             ", ".join(
@@ -107,7 +107,8 @@ class AmbiguousFileAttributionError(ValueError):
             or "nothing"
         )
         super().__init__(
-            f"{dataset_id} maps to dataset versions {version_ids[0]} and "
+            f"ESGF dataset {esgf_dataset_id} maps to our dataset versions "
+            f"{version_ids[0]} and "
             f"{version_ids[1]}, and a file-level request narrowed by {narrowed} "
             "cannot tell which of them a file belongs to. The facets to narrow by "
             "come from the facade's result parser "
@@ -132,14 +133,16 @@ class SolrFileBatch:
     [file_attribution_facets][esmporium.search.SearchAPIFacade.file_attribution_facets].
     """
 
-    dataset_ids: tuple[str, ...]
+    esgf_dataset_ids: tuple[str, ...]
     """
-    The ESGF ids of the datasets to ask about
+    ESGF's ids for the datasets to ask about, never our database ids
 
-    Each is a
-    [ParsedDocument.esgf_doc_id][esmporium.search.ParsedDocument.esgf_doc_id], which
-    is also what a file document names as its `dataset_id`, so an answer can be placed
-    without a database lookup.
+    A batch is planned before the page is written, so no row ids exist yet, and the
+    file documents that come back name their dataset only by ESGF's id. Each is a
+    [ParsedDocument.esgf_doc_id][esmporium.search.ParsedDocument.esgf_doc_id], the
+    `<instance_id>|<data_node>` string ESGF assigns to one copy of a dataset version.
+    Our [DatasetVersion][esmporium.db.schema.DatasetVersion] id for it is only known
+    after ingest; see [version_ids_by_slot][(m).version_ids_by_slot].
     """
 
     @property
@@ -161,7 +164,7 @@ class FetchedSolrFile:
     @property
     def slot(self) -> FileSlot:
         """Where this file belongs, before anything is known about database rows"""
-        return (self.key, self.document.dataset_id)
+        return (self.key, self.document.esgf_dataset_id)
 
 
 @dataclass(frozen=True)
@@ -252,12 +255,12 @@ def plan_solr_file_batches(
             ] = None
 
     batches = []
-    for key, dataset_ids in by_key.items():
-        ordered = list(dataset_ids)
+    for key, esgf_dataset_ids in by_key.items():
+        ordered = list(esgf_dataset_ids)
         for start in range(0, len(ordered), batch_size):
             batches.append(
                 SolrFileBatch(
-                    key=key, dataset_ids=tuple(ordered[start : start + batch_size])
+                    key=key, esgf_dataset_ids=tuple(ordered[start : start + batch_size])
                 )
             )
 
@@ -347,7 +350,7 @@ def fetch_solr_file_access(  # noqa: PLR0913 - one parameter per injection seam
                 client,
                 facade,
                 facade.build_file_search_request(
-                    list(batch.dataset_ids), limit, batch.facet_values
+                    list(batch.esgf_dataset_ids), limit, batch.facet_values
                 ),
                 limit=limit,
                 max_results=max_results,
@@ -466,8 +469,8 @@ def record_solr_file_access(
             # guessed at.
             logger.debug(
                 "skipping a file document for %r, which was not asked about",
-                each.document.dataset_id,
-                extra={"dataset_id": each.document.dataset_id},
+                each.document.esgf_dataset_id,
+                extra={"esgf_dataset_id": each.document.esgf_dataset_id},
             )
             continue
 

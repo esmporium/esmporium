@@ -606,7 +606,7 @@ class SearchAPIFacade:
 
     def build_file_search_request(
         self,
-        dataset_ids: Sequence[str],
+        esgf_dataset_ids: Sequence[str],
         limit: int,
         facet_values: Mapping[str, Sequence[str]] | None = None,
     ) -> Request:
@@ -621,8 +621,8 @@ class SearchAPIFacade:
 
         Parameters
         ----------
-        dataset_ids
-            The node-specific dataset ids to ask about, i.e.
+        esgf_dataset_ids
+            ESGF's ids for the datasets to ask about, never our database ids, i.e.
             `<instance_id>|<data_node>`
 
         limit
@@ -665,7 +665,7 @@ class SearchAPIFacade:
             )
 
         return api.build_file_search_request(
-            list(dataset_ids),
+            list(esgf_dataset_ids),
             limit,
             {field_of[facet]: tuple(values) for facet, values in asked.items()},
         )
