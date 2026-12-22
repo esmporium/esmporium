@@ -12,6 +12,7 @@ from sqlmodel import Session, select
 from esmporium.db import (
     DatasetVersion,
     DatasetVersionAuxLink,
+    File,
     build_result_processor,
     find_aux_by_id,
     find_datasets,
@@ -63,8 +64,13 @@ def test_ukesm_historical_takes_piControls_areacella(engine):
             )
         ).one()
         aux = session.get(DatasetVersion, link.aux_dataset_version_id)
+        aux_files = session.exec(
+            select(File).where(File.dataset_version_id == link.aux_dataset_version_id)
+        ).all()
 
     assert same_run.none_found == (FindAuxInput(data.id, "areacella"),)
     assert linked.found == (FindAuxInput(data.id, "areacella"),)
     assert aux is not None
     assert "piControl" in link.basis
+    # Saved with its files, so it can be downloaded without searching again.
+    assert aux_files
