@@ -103,14 +103,14 @@ often published per experiment (ACCESS-CM2 publishes `areacella` for 84), so man
 candidates are accepted, and with no ranking every one of those is `AMBIGUOUS`. A
 required aux then makes the group unsatisfied, and an optional one is just missing.
 
-**The fix.** The default `rank` is `(*CLOSEST_FIRST, *FIXED_FIRST, *NEWEST_VERSION)`,
+**The fix.** The default `rank` is `(*CLOSEST_FIRST, *FX_FIRST, *NEWEST_VERSION)`,
 the ranking the live test and the demo script already passed:
 
 ```text
   accepted candidates
         │  CLOSEST_FIRST   same experiment+variant > same experiment > same variant > same physics
         ▼
-        │  FIXED_FIRST     fx before time-varying aux
+        │  FX_FIRST        fx before time-varying aux
         ▼
         │  NEWEST_VERSION  each aux dataset's newest version
         ▼
