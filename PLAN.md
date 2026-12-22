@@ -120,13 +120,13 @@ interpreted.
 | **15c** | `SpansFromBranchPoint`: N years from where the run branched | 3 | 15b | done · [#97](https://github.com/esmporium/esmporium/pull/97) |
 | 16 | Version pinning | 3 | — | done · [#99](https://github.com/esmporium/esmporium/pull/99) |
 | 17 | Rework `prefer` | 3 | 16 | done · [#101](https://github.com/esmporium/esmporium/pull/101) |
-| 18 | `Aux` | 3 | — | ready |
-| 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | blocked by 18 |
+| 18 | `Aux` | 3 | — | done · [#102](https://github.com/esmporium/esmporium/pull/102), [#103](https://github.com/esmporium/esmporium/pull/103), [#104](https://github.com/esmporium/esmporium/pull/104) |
+| 19 | Monthly CMIP7 and CMIP6 downloads on the server | 4 | 18 | ready |
 | 20 | Data loading | 4 | — | needs a design pass first |
 | 21 | Dataset clash handling | 4 | — | ready |
 | 22 | Ingesting from a local source | 4 | 10 | ready |
 | 23 | Daily CMIP5/CMIP6 downloads, using what is already local | 4 | 22 | blocked by 22 |
-| 24 | Clean up, including retiring the prototype | 4 | 18 | blocked by 18 |
+| 24 | Clean up, including retiring the prototype | 4 | 18 | ready |
 
 Steps 5, 9 and 19 live in the `CMIP-Output-Tracking` repository rather than here, which
 is why they carry no esmporium PR: this package is the library, and the watched
@@ -194,6 +194,7 @@ the constraint at once.
 | [#101](https://github.com/esmporium/esmporium/pull/101) | `prefer` → `rank`: an ordered tuple of rankers stored by import path (`FacetRank`, your own), `version_rank` in `find` (`NewestVersion`, `LatestFirst`), ties reported never broken silently, `one_version_only` → `version_rank=()`, `facet_checks.py` | 17 | done |
 | [#102](https://github.com/esmporium/esmporium/pull/102) | **18a** — aux links in the database: `DatasetVersionAuxLink` (one per data version and aux variable, `FOUND` / `NONE_FOUND` / `AMBIGUOUS`), injectable `AuxLinker`s (`SameRun`, `SameModelGrid`) with `AuxRanker`s offered, `find_aux_by_id` with one narrow search per model, grid and variable; `scripts/find_aux_demo.py` | 18 | done |
 | [#103](https://github.com/esmporium/esmporium/pull/103) | **18b** — `Aux` in requirements: `Aux(variable, required)`, `with_aux`, aux roles below their leaf (`nbp.sftlf`, `control.nbp.sftlf`), `Catalogue.aux_of`, `NEEDS_FIND_AUX` with `find_aux_by_id_inputs`, `SolveResult.missing_aux`; `atmos`/`land`/`ocean` helpers and use cases 13 and 19; the 15b-18 plan docs moved into design notes | 18 | done |
+| [#104](https://github.com/esmporium/esmporium/pull/104) | **18c** — `AuxFix` and `AUX_FIXES`: applied by `find_aux_by_id(fixes=)` before any linker, recorded with `source=FIX` and the fix's `why` | 18 | done |
 
 R1 to E are [step 12c](#12c-enrichment-the-time-information-esgf-does-not-publish)'s,
 and that section says what each one is for. A PR joins this table when it is planned
