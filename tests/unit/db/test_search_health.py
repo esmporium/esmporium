@@ -298,6 +298,29 @@ def test_selector_default_fallback_is_the_default_selector(engine):
     ]
 
 
+def test_default_selector_offers_only_esgf_ng_for_cmip7_however_fast_solr_is(engine):
+    """
+    An index with no CMIP7 is not offered for CMIP7, even when it is the fastest
+
+    Health is per host, so an ESGF-1 index which answers quickly (CMIP6 searches, or
+    empty CMIP7 ones) used to rank first, and a parent search took its empty answer
+    as "not on ESGF".
+    """
+    seed(
+        engine,
+        make_call(host="esgf.nci.org.au", response_time_seconds=0.1),
+        make_call(host="search.east.esgf.io", response_time_seconds=1.5),
+        make_call(host="search.west.esgf.io", response_time_seconds=0.4),
+    )
+
+    selector = build_health_selector(engine)
+
+    assert hosts_offered(selector, QueryCanonical(project=("CMIP7",))) == [
+        "search.west.esgf.io",
+        "search.east.esgf.io",
+    ]
+
+
 def test_selector_injects_into_search_and_is_asked_in_ranked_order(engine):
     seed(
         engine,
