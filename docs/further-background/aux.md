@@ -245,7 +245,7 @@ the linker a ranking (step 17's `Ranker` protocol):
               (CMIP5 has no grid label: same model)
 
   SameRun()        rank=() by default
-  SameModelGrid()  rank=(*CLOSEST_FIRST, *FIXED_FIRST, *NEWEST_VERSION) by default
+  SameModelGrid()  rank=(*CLOSEST_FIRST, *FX_FIRST, *NEWEST_VERSION) by default
 
   rank=()     → 1 accepted: linked   2+ accepted: AMBIGUOUS
   rank=(...)  → ranked, linked if one is best, AMBIGUOUS if still tied
@@ -258,7 +258,7 @@ another `rank`):
   CLOSEST_FIRST     same experiment and variant, then same experiment, then same
                     variant, then same physics index (the old ladder, as a ranking)
   NEWEST_VERSION    newest of one aux dataset's versions
-  FIXED_FIRST       fx before time-varying (when a run publishes both)
+  FX_FIRST          fx before time-varying (when a run publishes both)
 ```
 
 ```python
@@ -369,7 +369,7 @@ The data half, with no requirement change, as step 10 was for ancestry.
   looked", as `ParentStatus` does for parents.
 - `requirements/aux_linking.py` (new, beside `sibling_matching.py`): `AuxLinker`
   protocol, `AuxLinkDecision`, `SameRun`, `SameModelGrid`, and the rankings
-  `CLOSEST_FIRST`, `NEWEST_VERSION`, `FIXED_FIRST`,
+  `CLOSEST_FIRST`, `NEWEST_VERSION`, `FX_FIRST`,
   reusing the physics-index readers from `sibling_matching.py` and step 17's
   `Ranker`.
 - `db/aux_to_database.py` (new): `find_aux_by_id(engine, inputs, *, selector,
@@ -503,7 +503,7 @@ Answered on the `-zn` branch, 2026-12-17.
 | A14 | CMIP5 ladder | Covered by the two built-in linkers |
 | A15 | Retire `via`, `match`, `MatchLevels` | Yes |
 | A17 | A tie left after ranking | `AMBIGUOUS`: the linker doesn't choose, the user does |
-| A18 | Fixed field or time-varying, and ties in general | Built-in linkers choose nothing by default (`rank=()`): any tie is `AMBIGUOUS`. `FIXED_FIRST`, `CLOSEST_FIRST` and `NEWEST_VERSION` are offered, never applied unless passed |
+| A18 | Fixed field or time-varying, and ties in general | Built-in linkers choose nothing by default (`rank=()`): any tie is `AMBIGUOUS`. `FX_FIRST`, `CLOSEST_FIRST` and `NEWEST_VERSION` are offered, never applied unless passed |
 | A19 | The `cell_measures` check | Dropped: too many assumptions about the data |
 | A20 | One linking policy per database | Yes |
 
